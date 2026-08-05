@@ -1,0 +1,385 @@
+"""
+=========================================================
+Learning Report Automation
+
+Module:
+    company_report.py
+
+Purpose:
+    Updates an individual company worksheet inside the
+    learning report workbook.
+
+Version:
+    v2.0.0
+
+Author:
+    Krishna Sharma
+=========================================================
+"""
+
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
+
+from lr.exporters.excel_styles import CORRECTED_FILL
+
+
+def normalize_text(value) -> str:
+    """
+    Normalizes text for case/whitespace-insensitive
+    comparisons (e.g. worksheet header lookups).
+    """
+
+    return str(value).strip().lower()
+
+
+# Columns that hold structural/identity data rather than
+# technology attendance values. Everything else in the
+# header row is treated as a technology column.
+_STRUCTURAL_HEADERS = {
+    normalize_text(header)
+    for header in [
+        "sno",
+        "full name",
+        "email id",
+        "organization name",
+        "program phase",
+        "total minutes",
+        "total hours",
+    ]
+}
+
+_GRAND_TOTAL_LABEL = normalize_text("Grand Total")
+
+
+class CompanyReport:
+    """
+    Handles updating a single company worksheet.
+    """
+
+    @staticmethod
+    def get_column_mapping(
+        worksheet: Worksheet
+    ) -> dict:
+        """
+        Reads the header row and returns a mapping
+        of column names to Excel column numbers.
+        """
+
+        column_map = {}
+
+        for cell in worksheet[1]:
+
+            if cell.value is None:
+                continue
+
+            column_map[normalize_text(cell.value)] = cell.column
+
+        return column_map
+
+    @staticmethod
+    def get_participant_rows(
+        worksheet: Worksheet,
+        column_map: dict
+    ) -> dict:
+        """
+        Builds a lookup of participant email
+        to worksheet row number.
+        """
+
+        email_column = column_map[normalize_text("Email ID")]
+
+        participant_rows = {}
+
+        for row in range(2, worksheet.max_row + 1):
+
+            email = worksheet.cell(
+                row=row,
+                column=email_column
+            ).value
+
+            if email is None:
+                continue
+
+            email = str(email).strip().lower()
+
+            # Skip anything that isn't an email
+            if "@" not in email:
+                continue
+
+            participant_rows[email] = row
+
+        return participant_rows
+
+    @staticmethod
+    def build_attendance_lookup(final_attendance_df) -> dict:
+        """
+        Creates a lookup of registered participant email
+        to attendance minutes.
+        """
+
+        lookup = {}
+
+        for _, row in final_attendance_df.iterrows():
+
+            lookup[
+                row["email"].strip().lower()
+            ] = row["attendance_minutes"]
+
+        return lookup
+
+
+    @staticmethod
+    def build_review_lookup(remaining_df) -> set:
+        """
+        Returns all participant emails
+        that still require reconciliation.
+        """
+
+        return {
+            email.strip().lower()
+            for email in remaining_df["email"]
+        }
+
+
+    @staticmethod
+    def build_ignored_lookup(ignored_df) -> set:
+        """
+        Returns ignored participant emails.
+        """
+
+        return {
+            email.strip().lower()
+            for email in ignored_df["email"]
+        }
+
+    @staticmethod
+    def build_corrected_lookup(suggestions_df) -> set:
+        """
+        Returns registered participant emails whose
+        attendance was filled in by automatic email
+        reconciliation this run (e.g. a typo'd Zoom email
+        matched to a registered participant by username)
+        rather than a direct email match, so the
+        corresponding cell can be highlighted for manual
+        verification.
+        """
+
+        if suggestions_df.empty:
+            return set()
+
+        return {
+            email.strip().lower()
+            for email in suggestions_df["registered_email"]
+        }
+
+    @staticmethod
+    def update_attendance(
+        worksheet: Worksheet,
+        attendance_lookup: dict,
+        review_lookup: set,
+        ignored_lookup: set,
+        corrected_lookup: set,
+        technology: str
+    ):
+        """
+        Updates one company worksheet
+        with attendance information.
+        """
+
+        column_map = CompanyReport.get_column_mapping(
+            worksheet
+        )
+
+        participant_rows = CompanyReport.get_participant_rows(
+            worksheet,
+            column_map
+        )
+
+        technology_key = normalize_text(technology)
+
+        if technology_key not in column_map:
+
+            raise ValueError(
+                f"No '{technology}' column found on worksheet "
+                f"'{worksheet.title}'."
+            )
+
+        technology_column = column_map[technology_key]
+
+        for email, row_number in participant_rows.items():
+
+            value = 0
+
+            if email in attendance_lookup:
+                value = attendance_lookup[email]
+
+            if email in ignored_lookup:
+                value = "Ignored"
+
+            if email in review_lookup:
+                value = "Review"
+
+            cell = worksheet.cell(
+                row=row_number,
+                column=technology_column
+            )
+
+            cell.value = value
+
+            if email in corrected_lookup:
+                cell.fill = CORRECTED_FILL
+
+    @staticmethod
+    def get_technology_columns(worksheet: Worksheet) -> list:
+        """
+        Returns the worksheet column numbers that hold
+        technology attendance values, i.e. every header
+        that isn't structural (name, email, totals, etc).
+
+        Reads the header row directly rather than via
+        get_column_mapping()'s dict, because a dict keyed
+        by header text collapses duplicate headers (e.g.
+        HAVISOLUTIONS has two "Role Model" columns) down
+        to one column — silently dropping the other from
+        any totals.
+        """
+
+        columns = []
+
+        for cell in worksheet[1]:
+
+            if cell.value is None:
+                continue
+
+            if normalize_text(cell.value) in _STRUCTURAL_HEADERS:
+                continue
+
+            columns.append(cell.column)
+
+        return columns
+
+    @staticmethod
+    def find_grand_total_row(worksheet: Worksheet):
+        """
+        Locates the Grand Total row by its label in
+        column A. Row position varies per worksheet, so
+        this searches rather than assumes a fixed offset.
+        """
+
+        for row in range(2, worksheet.max_row + 1):
+
+            label = worksheet.cell(row=row, column=1).value
+
+            if label and normalize_text(label) == _GRAND_TOTAL_LABEL:
+                return row
+
+        return None
+
+    @staticmethod
+    def calculate_totals(worksheet: Worksheet) -> None:
+        """
+        Writes per-participant Total Minutes / Total hours
+        formulas and populates the Grand Total row.
+
+        Uses native Excel SUM formulas rather than computing
+        values in Python: SUM() ignores the "Ignored" / "Review"
+        text values that update_attendance() writes into
+        technology cells, so the exclusion rule doesn't need to
+        be duplicated here, and totals stay live if the workbook
+        is later edited by hand.
+        """
+
+        column_map = CompanyReport.get_column_mapping(
+            worksheet
+        )
+
+        participant_rows = CompanyReport.get_participant_rows(
+            worksheet,
+            column_map
+        )
+
+        if not participant_rows:
+            return
+
+        technology_columns = CompanyReport.get_technology_columns(
+            worksheet
+        )
+
+        if not technology_columns:
+            return
+
+        first_tech_letter = get_column_letter(min(technology_columns))
+        last_tech_letter = get_column_letter(max(technology_columns))
+
+        total_minutes_column = column_map[normalize_text("Total Minutes")]
+        total_hours_column = column_map[normalize_text("Total hours")]
+
+        total_minutes_letter = get_column_letter(total_minutes_column)
+
+        for row_number in participant_rows.values():
+
+            worksheet.cell(
+                row=row_number,
+                column=total_minutes_column
+            ).value = (
+                f"=SUM({first_tech_letter}{row_number}:"
+                f"{last_tech_letter}{row_number})"
+            )
+
+            worksheet.cell(
+                row=row_number,
+                column=total_hours_column
+            ).value = f"=ROUND({total_minutes_letter}{row_number}/60,0)"
+
+        grand_total_row = CompanyReport.find_grand_total_row(worksheet)
+
+        if grand_total_row is None:
+            return
+
+        first_row = min(participant_rows.values())
+        last_row = max(participant_rows.values())
+
+        for column in technology_columns:
+
+            letter = get_column_letter(column)
+
+            worksheet.cell(
+                row=grand_total_row,
+                column=column
+            ).value = f"=SUM({letter}{first_row}:{letter}{last_row})"
+
+        worksheet.cell(
+            row=grand_total_row,
+            column=total_minutes_column
+        ).value = (
+            f"=SUM({total_minutes_letter}{first_row}:"
+            f"{total_minutes_letter}{last_row})"
+        )
+
+        worksheet.cell(
+            row=grand_total_row,
+            column=total_hours_column
+        ).value = f"=ROUND({total_minutes_letter}{grand_total_row}/60,0)"
+
+    @staticmethod
+    def is_valid_company_sheet(
+        worksheet: Worksheet
+    ) -> bool:
+        """
+        Returns True if the worksheet
+        contains the expected participant layout.
+        """
+
+        column_map = CompanyReport.get_column_mapping(
+            worksheet
+        )
+
+        required_columns = [
+            "Email ID",
+            "Full Name"
+        ]
+
+        return all(
+            normalize_text(column) in column_map
+            for column in required_columns
+        )
