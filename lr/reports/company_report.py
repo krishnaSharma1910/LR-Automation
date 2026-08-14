@@ -20,7 +20,8 @@ Author:
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from lr.exporters.excel_styles import CORRECTED_FILL
+from config.technologies import TECHNOLOGY_COLUMN_ALIASES
+from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 
 
 def normalize_text(value) -> str:
@@ -129,15 +130,30 @@ class CompanyReport:
 
 
     @staticmethod
-    def build_review_lookup(remaining_df) -> set:
+    def build_review_lookup(review_candidates_df) -> set:
         """
-        Returns all participant emails
-        that still require reconciliation.
+        Returns registered participant emails that are the
+        best candidate match for an unresolved attendee (from
+        name/email-username similarity), so their row can be
+        flagged "Review" pending manual confirmation.
+
+        Only the top (highest-confidence) candidate per
+        unresolved attendee is used - review_candidates_df
+        lists candidates in descending confidence order per
+        attendee.
         """
+
+        if review_candidates_df.empty:
+            return set()
+
+        top_candidates = review_candidates_df.drop_duplicates(
+            subset="zoom_email",
+            keep="first"
+        )
 
         return {
             email.strip().lower()
-            for email in remaining_df["email"]
+            for email in top_candidates["candidate_email"]
         }
 
 
@@ -199,6 +215,22 @@ class CompanyReport:
 
         if technology_key not in column_map:
 
+            # The technology's own column isn't present -
+            # try any known historical rename (e.g. an older
+            # template still says "Role Model" where a newer
+            # one says "PLS") before giving up.
+            for alias in TECHNOLOGY_COLUMN_ALIASES.get(technology, []):
+
+                alias_key = normalize_text(alias)
+
+                if alias_key in column_map:
+
+                    technology_key = alias_key
+
+                    break
+
+        if technology_key not in column_map:
+
             raise ValueError(
                 f"No '{technology}' column found on worksheet "
                 f"'{worksheet.title}'."
@@ -216,7 +248,13 @@ class CompanyReport:
             if email in ignored_lookup:
                 value = "Ignored"
 
-            if email in review_lookup:
+            # "Review" marks a candidate match for an unresolved
+            # attendee, not necessarily this person's own
+            # attendance - it must never overwrite a value this
+            # person already has confirmed under their own email.
+            is_review = value == 0 and email in review_lookup
+
+            if is_review:
                 value = "Review"
 
             cell = worksheet.cell(
@@ -228,6 +266,8 @@ class CompanyReport:
 
             if email in corrected_lookup:
                 cell.fill = CORRECTED_FILL
+            elif is_review:
+                cell.fill = REVIEW_FILL
 
     @staticmethod
     def get_technology_columns(worksheet: Worksheet) -> list:

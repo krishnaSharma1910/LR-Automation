@@ -51,7 +51,11 @@ ATTENDANCE_RULES = {
     },
 
     "PLS": {
-        "max_minutes": 120
+        "max_minutes": 110
+    },
+
+    "Role Model": {
+        "max_minutes": 110
     },
 
     "LMS": {

@@ -48,7 +48,7 @@ class LMSParser:
     Reads and scopes the LMS engagement export.
     """
 
-    REQUIRED_COLUMNS = ["Email", "Batch Name", "Module", "In Minutes"]
+    REQUIRED_COLUMNS = ["Name", "Email", "Batch Name", "Module", "In Minutes"]
 
     @staticmethod
     def load(
@@ -61,9 +61,16 @@ class LMSParser:
         column shape. Company scoping happens further
         downstream via Participant_Master, the same way it
         does for every other technology.
+
+        The export has shown up as both .xlsx and .csv across
+        different months, so the reader is picked from the
+        file's actual extension rather than assumed.
         """
 
-        df = pd.read_excel(file_path)
+        if file_path.suffix.lower() == ".csv":
+            df = pd.read_csv(file_path)
+        else:
+            df = pd.read_excel(file_path)
 
         missing = [
             column
@@ -103,6 +110,7 @@ class LMSParser:
 
         df = df.rename(
             columns={
+                "Name": ZOOM_COLUMNS["name"],
                 "Email": ZOOM_COLUMNS["email"],
                 "In Minutes": ZOOM_COLUMNS["minutes"]
             }
@@ -110,6 +118,7 @@ class LMSParser:
 
         email_column = ZOOM_COLUMNS["email"]
         minute_column = ZOOM_COLUMNS["minutes"]
+        name_column = ZOOM_COLUMNS["name"]
 
         df[email_column] = (
             df[email_column]
@@ -127,7 +136,7 @@ class LMSParser:
 
         df[minute_column] = df[minute_column].astype(int)
 
-        df = df[[email_column, minute_column]]
+        df = df[[name_column, email_column, minute_column]]
 
         stats = {
 

@@ -29,3 +29,14 @@ CORRECTED_FILL = PatternFill(
     end_color="FFFF00",
     fill_type="solid"
 )
+
+# Marks a cell written as "Review": a registered participant
+# who is the best candidate match for an unresolved attendee
+# (found via name/email-username similarity), pending manual
+# confirmation. Distinct from CORRECTED_FILL since nothing
+# has actually been applied here yet.
+REVIEW_FILL = PatternFill(
+    start_color="FFC000",
+    end_color="FFC000",
+    fill_type="solid"
+)

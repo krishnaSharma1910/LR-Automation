@@ -70,7 +70,7 @@ class LearningReport:
         template_path,
         output_path,
         final_attendance_df,
-        remaining_df,
+        review_candidates_df,
         ignored_df,
         suggestions_df,
         technology
@@ -125,7 +125,7 @@ class LearningReport:
         )
 
         review_lookup = CompanyReport.build_review_lookup(
-            remaining_df
+            review_candidates_df
         )
 
         ignored_lookup = CompanyReport.build_ignored_lookup(

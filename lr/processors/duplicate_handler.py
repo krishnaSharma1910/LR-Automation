@@ -36,6 +36,7 @@ class DuplicateHandler:
 
         email_column = ZOOM_COLUMNS["email"]
         minutes_column = ZOOM_COLUMNS["minutes"]
+        name_column = ZOOM_COLUMNS["name"]
 
         raw_records = len(attendance_df)
 
@@ -47,7 +48,15 @@ class DuplicateHandler:
 
             .agg({
 
-                minutes_column: "sum"
+                minutes_column: "sum",
+
+                # A participant's display name can vary slightly
+                # across duplicate join records (e.g. one entry
+                # via a co-host's renamed session); the first
+                # occurrence is kept since it's only used for
+                # downstream name-based reconciliation, not
+                # identity matching.
+                name_column: "first"
 
             })
 
