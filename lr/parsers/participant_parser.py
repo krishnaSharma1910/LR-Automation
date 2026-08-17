@@ -8,10 +8,25 @@ Module:
 Purpose:
     Reads and standardizes participant master files.
 
+    The export has shown up as both .xlsx and .csv across
+    different periods, so the reader is picked from the
+    file's actual extension rather than assumed (same
+    approach as LMSParser). CSV exports saved from Excel on
+    Windows are typically cp1252, not UTF-8, so a plain
+    utf-8 read is tried first and cp1252 is the fallback.
+
+    Some participants are tagged SPOC (a company point of
+    contact, not a trainee) in an extra column that has no
+    header of its own - the flag is detected by its "SPOC"
+    value rather than assumed to sit in a fixed column
+    position, since that position has already shifted once.
+
 Version:
-    v1.5.1
+    v1.6.0
 =========================================================
 """
+
+from pathlib import Path
 
 import pandas as pd
 
@@ -26,7 +41,36 @@ class ParticipantParser:
     @staticmethod
     def load(file_path):
 
-        df = pd.read_excel(file_path)
+        file_path = Path(file_path)
+
+        if file_path.suffix.lower() == ".csv":
+
+            try:
+                df = pd.read_csv(file_path, encoding="utf-8-sig")
+            except UnicodeDecodeError:
+                df = pd.read_csv(file_path, encoding="cp1252")
+
+        else:
+
+            df = pd.read_excel(file_path)
+
+        # ---------------------------------------------
+        # Detect the SPOC flag column before it's
+        # dropped as an unnamed column
+        # ---------------------------------------------
+
+        is_spoc = pd.Series(False, index=df.index)
+
+        for column in df.columns:
+
+            if not str(column).startswith("Unnamed"):
+                continue
+
+            flagged = (
+                df[column].astype(str).str.strip().str.upper() == "SPOC"
+            )
+
+            is_spoc = is_spoc | flagged
 
         # ---------------------------------------------
         # Remove unnamed columns
@@ -36,6 +80,8 @@ class ParticipantParser:
             :,
             ~df.columns.astype(str).str.startswith("Unnamed")
         ]
+
+        df["is_spoc"] = is_spoc.values
 
         # ---------------------------------------------
         # Rename source columns
@@ -61,7 +107,7 @@ class ParticipantParser:
         # Keep only required columns
         # ---------------------------------------------
 
-        df = df[required].copy()
+        df = df[required + ["is_spoc"]].copy()
 
         # ---------------------------------------------
         # Remove empty rows

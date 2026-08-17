@@ -27,14 +27,23 @@ Purpose:
     for scoping rows to a reporting period and is deliberately
     not used for filtering.
 
+    The export always carries a "Duration (HH:mm:ss)" column.
+    Earlier exports also carried an "In Minutes" column that
+    was filled in by hand from an Excel formula converting
+    that duration - more recent exports (e.g. August 2026)
+    stopped including it, so it's now derived here instead,
+    the same way the manual formula did: total duration
+    seconds / 60, rounded half up.
+
 Version:
-    v1.1.0
+    v1.2.0
 
 Author:
     Krishna Sharma
 =========================================================
 """
 
+import math
 import re
 from pathlib import Path
 
@@ -48,7 +57,10 @@ class LMSParser:
     Reads and scopes the LMS engagement export.
     """
 
-    REQUIRED_COLUMNS = ["Name", "Email", "Batch Name", "Module", "In Minutes"]
+    REQUIRED_COLUMNS = ["Name", "Email", "Batch Name", "Module"]
+
+    DURATION_COLUMN = "Duration (HH:mm:ss)"
+    MINUTES_COLUMN = "In Minutes"
 
     @staticmethod
     def load(
@@ -83,6 +95,27 @@ class LMSParser:
             raise ValueError(
                 f"Missing required columns: {missing}"
             )
+
+        if LMSParser.MINUTES_COLUMN not in df.columns:
+
+            if LMSParser.DURATION_COLUMN not in df.columns:
+
+                raise ValueError(
+                    f"Missing required columns: "
+                    f"['{LMSParser.MINUTES_COLUMN}' or "
+                    f"'{LMSParser.DURATION_COLUMN}']"
+                )
+
+            total_seconds = pd.to_timedelta(
+                df[LMSParser.DURATION_COLUMN].astype(str)
+            ).dt.total_seconds()
+
+            # Round half up (e.g. 2.5 -> 3), matching the Excel
+            # formula this replaces - Python's round() rounds
+            # half to even instead, which would silently differ.
+            df[LMSParser.MINUTES_COLUMN] = (
+                total_seconds / 60 + 0.5
+            ).apply(math.floor)
 
         total_rows = len(df)
 

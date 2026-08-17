@@ -9,6 +9,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from config.settings import INPUT_DIR, OUTPUT_DIR, LOG_DIR
+from config.participant_schema import CANONICAL_COLUMNS
 
 from lr.core.logger import Logger
 
@@ -107,12 +108,23 @@ def run_reconciliation_and_report(attendance_df, technology, output_path):
     # STEP 6 : Locate Participant Master
     # =====================================================
 
-    master_file = Path("data/master/Participant_Master.xlsx")
+    master_file = next(
+        (
+            candidate
+            for candidate in (
+                Path("data/master/Participant_Master.xlsx"),
+                Path("data/master/Participant_Master.csv")
+            )
+            if candidate.exists()
+        ),
+        None
+    )
 
-    if not master_file.exists():
+    if master_file is None:
 
         Logger.error(
-            "Participant_Master.xlsx not found in data/master."
+            "Participant_Master.xlsx or Participant_Master.csv not "
+            "found in data/master."
         )
 
         return False
@@ -183,6 +195,29 @@ def run_reconciliation_and_report(attendance_df, technology, output_path):
     ignored_df, review_df = classify_unmatched_attendees(
         unmatched_df
     )
+
+    # SPOCs are registered participants (they have a normal
+    # roster row), not unmatched attendees - but they're
+    # company points of contact, not trainees, so their
+    # attendance should never count toward the tally even if
+    # they join a session. Folding them into ignored_df reuses
+    # the same "Ignored" display/SUM-exclusion path already
+    # used for unmatched attendees.
+    spoc_df = participant_df.loc[
+        participant_df["is_spoc"],
+        [CANONICAL_COLUMNS["email"]]
+    ].rename(columns={CANONICAL_COLUMNS["email"]: "email"})
+
+    if not spoc_df.empty:
+
+        ignored_df = pd.concat(
+            [ignored_df, spoc_df],
+            ignore_index=True
+        )
+
+        Logger.success(
+            f"SPOCs (excluded from tally) : {len(spoc_df)}"
+        )
 
     Logger.success(
         f"Ignored Attendees  : {len(ignored_df)}"
