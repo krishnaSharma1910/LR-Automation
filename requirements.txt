@@ -1,0 +1,10 @@
+pandas==3.0.5
+openpyxl==3.1.5
+sqlalchemy==2.0.52
+alembic==1.19.1
+python-dotenv==1.2.3
+
+# PostgreSQL driver - required once DATABASE_URL (.env) points
+# at Postgres instead of the local SQLite default (see
+# lr/db/session.py). Not needed for the SQLite-only path.
+psycopg2-binary==2.9.12

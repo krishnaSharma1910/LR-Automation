@@ -61,21 +61,3 @@ class AttendanceUpdater:
                 )
 
         return mapped_df.reset_index()
-        # Update attendance
-        for index, row in mapped_df.iterrows():
-
-            email = row["email"]
-
-            if email in attendance_lookup:
-
-                minutes = attendance_lookup[email]
-
-                mapped_df.at[index, "attendance_minutes"] = minutes
-
-                mapped_df.at[index, "attendance_status"] = (
-                    "Present"
-                    if minutes > 0
-                    else "Absent"
-                )
-
-        return mapped_df

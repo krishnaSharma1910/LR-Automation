@@ -49,6 +49,8 @@ OUTPUT_DIR = DATA_DIR / "output"
 
 LOG_DIR = DATA_DIR / "logs"
 
+DB_DIR = DATA_DIR / "db"
+
 
 # =========================================================
 # Supported File Types
@@ -68,6 +70,7 @@ for directory in [
     INPUT_DIR,
     MASTER_DIR,
     OUTPUT_DIR,
-    LOG_DIR
+    LOG_DIR,
+    DB_DIR
 ]:
     directory.mkdir(parents=True, exist_ok=True)

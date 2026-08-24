@@ -17,7 +17,6 @@ Author:
 =========================================================
 """
 
-from importlib.resources import path
 from pathlib import Path
 
 import pandas as pd
@@ -90,6 +89,15 @@ class ReconciliationParser:
         )
 
         reconciliation_df = reconciliation_df.fillna("")
+
+        for column in ReconciliationParser.REQUIRED_COLUMNS:
+
+            reconciliation_df[column] = (
+                reconciliation_df[column]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+            )
 
         reconciliation_df = reconciliation_df.drop_duplicates(
             subset=["zoom_email"],

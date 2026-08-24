@@ -75,14 +75,15 @@ TECHNOLOGY_KEYWORDS = {
 }
 
 
-# Historical renames: a technology's underlying worksheet
-# column name has changed over time (Role Model was rebranded
-# as Professional Life Skills / PLS). When a technology's own
-# column isn't present in the template - e.g. an older
-# template still has "Role Model" instead of "PLS" - these
-# aliases are tried as a fallback, so report generation works
-# regardless of which era's template is loaded, without
-# needing to manually rename columns between periods.
+# PLS and Role Model are two distinct sessions that share one
+# report column - only one of them is ever scheduled in a given
+# month, so whichever one actually ran that cycle fills the
+# same slot (this is not a one-time rename that the template
+# just hasn't caught up to). When a run's own detected
+# technology name isn't present as a column in the template,
+# these aliases are tried as a fallback, so report generation
+# works regardless of which of the two names this month's
+# session used.
 TECHNOLOGY_COLUMN_ALIASES = {
 
     "PLS": ["Role Model"],

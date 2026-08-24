@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from config.technologies import TECHNOLOGY_COLUMN_ALIASES
+from config.rules import ATTENDANCE_RULES
 from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 
 
@@ -189,6 +190,58 @@ class CompanyReport:
         }
 
     @staticmethod
+    def resolve_attendance(
+        email: str,
+        attendance_lookup: dict,
+        review_lookup: set,
+        ignored_lookup: set,
+        max_minutes=None
+    ):
+        """
+        Decides one participant's cell value/status from the
+        three lookups, using the same priority written to
+        Excel: Ignored > Review-candidate > matched/absent.
+
+        Pulled out of update_attendance() as its own function
+        so the database write-path can make the identical
+        decision without a second, separately-maintained copy
+        of this logic that could quietly drift from what's
+        actually written to the report.
+
+        attendance_lookup holds the RAW (deduplicated but
+        uncapped) minutes - the per-technology attendance cap
+        is applied here, at the point a value is actually
+        decided, rather than earlier in the pipeline. This is
+        deliberate: capping early would permanently destroy the
+        true observed duration before it's ever recorded
+        anywhere. Callers that need the report-facing (capped)
+        number pass max_minutes; the database write-path omits
+        it to get the true raw value for AttendanceRecord.raw_minutes.
+
+        Returns (value, is_review) - value is an int, or the
+        literal string "Ignored"/"Review".
+        """
+
+        value = attendance_lookup.get(email, 0)
+
+        if email in ignored_lookup:
+            return "Ignored", False
+
+        # "Review" marks a candidate match for an unresolved
+        # attendee, not necessarily this person's own
+        # attendance - it must never overwrite a value this
+        # person already has confirmed under their own email.
+        is_review = value == 0 and email in review_lookup
+
+        if is_review:
+            return "Review", True
+
+        if max_minutes is not None and isinstance(value, (int, float)):
+            value = min(value, max_minutes)
+
+        return value, False
+
+    @staticmethod
     def update_attendance(
         worksheet: Worksheet,
         attendance_lookup: dict,
@@ -238,24 +291,19 @@ class CompanyReport:
 
         technology_column = column_map[technology_key]
 
+        # attendance_lookup holds raw (uncapped) minutes - the
+        # report-facing value is capped here, at write time, so
+        # the raw duration stays available upstream (e.g. for
+        # AttendanceRecord.raw_minutes) instead of being
+        # destroyed the moment a rule is applied.
+        max_minutes = ATTENDANCE_RULES.get(technology, {}).get("max_minutes")
+
         for email, row_number in participant_rows.items():
 
-            value = 0
-
-            if email in attendance_lookup:
-                value = attendance_lookup[email]
-
-            if email in ignored_lookup:
-                value = "Ignored"
-
-            # "Review" marks a candidate match for an unresolved
-            # attendee, not necessarily this person's own
-            # attendance - it must never overwrite a value this
-            # person already has confirmed under their own email.
-            is_review = value == 0 and email in review_lookup
-
-            if is_review:
-                value = "Review"
+            value, is_review = CompanyReport.resolve_attendance(
+                email, attendance_lookup, review_lookup, ignored_lookup,
+                max_minutes
+            )
 
             cell = worksheet.cell(
                 row=row_number,

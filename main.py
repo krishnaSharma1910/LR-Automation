@@ -15,12 +15,15 @@ from lr.core.logger import Logger
 
 from lr.parsers.zoom_parser import ZoomParser
 from lr.parsers.lms_parser import LMSParser
-from lr.parsers.participant_parser import ParticipantParser
+
+from lr.db.session import get_session
+from lr.db.repository import load_participants, load_reconciliation_mappings
+from lr.db import write_path
+from lr.reports.company_report import normalize_text
 
 from lr.metadata.metadata_parser import MetadataParser
 from lr.mappers.attendance_updater import AttendanceUpdater
 from lr.processors.duplicate_handler import DuplicateHandler
-from lr.processors.attendance_processor import AttendanceProcessor
 from lr.mappers.attendance_mapper import AttendanceMapper
 from lr.reconciliation.email_reconciliation import EmailReconciliation
 from lr.reconciliation.name_reconciliation import NameReconciliation
@@ -90,7 +93,14 @@ def detect_report_type(file_path: Path) -> str:
     return "unknown"
 
 
-def run_reconciliation_and_report(attendance_df, technology, output_path):
+def run_reconciliation_and_report(
+    attendance_df,
+    technology,
+    output_path,
+    cycle_info=None,
+    batch_run_file=None,
+    db_session=None
+):
     """
     Takes a cleaned, deduplicated, rule-applied attendance
     dataframe (Email + minutes, Zoom-parser-shaped) through
@@ -102,42 +112,57 @@ def run_reconciliation_and_report(attendance_df, technology, output_path):
     from here on (which report to update, who's registered,
     who needs review) works identically regardless of where
     the attendance came from.
+
+    cycle_info (cohort/phase/month/year) and batch_run_file are
+    optional - when given, attendance and reconciliation
+    resolutions are also persisted to the database (the
+    write-path) alongside the Excel report, tagged to that
+    source file for traceability. Wrapped in its own try/except
+    below so a write-path issue can't take down report
+    generation, which remains the primary, load-bearing
+    deliverable.
+
+    db_session, when given (batch runs pass their own), is
+    reused rather than opened fresh - batch_run_file was
+    created against that same session, and mutating it through
+    a second, independent session wouldn't actually persist
+    (SQLAlchemy tracks pending changes per-session). Standalone
+    callers (no batch in progress) leave this None and get a
+    session opened and closed here as before.
     """
 
-    # =====================================================
-    # STEP 6 : Locate Participant Master
-    # =====================================================
+    owns_session = db_session is None
 
-    master_file = next(
-        (
-            candidate
-            for candidate in (
-                Path("data/master/Participant_Master.xlsx"),
-                Path("data/master/Participant_Master.csv")
-            )
-            if candidate.exists()
-        ),
-        None
-    )
+    if owns_session:
+        db_session = get_session()
 
-    if master_file is None:
+    # =====================================================
+    # STEP 6/7 : Load Participants (database-backed)
+    # =====================================================
+    #
+    # Participant_Master.xlsx is no longer read directly here -
+    # the database is now the system of record for who's
+    # registered. Roster edits (new participants, SPOC flags,
+    # drop-outs) take effect after being re-imported via
+    # lr/db/backfill.py, not immediately on editing the Excel
+    # file. See lr/db/repository.py for the read-path.
+
+    Logger.info("Reading participants from database")
+
+    participant_df, participant_stats = load_participants(db_session)
+
+    if participant_df.empty:
 
         Logger.error(
-            "Participant_Master.xlsx or Participant_Master.csv not "
-            "found in data/master."
+            "No active participants found in the database. Run "
+            "`python -m lr.db.backfill` at least once to load the "
+            "roster."
         )
 
+        if owns_session:
+            db_session.close()
+
         return False
-
-    Logger.info(f"Reading {master_file.name}")
-
-    # =====================================================
-    # STEP 7 : Parse Participant Master
-    # =====================================================
-
-    participant_df, participant_stats = ParticipantParser.load(
-        master_file
-    )
 
     Logger.success(
         f"Participants Loaded : {participant_stats['total_records']}"
@@ -250,22 +275,11 @@ def run_reconciliation_and_report(attendance_df, technology, output_path):
     # =====================================================
     # STEP 8.2 : Apply Previous Reconciliations
     # =====================================================
+    #
+    # Same database-backed swap as participants above -
+    # Reconciliation_Master.xlsx is no longer read directly.
 
-    from lr.parsers.reconciliation_parser import ReconciliationParser
-
-    reconciliation_master_path = Path(
-        "data/master/Reconciliation_Master.xlsx"
-    )
-
-    reconciliation_master_df = pd.DataFrame(
-        columns=["zoom_email", "registered_email"]
-    )
-
-    if reconciliation_master_path.exists():
-
-        reconciliation_master_df = ReconciliationParser.load(
-            reconciliation_master_path
-        )
+    reconciliation_master_df = load_reconciliation_mappings(db_session)
 
     attendance_updates_df, remaining_df = ReconciliationLookup.apply(
         review_df,
@@ -431,10 +445,72 @@ def run_reconciliation_and_report(attendance_df, technology, output_path):
         technology=technology
     )
 
+    # =====================================================
+    # STEP 10 : Persist to database (write-path)
+    # =====================================================
+
+    if cycle_info is not None:
+
+        try:
+
+            reporting_cycle = write_path.get_or_create_reporting_cycle(
+                db_session,
+                cohort=cycle_info["cohort"],
+                phase=cycle_info["phase"],
+                month=cycle_info["month"],
+                year=cycle_info["year"]
+            )
+
+            technology_lookup = write_path.build_technology_lookup(
+                db_session
+            )
+
+            write_path.write_attendance(
+                db_session,
+                participant_df=participant_df,
+                final_attendance_df=final_attendance_df,
+                review_candidates_df=name_suggestions_df,
+                ignored_df=ignored_df,
+                suggestions_df=suggestions_df,
+                technology_name=technology,
+                technology_lookup=technology_lookup,
+                reporting_cycle=reporting_cycle,
+                batch_run_file=batch_run_file
+            )
+
+            write_path.promote_reconciliation_suggestions(
+                db_session,
+                suggestions_df,
+                approved_by="auto: username match"
+            )
+
+            if batch_run_file is not None:
+
+                write_path.finish_batch_run_file(
+                    db_session,
+                    batch_run_file,
+                    status="success",
+                    reporting_cycle=reporting_cycle,
+                    technology=technology_lookup.get(
+                        normalize_text(technology)
+                    ),
+                    detected_label=technology
+                )
+
+        except Exception as exc:
+
+            Logger.error(
+                f"Database write-path failed (Excel report was still "
+                f"generated successfully): {exc}"
+            )
+
+    if owns_session:
+        db_session.close()
+
     return True
 
 
-def process_zoom_report(zoom_file):
+def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
     """
     Processes a single technology's Zoom attendance report.
 
@@ -443,6 +519,10 @@ def process_zoom_report(zoom_file):
     known, already-logged reason (e.g. unrecognized
     technology) - output_path is None in that case. Raises on
     unexpected failures.
+
+    batch_run_file, when given, tags any attendance/
+    reconciliation records this run writes to the database with
+    which ingested file produced them (see lr/db/write_path.py).
     """
 
     Logger.info(f"Reading {zoom_file.name}")
@@ -502,13 +582,15 @@ def process_zoom_report(zoom_file):
     )
 
     # =====================================================
-    # STEP 5 : Apply Attendance Rules
+    # STEP 5 : Attendance Rules
     # =====================================================
-
-    attendance_df = AttendanceProcessor.apply_rules(
-        attendance_df,
-        metadata.technology
-    )
+    #
+    # The per-technology minute cap is no longer applied here.
+    # attendance_df carries the raw (deduplicated but uncapped)
+    # duration all the way through reconciliation, so the true
+    # observed duration survives into AttendanceRecord.raw_minutes.
+    # The cap is applied at the point a report value is actually
+    # decided (CompanyReport.resolve_attendance), not before.
 
     print("\nProcessed Attendance\n")
 
@@ -520,16 +602,26 @@ def process_zoom_report(zoom_file):
 
     output_path = OUTPUT_DIR / output_filename
 
+    cycle_info = {
+        "cohort": metadata.cohort,
+        "phase": metadata.phase,
+        "month": metadata.month,
+        "year": metadata.year
+    }
+
     succeeded = run_reconciliation_and_report(
         attendance_df=attendance_df,
         technology=metadata.technology,
-        output_path=output_path
+        output_path=output_path,
+        cycle_info=cycle_info,
+        batch_run_file=batch_run_file,
+        db_session=db_session
     )
 
     return succeeded, (output_path if succeeded else None)
 
 
-def process_lms_report(lms_file, output_path=None):
+def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_session=None):
     """
     Processes the LMS engagement export.
 
@@ -602,6 +694,7 @@ def process_lms_report(lms_file, output_path=None):
         return False
 
     cohort = cycle_match.group("cohort")
+    phase = cycle_match.group("phase")
     month = cycle_match.group("month")
     year = cycle_match.group("year")
 
@@ -651,25 +744,31 @@ def process_lms_report(lms_file, output_path=None):
     )
 
     # =====================================================
-    # STEP 5 : Apply Attendance Rules
+    # STEP 5 : Attendance Rules
     # =====================================================
     #
-    # LMS has no attendance cap (config/rules.py "LMS" has
-    # max_minutes=None), unlike live sessions.
-
-    attendance_df = AttendanceProcessor.apply_rules(
-        attendance_df,
-        "LMS"
-    )
+    # No cap applied here - see the equivalent note in
+    # process_zoom_report(). LMS itself has no cap anyway
+    # (config/rules.py "LMS" has max_minutes=None).
 
     print("\nProcessed LMS Attendance\n")
 
     print(attendance_df.head())
 
+    cycle_info = {
+        "cohort": cohort,
+        "phase": phase,
+        "month": month,
+        "year": year
+    }
+
     return run_reconciliation_and_report(
         attendance_df=attendance_df,
         technology="LMS",
-        output_path=output_path
+        output_path=output_path,
+        cycle_info=cycle_info,
+        batch_run_file=batch_run_file,
+        db_session=db_session
     )
 
 
@@ -707,15 +806,29 @@ def run_batch(folder):
 
         return
 
+    db_session = get_session()
+
+    batch_run = write_path.start_batch_run(db_session, folder)
+
     results = []
 
     zoom_files = []
 
     lms_files = []
 
+    # file -> its BatchRunFile row, created up front (even for
+    # skipped/unrecognized files) so every file this batch
+    # touched has a database record, not just the successful
+    # ones.
+    batch_run_files = {}
+
     for file_path in candidate_files:
 
         report_type = detect_report_type(file_path)
+
+        batch_run_files[file_path] = write_path.create_batch_run_file(
+            db_session, batch_run, file_path.name, report_type
+        )
 
         if report_type == "zoom":
             zoom_files.append(file_path)
@@ -726,6 +839,13 @@ def run_batch(folder):
             Logger.warning(
                 f"{file_path.name}: doesn't look like a Zoom report or "
                 f"an LMS export - skipping."
+            )
+
+            write_path.finish_batch_run_file(
+                db_session,
+                batch_run_files[file_path],
+                status="skipped",
+                detail="Unrecognized file type (not a Zoom report or LMS export)"
             )
 
             results.append({
@@ -762,11 +882,17 @@ def run_batch(folder):
             f"[{index}/{len(batch_files)}] Processing {file_path.name}"
         )
 
+        batch_run_file = batch_run_files[file_path]
+
         try:
 
             if file_path in zoom_files:
 
-                succeeded, output_path = process_zoom_report(file_path)
+                succeeded, output_path = process_zoom_report(
+                    file_path,
+                    batch_run_file=batch_run_file,
+                    db_session=db_session
+                )
 
                 if output_path:
                     zoom_output_paths.add(output_path)
@@ -781,7 +907,9 @@ def run_batch(folder):
 
                 succeeded = process_lms_report(
                     file_path,
-                    output_path=known_output_path
+                    output_path=known_output_path,
+                    batch_run_file=batch_run_file,
+                    db_session=db_session
                 )
 
             if succeeded:
@@ -810,6 +938,19 @@ def run_batch(folder):
                     "detail": "See log above for reason"
                 })
 
+                # Only finish here if run_reconciliation_and_report
+                # never reached its own (richer) success path -
+                # e.g. an unrecognized technology bailed out before
+                # a reporting cycle even existed to record.
+                if batch_run_file.status == "running":
+
+                    write_path.finish_batch_run_file(
+                        db_session,
+                        batch_run_file,
+                        status="skipped",
+                        detail="See log above for reason"
+                    )
+
         except Exception as exc:
 
             Logger.error(
@@ -822,6 +963,20 @@ def run_batch(folder):
                 "status": "failed",
                 "detail": str(exc)
             })
+
+            write_path.finish_batch_run_file(
+                db_session, batch_run_file, status="failed", detail=str(exc)
+            )
+
+    batch_status = (
+        "completed"
+        if all(r["status"] == "success" for r in results)
+        else "completed_with_errors"
+    )
+
+    write_path.finish_batch_run(db_session, batch_run, status=batch_status)
+
+    db_session.close()
 
     print_batch_summary(results)
 
@@ -923,13 +1078,28 @@ def main():
 
     report_type = detect_report_type(report_file)
 
+    # Single-file runs get the same batch run history tracking
+    # as --batch (a BatchRun of one), so DB history is complete
+    # regardless of which mode was used to process a file.
+    db_session = get_session()
+
+    batch_run = write_path.start_batch_run(db_session, INPUT_DIR)
+
+    batch_run_file = write_path.create_batch_run_file(
+        db_session, batch_run, report_file.name, report_type
+    )
+
     if report_type == "zoom":
 
-        process_zoom_report(report_file)
+        succeeded, _ = process_zoom_report(
+            report_file, batch_run_file=batch_run_file, db_session=db_session
+        )
 
     elif report_type == "lms":
 
-        process_lms_report(report_file)
+        succeeded = process_lms_report(
+            report_file, batch_run_file=batch_run_file, db_session=db_session
+        )
 
     else:
 
@@ -937,6 +1107,25 @@ def main():
             f"{report_file.name}: doesn't look like a Zoom report or "
             f"an LMS export - can't tell how to process it."
         )
+
+        succeeded = False
+
+    if batch_run_file.status == "running":
+
+        write_path.finish_batch_run_file(
+            db_session,
+            batch_run_file,
+            status="success" if succeeded else "skipped",
+            detail=None if succeeded else "See log above for reason"
+        )
+
+    write_path.finish_batch_run(
+        db_session,
+        batch_run,
+        status="completed" if succeeded else "completed_with_errors"
+    )
+
+    db_session.close()
 
 
 if __name__ == "__main__":

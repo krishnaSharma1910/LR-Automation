@@ -1,0 +1,374 @@
+"""
+=========================================================
+Learning Report Automation
+
+Module:
+    write_path.py
+
+Purpose:
+    Persists attendance, reconciliation resolutions, and
+    batch run history to the database as a side effect of
+    processing a file - the write-side counterpart to
+    lr/db/repository.py's read-path.
+
+    AttendanceRecord.raw_minutes holds the true deduplicated-
+    but-UNCAPPED total. The per-technology cap used to be
+    applied early (right after deduplication, before
+    reconciliation), which permanently destroyed the original
+    duration before it was ever recorded anywhere - fixed by
+    moving the cap to the point a report value is actually
+    decided (CompanyReport.resolve_attendance, called from both
+    the Excel write path and write_attendance() below). Calling
+    resolve_attendance() here without a max_minutes argument is
+    what makes it return the raw value instead of the capped
+    one - see resolve_attendance()'s own docstring.
+
+    Historical June/July/August records backfilled before this
+    fix hold the capped value in raw_minutes, not the true raw
+    total, which can't be reconstructed from the workbook cells
+    alone (the original number was already overwritten by the
+    cap when those workbooks were generated). Those rows are
+    explicitly flagged raw_minutes_is_exact=False rather than
+    silently treated as if they were accurate - see the
+    raw_minutes_is_exact migration and lr/db/backfill.py.
+
+Version:
+    v1.0.0
+
+Author:
+    Krishna Sharma
+=========================================================
+"""
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from lr.core.logger import Logger
+from lr.reports.company_report import CompanyReport, normalize_text
+from lr.db.models import (
+    BatchRun,
+    BatchRunFile,
+    ReportingCycle,
+    Technology,
+    TechnologyAlias,
+    AttendanceRecord,
+    ReconciliationMapping,
+    Participant,
+)
+
+
+# =========================================================
+# Batch run history
+# =========================================================
+
+def start_batch_run(session, folder_path) -> BatchRun:
+
+    batch_run = BatchRun(folder_path=str(folder_path), status="running")
+
+    session.add(batch_run)
+    session.commit()
+
+    return batch_run
+
+
+def finish_batch_run(session, batch_run: BatchRun, status: str) -> None:
+
+    batch_run.completed_at = datetime.now(timezone.utc)
+    batch_run.status = status
+
+    session.commit()
+
+
+def create_batch_run_file(
+    session, batch_run: BatchRun, file_name: str, detected_type: str
+) -> BatchRunFile:
+
+    batch_run_file = BatchRunFile(
+        batch_run_id=batch_run.id,
+        file_name=file_name,
+        detected_type=detected_type,
+        status="running"
+    )
+
+    session.add(batch_run_file)
+    session.commit()
+
+    return batch_run_file
+
+
+def finish_batch_run_file(
+    session,
+    batch_run_file: BatchRunFile,
+    status: str,
+    detail: str | None = None,
+    reporting_cycle: ReportingCycle | None = None,
+    technology: Technology | None = None,
+    detected_label: str | None = None
+) -> None:
+
+    batch_run_file.status = status
+    batch_run_file.detail = detail
+    batch_run_file.reporting_cycle_id = (
+        reporting_cycle.id if reporting_cycle else None
+    )
+    batch_run_file.technology_id = technology.id if technology else None
+    batch_run_file.detected_label = detected_label
+
+    session.commit()
+
+
+# =========================================================
+# Reporting cycle / technology resolution
+# =========================================================
+
+def get_or_create_reporting_cycle(
+    session, cohort: str, phase: str, month: str, year: str
+) -> ReportingCycle:
+
+    cycle = session.execute(
+        select(ReportingCycle).where(
+            ReportingCycle.cohort == cohort,
+            ReportingCycle.phase == phase,
+            ReportingCycle.month == month,
+            ReportingCycle.year == year,
+        )
+    ).scalar_one_or_none()
+
+    if cycle is None:
+
+        cycle = ReportingCycle(
+            cohort=cohort, phase=phase, month=month, year=year
+        )
+
+        session.add(cycle)
+        session.commit()
+
+    return cycle
+
+
+def build_technology_lookup(session) -> dict:
+    """
+    Returns {normalized_name_or_alias: Technology}, same shape
+    as backfill.py's seed_technologies() lookup, so a run's
+    detected technology name (e.g. "Role Model" or "PLS")
+    resolves to the right row regardless of which of the two
+    this cycle's session was actually called.
+    """
+
+    lookup = {}
+
+    for technology in session.execute(select(Technology)).scalars():
+        lookup[normalize_text(technology.name)] = technology
+
+    for alias in session.execute(select(TechnologyAlias)).scalars():
+        lookup[normalize_text(alias.alias_name)] = alias.technology
+
+    return lookup
+
+
+# =========================================================
+# Attendance
+# =========================================================
+
+def write_attendance(
+    session,
+    participant_df,
+    final_attendance_df,
+    review_candidates_df,
+    ignored_df,
+    suggestions_df,
+    technology_name: str,
+    technology_lookup: dict,
+    reporting_cycle: ReportingCycle,
+    batch_run_file: BatchRunFile | None
+) -> int:
+    """
+    Writes one AttendanceRecord per active participant for
+    this (technology, reporting_cycle), using the exact same
+    per-participant decision (CompanyReport.resolve_attendance)
+    that decides what gets written to the Excel cell - so the
+    database can never disagree with the report it's backing.
+
+    Upserts: a record already present for this
+    (participant, technology, cycle) is updated in place rather
+    than duplicated (the schema's unique constraint would
+    reject a duplicate anyway). If it was last written by a
+    DIFFERENT source file, that's the "technology lectures
+    don't overlap within a cycle" assumption being violated -
+    logged loudly rather than silently overwritten, but still
+    allowed to proceed (blocking the run over it would be a
+    bigger behavior change than this milestone should make).
+    """
+
+    technology = technology_lookup.get(normalize_text(technology_name))
+
+    if technology is None:
+        Logger.warning(
+            f"Database: no Technology row found for '{technology_name}' - "
+            f"skipping attendance write (Excel report is unaffected)"
+        )
+        return 0
+
+    if "participant_id" not in participant_df.columns:
+        Logger.warning(
+            "Database: participant_df has no participant_id column - "
+            "skipping attendance write"
+        )
+        return 0
+
+    participant_id_by_email = dict(
+        zip(participant_df["email"], participant_df["participant_id"])
+    )
+
+    attendance_lookup = CompanyReport.build_attendance_lookup(
+        final_attendance_df
+    )
+    review_lookup = CompanyReport.build_review_lookup(review_candidates_df)
+    ignored_lookup = CompanyReport.build_ignored_lookup(ignored_df)
+    corrected_lookup = CompanyReport.build_corrected_lookup(suggestions_df)
+
+    existing_by_participant = {
+        record.participant_id: record
+        for record in session.execute(
+            select(AttendanceRecord).where(
+                AttendanceRecord.technology_id == technology.id,
+                AttendanceRecord.reporting_cycle_id == reporting_cycle.id,
+            )
+        ).scalars()
+    }
+
+    written = 0
+    overwritten_from_other_source = 0
+
+    for email, participant_id in participant_id_by_email.items():
+
+        value, _ = CompanyReport.resolve_attendance(
+            email, attendance_lookup, review_lookup, ignored_lookup
+        )
+
+        if value == "Ignored":
+            raw_minutes, status = 0, "Ignored"
+        elif value == "Review":
+            raw_minutes, status = 0, "Review"
+        else:
+            raw_minutes = int(value)
+            status = "Present" if raw_minutes > 0 else "Absent"
+
+        record = existing_by_participant.get(participant_id)
+
+        if record is None:
+
+            record = AttendanceRecord(
+                participant_id=participant_id,
+                technology_id=technology.id,
+                reporting_cycle_id=reporting_cycle.id
+            )
+
+            session.add(record)
+
+        elif (
+            record.source_batch_run_file_id
+            and batch_run_file
+            and record.source_batch_run_file_id != batch_run_file.id
+        ):
+
+            overwritten_from_other_source += 1
+
+        record.raw_minutes = raw_minutes
+        record.raw_minutes_is_exact = True
+        record.status = status
+        record.is_corrected = email in corrected_lookup
+        record.source_batch_run_file_id = (
+            batch_run_file.id if batch_run_file else None
+        )
+
+        written += 1
+
+    session.commit()
+
+    Logger.success(
+        f"Database: wrote {written} attendance record(s) for "
+        f"{technology_name} / Cohort {reporting_cycle.cohort} Phase "
+        f"{reporting_cycle.phase} {reporting_cycle.month} "
+        f"{reporting_cycle.year}"
+    )
+
+    if overwritten_from_other_source:
+        Logger.warning(
+            f"Database: {overwritten_from_other_source} record(s) for "
+            f"{technology_name} this cycle were previously written by a "
+            f"DIFFERENT source file - technologies aren't expected to "
+            f"repeat within a cycle, so this is worth a manual look."
+        )
+
+    return written
+
+
+# =========================================================
+# Reconciliation
+# =========================================================
+
+def promote_reconciliation_suggestions(
+    session, suggestions_df, approved_by: str
+) -> int:
+    """
+    Persists EmailReconciliation's auto-applied username-match
+    suggestions as durable ReconciliationMapping rows, so future
+    cycles resolve the same typo/alias immediately via the
+    "previously reconciled" fast path instead of re-deriving it
+    from scratch every run.
+
+    Deliberately NOT used for NameReconciliation's fuzzy,
+    suggest-only leads - those are never auto-applied to
+    attendance, so they must never be promoted to an
+    auto-applying mapping either.
+    """
+
+    if suggestions_df.empty:
+        return 0
+
+    promoted = 0
+
+    for _, row in suggestions_df.iterrows():
+
+        zoom_email = str(row["zoom_email"]).strip().lower()
+        registered_email = str(row["registered_email"]).strip().lower()
+
+        already_known = session.execute(
+            select(ReconciliationMapping).where(
+                ReconciliationMapping.zoom_email == zoom_email
+            )
+        ).scalar_one_or_none()
+
+        if already_known is not None:
+            continue
+
+        participant = session.execute(
+            select(Participant).where(Participant.email == registered_email)
+        ).scalar_one_or_none()
+
+        if participant is None:
+            continue
+
+        session.add(
+            ReconciliationMapping(
+                zoom_email=zoom_email,
+                registered_participant_id=participant.id,
+                reason=row.get("reason", "Username match"),
+                confidence=int(row.get("confidence", 100)),
+                approved_by=approved_by,
+                approved_at=datetime.now(timezone.utc),
+                active=True
+            )
+        )
+
+        promoted += 1
+
+    if promoted:
+        session.commit()
+        Logger.success(
+            f"Database: promoted {promoted} new reconciliation mapping(s)"
+        )
+
+    return promoted

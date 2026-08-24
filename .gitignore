@@ -1,6 +1,9 @@
 # Data - contains real participant PII (names, emails); never commit
 data/
 
+# Secrets - real DB credentials, never commit
+.env
+
 # Python
 __pycache__/
 *.pyc
