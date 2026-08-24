@@ -59,13 +59,19 @@ def create_app() -> FastAPI:
         ),
     )
 
-    # Permissive for local/testing use - real login (lr/api/auth.py)
-    # is what actually gates access to anything sensitive, so an
-    # open CORS policy here doesn't weaken that. Worth tightening
-    # to a specific origin once this is deployed somewhere real.
+    # The frontend is served from this same app/origin (see the
+    # StaticFiles mount below), so it doesn't actually need CORS at
+    # all - this just covers local development from a raw file or a
+    # different port. Update this list (or make it env-driven) to
+    # the real deployed origin before this runs anywhere but a
+    # developer's machine - a wildcard origin on an authenticated
+    # API is a real risk, not a testing convenience worth keeping.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=[
+            "http://127.0.0.1:8000",
+            "http://localhost:8000",
+        ],
         allow_methods=["*"],
         allow_headers=["*"],
     )

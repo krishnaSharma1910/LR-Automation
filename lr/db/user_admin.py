@@ -39,6 +39,7 @@ from lr.db.models import User
 from lr.api.security import hash_password, verify_password
 
 ALLOWED_EMAIL_DOMAIN = "nasscomfoundation.org"
+MIN_PASSWORD_LENGTH = 8
 
 
 def create_user(session, email: str, password: str):
@@ -55,6 +56,9 @@ def create_user(session, email: str, password: str):
     if not email.endswith(f"@{ALLOWED_EMAIL_DOMAIN}"):
         return None, f"Email must be a @{ALLOWED_EMAIL_DOMAIN} address"
 
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return None, f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+
     existing = session.execute(
         select(User).where(User.email == email)
     ).scalar_one_or_none()
@@ -69,6 +73,33 @@ def create_user(session, email: str, password: str):
     )
 
     session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    return user, None
+
+
+def set_password(session, email: str, new_password: str):
+    """
+    Returns (user, error). For resetting a forgotten/awkward
+    password without recreating the account (and losing nothing
+    tied to it - there isn't much yet, but this is still the
+    right operation as opposed to delete-and-recreate).
+    """
+
+    email = email.strip().lower()
+
+    if len(new_password) < MIN_PASSWORD_LENGTH:
+        return None, f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+
+    user = session.execute(
+        select(User).where(User.email == email)
+    ).scalar_one_or_none()
+
+    if user is None:
+        return None, f"No account for {email}"
+
+    user.password_hash = hash_password(new_password)
     session.commit()
     session.refresh(user)
 
@@ -118,7 +149,17 @@ def main():
         help="Generate a random password instead of prompting",
     )
 
+    set_password_parser = subparsers.add_parser(
+        "set-password", help="Change an existing account's password"
+    )
+    set_password_parser.add_argument("--email", required=True)
+    set_password_parser.add_argument(
+        "--password", default=None, help="Omit to be prompted"
+    )
+
     args = parser.parse_args()
+
+    session = get_session()
 
     if args.command == "create":
 
@@ -129,8 +170,6 @@ def main():
         else:
             password = getpass.getpass("Password: ")
 
-        session = get_session()
-
         user, error = create_user(session, args.email, password)
 
         if error:
@@ -140,7 +179,18 @@ def main():
             if args.generate_password:
                 Logger.info(f"Generated password: {password}")
 
-        session.close()
+    elif args.command == "set-password":
+
+        password = args.password or getpass.getpass("New password: ")
+
+        user, error = set_password(session, args.email, password)
+
+        if error:
+            Logger.error(error)
+        else:
+            Logger.success(f"Password updated for {user.email}")
+
+    session.close()
 
 
 if __name__ == "__main__":

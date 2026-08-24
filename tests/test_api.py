@@ -43,6 +43,14 @@ client = TestClient(app)
 TEST_USER_EMAIL = "pytest.tests@nasscomfoundation.org"
 TEST_USER_PASSWORD = "PytestTestingOnly123!"
 
+# lr/api/rate_limit.py locks out a client after 5 failed logins in
+# 5 minutes. TestClient's requests all share one simulated client
+# address, so every test in this file that deliberately fails a
+# login shares that same budget - currently 3 across the whole
+# suite. Keep that total under 5, or reset state via
+# lr.api.rate_limit.clear_login_attempts() if a new test needs
+# more room.
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _authenticated_client():
@@ -119,11 +127,34 @@ def test_login_rejects_wrong_password():
 
 
 def test_login_rejects_non_nasscom_domain():
+    # 400, not 401 - this is a request-format rejection, not a
+    # credential failure, and it's fine to say so explicitly since
+    # it's a fact about the input, not about whether any specific
+    # account exists (see lr/api/routers/auth.py).
     response = client.post(
         "/auth/login",
         json={"email": "someone@gmail.com", "password": "whatever"},
     )
-    assert response.status_code == 401
+    assert response.status_code == 400
+
+
+def test_login_unknown_and_wrong_password_give_identical_response():
+    # Same status code AND same message either way - a login
+    # form that distinguishes "no such account" from "wrong
+    # password" leaks which emails are registered.
+    wrong_password = client.post(
+        "/auth/login",
+        json={"email": TEST_USER_EMAIL, "password": "definitely-wrong"},
+    )
+    unknown_email = client.post(
+        "/auth/login",
+        json={
+            "email": "no-such-account@nasscomfoundation.org",
+            "password": "whatever",
+        },
+    )
+    assert wrong_password.status_code == unknown_email.status_code == 401
+    assert wrong_password.json() == unknown_email.json()
 
 
 def test_me_returns_current_user():

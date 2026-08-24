@@ -288,40 +288,77 @@ document.getElementById("nav").addEventListener("click", (e) => {
 // =========================================================
 
 async function renderDashboard(container) {
-  const [participants, companies, technologies, pending, batches] = await Promise.all([
+  const [participants, companies, technologies, pending, pendingPreview, batches] = await Promise.all([
     api("/participants?page=1&page_size=1"),
     api("/companies?page=1&page_size=1"),
     api("/technologies"),
     api("/reconciliation/pending?page=1&page_size=1&classification=Needs%20Review"),
-    api("/batch/runs?page=1&page_size=5"),
+    api("/reconciliation/pending?page=1&page_size=5&classification=Needs%20Review"),
+    api("/batch/runs?page=1&page_size=6"),
   ]);
 
   container.innerHTML = `
     <div class="stat-grid">
-      <div class="stat-card"><div class="stat-value">${participants.total}</div><div class="stat-label">Active participants</div></div>
-      <div class="stat-card"><div class="stat-value">${companies.total}</div><div class="stat-label">Companies</div></div>
-      <div class="stat-card"><div class="stat-value">${technologies.length}</div><div class="stat-label">Technologies</div></div>
-      <div class="stat-card"><div class="stat-value">${pending.total}</div><div class="stat-label">Pending review</div></div>
+      <div class="stat-card" style="--stat-accent: var(--accent)">
+        <div class="stat-value">${participants.total}</div>
+        <div class="stat-label">Active participants</div>
+      </div>
+      <div class="stat-card" style="--stat-accent: #7c3aed">
+        <div class="stat-value">${companies.total}</div>
+        <div class="stat-label">Companies</div>
+      </div>
+      <div class="stat-card" style="--stat-accent: #0891b2">
+        <div class="stat-value">${technologies.length}</div>
+        <div class="stat-label">Technologies</div>
+      </div>
+      <div class="stat-card" style="--stat-accent: ${pending.total > 0 ? "var(--warning)" : "var(--success)"}">
+        <div class="stat-value">${pending.total}</div>
+        <div class="stat-label">Pending review</div>
+      </div>
     </div>
 
-    <div class="section-title">Recent batch runs</div>
-    <div class="card">
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Folder</th><th>Status</th><th>Started</th><th>Completed</th></tr></thead>
-          <tbody>
-            ${batches.items.map((b) => `
-              <tr>
-                <td>${escapeHtml(b.folder_path)}</td>
-                <td>${statusBadge(b.status)}</td>
-                <td class="cell-muted">${formatDate(b.started_at)}</td>
-                <td class="cell-muted">${formatDate(b.completed_at)}</td>
-              </tr>`).join("") || `<tr><td colspan="4" class="empty-state">No batch runs yet</td></tr>`}
-          </tbody>
-        </table>
+    <div class="dashboard-grid">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Recent batch runs</div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Folder</th><th>Status</th><th>Started</th><th>Completed</th></tr></thead>
+            <tbody>
+              ${batches.items.map((b) => `
+                <tr>
+                  <td class="cell-muted" style="max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(b.folder_path)}</td>
+                  <td>${statusBadge(b.status)}</td>
+                  <td class="cell-muted">${formatDate(b.started_at)}</td>
+                  <td class="cell-muted">${formatDate(b.completed_at)}</td>
+                </tr>`).join("") || `<tr><td colspan="4" class="empty-state">No batch runs yet</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Needs review</div>
+          <button class="card-link" id="dash-view-all-pending">View all</button>
+        </div>
+        <div class="panel-list">
+          ${pendingPreview.items.map((p) => `
+            <div class="panel-row">
+              <div class="panel-row-main">
+                <div class="panel-row-title">${escapeHtml(p.raw_name || p.raw_email)}</div>
+                <div class="panel-row-sub">${escapeHtml(p.technology_name)} — ${escapeHtml(p.month)} ${escapeHtml(p.year)}</div>
+              </div>
+              ${statusBadge("Review")}
+            </div>
+          `).join("") || `<div class="empty-state">Nothing pending review</div>`}
+        </div>
       </div>
     </div>
   `;
+
+  document.getElementById("dash-view-all-pending").addEventListener("click", () => navigate("reconciliation"));
 }
 
 // =========================================================

@@ -37,6 +37,19 @@
 
 * { box-sizing: border-box; }
 
+/* Any element with the HTML `hidden` attribute must actually be
+   hidden, full stop - without this, a component's own `display:`
+   declaration (flex/grid/block/etc.) silently wins over the
+   browser's built-in `[hidden] { display: none }` rule, because
+   author-stylesheet rules always beat user-agent rules in the
+   cascade regardless of selector specificity. That exact bug hit
+   .modal-backdrop, .app-shell, and .login-screen one at a time as
+   they were each written with their own `display:` - rather than
+   keep patching components individually as more get added, this
+   one global, maximum-priority rule makes the bug structurally
+   impossible from here on. */
+[hidden] { display: none !important; }
+
 html, body {
   height: 100%;
 }
@@ -215,14 +228,6 @@ input:focus, select:focus, textarea:focus {
   min-height: 100vh;
 }
 
-/* Same [hidden]-vs-author-display issue as .modal-backdrop above -
-   without this, the app shell's own `display: flex` would win over
-   the `hidden` attribute and the shell would render (empty, but
-   still occupying layout) underneath the login screen. */
-.app-shell[hidden] {
-  display: none;
-}
-
 .sidebar {
   width: 220px;
   flex-shrink: 0;
@@ -314,8 +319,8 @@ input:focus, select:focus, textarea:focus {
 
 .content {
   flex: 1;
-  padding: 28px;
-  max-width: 1160px;
+  padding: 32px 36px 48px;
+  max-width: 1440px;
   width: 100%;
 }
 
@@ -347,23 +352,25 @@ input:focus, select:focus, textarea:focus {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 14px;
-  margin-bottom: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: 32px;
 }
 
 .stat-card {
   background: var(--surface);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--stat-accent, var(--accent));
   border-radius: 10px;
-  padding: 18px 20px;
+  padding: 20px 22px;
   box-shadow: var(--shadow-sm);
 }
 
 .stat-value {
-  font-size: 26px;
+  font-size: 30px;
   font-weight: 700;
   letter-spacing: -0.01em;
+  line-height: 1.15;
 }
 
 .stat-label {
@@ -381,6 +388,55 @@ input:focus, select:focus, textarea:focus {
   margin: 28px 0 12px;
 }
 .section-title:first-child { margin-top: 0; }
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 880px) {
+  .dashboard-grid { grid-template-columns: 1fr; }
+}
+
+.panel-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.panel-row:last-child { border-bottom: none; }
+
+.panel-row-main { min-width: 0; }
+.panel-row-title { font-weight: 500; color: var(--text); }
+.panel-row-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-link {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+.card-link:hover { color: var(--accent-hover); }
 
 /* ---------------- Tables ---------------- */
 
@@ -490,17 +546,6 @@ tbody tr.clickable:hover { background: var(--bg); }
   justify-content: center;
   padding: 60px 20px;
   z-index: 50;
-}
-
-/* Author styles beat the browser's own [hidden] { display: none }
-   rule regardless of selector specificity (normal-priority author
-   declarations always win over user-agent ones in the cascade) -
-   so .modal-backdrop's own `display: flex` above silently defeated
-   the `hidden` attribute and left an empty modal shell visible on
-   every page, including the login screen, before any modal was
-   ever opened. This rule restores it explicitly. */
-.modal-backdrop[hidden] {
-  display: none;
 }
 
 .modal {
