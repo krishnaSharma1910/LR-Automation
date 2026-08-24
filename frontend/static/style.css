@@ -215,6 +215,14 @@ input:focus, select:focus, textarea:focus {
   min-height: 100vh;
 }
 
+/* Same [hidden]-vs-author-display issue as .modal-backdrop above -
+   without this, the app shell's own `display: flex` would win over
+   the `hidden` attribute and the shell would render (empty, but
+   still occupying layout) underneath the login screen. */
+.app-shell[hidden] {
+  display: none;
+}
+
 .sidebar {
   width: 220px;
   flex-shrink: 0;
@@ -482,6 +490,17 @@ tbody tr.clickable:hover { background: var(--bg); }
   justify-content: center;
   padding: 60px 20px;
   z-index: 50;
+}
+
+/* Author styles beat the browser's own [hidden] { display: none }
+   rule regardless of selector specificity (normal-priority author
+   declarations always win over user-agent ones in the cascade) -
+   so .modal-backdrop's own `display: flex` above silently defeated
+   the `hidden` attribute and left an empty modal shell visible on
+   every page, including the login screen, before any modal was
+   ever opened. This rule restores it explicitly. */
+.modal-backdrop[hidden] {
+  display: none;
 }
 
 .modal {
