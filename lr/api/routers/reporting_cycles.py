@@ -6,11 +6,16 @@ from sqlalchemy.orm import Session
 
 from config.settings import OUTPUT_DIR
 from lr.api.dependencies import get_db, PaginationParams
+from lr.api.auth import get_current_user
 from lr.api.schemas.common import Page
 from lr.api.schemas.reporting_cycle import ReportingCycleOut
 from lr.api.services import reporting_cycle_service
 
-router = APIRouter(prefix="/reporting-cycles", tags=["reporting-cycles"])
+router = APIRouter(
+    prefix="/reporting-cycles",
+    tags=["reporting-cycles"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("", response_model=Page[ReportingCycleOut])

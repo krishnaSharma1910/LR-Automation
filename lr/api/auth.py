@@ -6,68 +6,85 @@ Module:
     auth.py
 
 Purpose:
-    Authorization SCAFFOLDING only - deliberately not a real
-    identity system yet, per the explicit instruction not to
-    overbuild this before it's needed. What exists here is the
-    SHAPE routes will depend on, so real authentication (a
-    login flow, JWTs, sessions, whatever the frontend ends up
-    using) can be dropped into get_current_user() later without
-    touching every route that calls Depends(require_role(...)).
+    FastAPI auth dependencies - who's making this request, and
+    are they allowed to. Real login now (email/password against
+    the users table, JWT session token), replacing the earlier
+    always-admin placeholder.
 
-    Right now: every request is treated as an authenticated
-    "system" user with every role. No login exists. Do not
-    mistake this for real access control - there isn't any yet.
+    Every logged-in user currently gets the "admin" role - no
+    role distinctions exist yet (operations vs. read-only, as
+    discussed for later). require_role() is still here, and
+    every write route already declares its intended level via
+    it, so introducing real roles later is a change to
+    get_current_user()'s role assignment, not to every route
+    that calls Depends(require_role(...)).
 
 Version:
-    v1.0.0
+    v2.0.0
 
 Author:
     Krishna Sharma
 =========================================================
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from lr.api.security import decode_access_token
+
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 @dataclass
 class CurrentUser:
-    username: str
-    roles: set[str] = field(default_factory=lambda: {"admin"})
+    email: str
+    roles: set[str]
 
 
-def get_current_user() -> CurrentUser:
-    """
-    Placeholder - always returns a fixed, fully-privileged
-    "system" user. Replace this function's body with real
-    authentication later; every route already depends on it
-    through require_role() below, so that's the only place a
-    real login needs to be wired in.
-    """
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> CurrentUser:
 
-    return CurrentUser(username="system")
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    email = decode_access_token(credentials.credentials)
+
+    if email is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session - please log in again",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Every authenticated user currently gets every role - see
+    # module docstring.
+    return CurrentUser(email=email, roles={"admin"})
 
 
 def require_role(*allowed_roles: str):
     """
     Returns a FastAPI dependency that checks the current user
-    has one of allowed_roles. Since get_current_user() currently
-    grants every role to everyone, this doesn't restrict
-    anything yet - it exists so routes already declare their
-    intended access level (e.g. Depends(require_role("admin"))
-    on a write endpoint) and enforcement can be turned on later
-    purely by changing get_current_user(), not every route.
+    has one of allowed_roles, on top of requiring a valid login
+    (get_current_user already raises 401 for that).
     """
 
-    def dependency(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    def dependency(
+        user: CurrentUser = Depends(get_current_user),
+    ) -> CurrentUser:
 
         if not allowed_roles or user.roles & set(allowed_roles):
             return user
 
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Requires one of roles: {allowed_roles}"
+            detail=f"Requires one of roles: {allowed_roles}",
         )
 
     return dependency

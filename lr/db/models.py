@@ -515,3 +515,29 @@ class BatchRunFile(Base):
     )
 
     batch_run: Mapped["BatchRun"] = relationship(back_populates="files")
+
+
+class User(Base):
+    """
+    Login account for the frontend/API. Deliberately basic for
+    now (email + hashed password) - domain restriction
+    (@nasscomfoundation.org) and everything else about who's
+    allowed to sign up is enforced in lr/db/user_admin.py, not
+    here, so it stays a business rule in code rather than a
+    schema-level constraint. Real onboarding (OTP email
+    verification) is planned but not built yet - see
+    user_admin.py's docstring.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )

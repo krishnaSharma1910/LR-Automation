@@ -2,10 +2,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db
+from lr.api.auth import get_current_user
 from lr.api.schemas.technology import TechnologyOut
 from lr.api.services import technology_service
 
-router = APIRouter(prefix="/technologies", tags=["technologies"])
+router = APIRouter(
+    prefix="/technologies",
+    tags=["technologies"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("", response_model=list[TechnologyOut])

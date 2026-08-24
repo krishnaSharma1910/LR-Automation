@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Learning Report Automation</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+
+  <!-- ================= LOGIN SCREEN ================= -->
+  <div id="login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="login-mark">LR</div>
+        <div>
+          <div class="login-title">Learning Report Automation</div>
+          <div class="login-subtitle">Nasscom Foundation</div>
+        </div>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input type="email" id="login-email" placeholder="you@nasscomfoundation.org" required autocomplete="username" />
+        </label>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <input type="password" id="login-password" placeholder="••••••••" required autocomplete="current-password" />
+        </label>
+        <div id="login-error" class="form-error" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block" id="login-submit">Sign in</button>
+      </form>
+
+      <div class="login-footnote">
+        Access is restricted to <strong>@nasscomfoundation.org</strong> accounts.
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= APP SHELL ================= -->
+  <div id="app-shell" class="app-shell" hidden>
+
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">LR</div>
+        <div class="brand-name">Learning Report<br />Automation</div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-item" data-view="dashboard">Dashboard</button>
+        <button class="nav-item" data-view="participants">Participants</button>
+        <button class="nav-item" data-view="companies">Companies</button>
+        <button class="nav-item" data-view="reconciliation">Reconciliation</button>
+        <button class="nav-item" data-view="upload">Upload</button>
+        <button class="nav-item" data-view="reports">Reports</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-email" id="sidebar-user-email"></div>
+        <button class="btn btn-ghost btn-block" id="logout-btn">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-title" id="view-title">Dashboard</div>
+      </header>
+
+      <main class="content" id="view-content">
+        <!-- view renders here -->
+      </main>
+    </div>
+
+  </div>
+
+  <!-- Reusable modal shell, used by several views -->
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal" id="modal">
+      <div class="modal-header">
+        <div class="modal-title" id="modal-title"></div>
+        <button class="modal-close" id="modal-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

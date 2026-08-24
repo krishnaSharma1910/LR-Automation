@@ -31,8 +31,35 @@ from fastapi.testclient import TestClient
 from lr.api.app import app
 from lr.db.session import get_session
 from lr.db.models import Participant, ParticipantAuditLog
+from lr.db import user_admin
 
 client = TestClient(app)
+
+# A dedicated test account, not the real human login - created
+# once per test session (idempotent: create_user() rejects an
+# already-registered email, which is fine here, we just need it
+# to exist) and used to authenticate every request below, proving
+# the login flow itself works rather than bypassing it.
+TEST_USER_EMAIL = "pytest.tests@nasscomfoundation.org"
+TEST_USER_PASSWORD = "PytestTestingOnly123!"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _authenticated_client():
+
+    session = get_session()
+    user_admin.create_user(session, TEST_USER_EMAIL, TEST_USER_PASSWORD)
+    session.close()
+
+    response = client.post(
+        "/auth/login",
+        json={"email": TEST_USER_EMAIL, "password": TEST_USER_PASSWORD},
+    )
+    assert response.status_code == 200, response.text
+
+    client.headers.update(
+        {"Authorization": f"Bearer {response.json()['access_token']}"}
+    )
 
 
 @pytest.fixture
@@ -71,6 +98,38 @@ def test_health():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Auth
+# ---------------------------------------------------------
+
+def test_unauthenticated_request_rejected():
+    anonymous = TestClient(app)  # no Authorization header
+    response = anonymous.get("/participants")
+    assert response.status_code == 401
+
+
+def test_login_rejects_wrong_password():
+    response = client.post(
+        "/auth/login",
+        json={"email": TEST_USER_EMAIL, "password": "definitely-wrong"},
+    )
+    assert response.status_code == 401
+
+
+def test_login_rejects_non_nasscom_domain():
+    response = client.post(
+        "/auth/login",
+        json={"email": "someone@gmail.com", "password": "whatever"},
+    )
+    assert response.status_code == 401
+
+
+def test_me_returns_current_user():
+    response = client.get("/auth/me")
+    assert response.status_code == 200
+    assert response.json()["email"] == TEST_USER_EMAIL
 
 
 # ---------------------------------------------------------

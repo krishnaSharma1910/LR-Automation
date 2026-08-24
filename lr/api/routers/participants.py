@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import require_role
+from lr.api.auth import get_current_user, require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.participant import (
     ParticipantOut,
@@ -14,7 +14,11 @@ from lr.api.schemas.attendance import AttendanceRecordOut
 from lr.api.services import participant_service, attendance_service
 from lr.api.services.participant_service import ParticipantWriteError
 
-router = APIRouter(prefix="/participants", tags=["participants"])
+router = APIRouter(
+    prefix="/participants",
+    tags=["participants"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("", response_model=Page[ParticipantOut])

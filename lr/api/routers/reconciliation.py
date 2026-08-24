@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import require_role
+from lr.api.auth import get_current_user, require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.reconciliation import (
     ReconciliationMappingOut,
@@ -15,7 +15,11 @@ from lr.api.services.reconciliation_service import (
     ParticipantNotFoundError,
 )
 
-router = APIRouter(prefix="/reconciliation", tags=["reconciliation"])
+router = APIRouter(
+    prefix="/reconciliation",
+    tags=["reconciliation"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/mappings", response_model=Page[ReconciliationMappingOut])

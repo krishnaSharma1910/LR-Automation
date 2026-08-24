@@ -18,3 +18,7 @@ email-validator==2.3.0
 # Testing (tests/) - run with: pytest tests/test_api.py -v
 httpx==0.28.1
 pytest==9.1.1
+
+# Auth (lr/api/security.py) - login, password hashing, JWT sessions
+bcrypt==5.0.0
+pyjwt==2.13.0
