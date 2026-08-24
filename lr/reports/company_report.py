@@ -190,6 +190,23 @@ class CompanyReport:
         }
 
     @staticmethod
+    def apply_cap(value, max_minutes):
+        """
+        Applies a per-technology attendance cap to a raw
+        minutes value. Shared, single-source-of-truth version
+        of the "reported vs raw" distinction (see
+        AttendanceRecord.raw_minutes in lr/db/models.py) - used
+        both by resolve_attendance() below (Excel/DB writes) and
+        by the API's attendance responses (lr/api), so there's
+        one place that knows how a cap gets applied, not two.
+        """
+
+        if max_minutes is None or not isinstance(value, (int, float)):
+            return value
+
+        return min(value, max_minutes)
+
+    @staticmethod
     def resolve_attendance(
         email: str,
         attendance_lookup: dict,
@@ -236,10 +253,7 @@ class CompanyReport:
         if is_review:
             return "Review", True
 
-        if max_minutes is not None and isinstance(value, (int, float)):
-            value = min(value, max_minutes)
-
-        return value, False
+        return CompanyReport.apply_cap(value, max_minutes), False
 
     @staticmethod
     def update_attendance(

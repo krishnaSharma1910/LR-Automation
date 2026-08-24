@@ -51,6 +51,13 @@ LOG_DIR = DATA_DIR / "logs"
 
 DB_DIR = DATA_DIR / "db"
 
+# Staging area for files uploaded through the API (lr/api) -
+# kept separate from INPUT_DIR, which is the manual single-file
+# CLI drop-in spot, so an API upload can never collide with
+# something a person is doing by hand in the terminal at the
+# same time.
+UPLOAD_DIR = DATA_DIR / "uploads"
+
 
 # =========================================================
 # Supported File Types
@@ -71,6 +78,7 @@ for directory in [
     MASTER_DIR,
     OUTPUT_DIR,
     LOG_DIR,
-    DB_DIR
+    DB_DIR,
+    UPLOAD_DIR
 ]:
     directory.mkdir(parents=True, exist_ok=True)

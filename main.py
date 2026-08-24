@@ -484,6 +484,17 @@ def run_reconciliation_and_report(
                 approved_by="auto: username match"
             )
 
+            write_path.write_unmatched_attendees(
+                db_session,
+                ignored_df=ignored_df,
+                name_unmatched_df=name_unmatched_df,
+                name_suggestions_df=name_suggestions_df,
+                technology_name=technology,
+                technology_lookup=technology_lookup,
+                reporting_cycle=reporting_cycle,
+                batch_run_file=batch_run_file
+            )
+
             if batch_run_file is not None:
 
                 write_path.finish_batch_run_file(
@@ -981,6 +992,8 @@ def run_batch(folder):
     print_batch_summary(results)
 
     write_batch_log(folder, results)
+
+    return results
 
 
 def print_batch_summary(results):

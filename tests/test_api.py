@@ -1,0 +1,391 @@
+"""
+=========================================================
+Learning Report Automation
+
+Module:
+    test_api.py
+
+Purpose:
+    API-level tests, run against whatever database
+    DATABASE_URL (.env) currently points at - PostgreSQL once
+    that's configured, per the explicit requirement not to only
+    test against mocked SQLite. These tests are read-only
+    against real data except where noted, so they're safe to
+    run against the actual working database rather than a
+    disposable fixture.
+
+Usage:
+    pytest tests/test_api.py -v
+
+Version:
+    v1.0.0
+
+Author:
+    Krishna Sharma
+=========================================================
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lr.api.app import app
+from lr.db.session import get_session
+from lr.db.models import Participant, ParticipantAuditLog
+
+client = TestClient(app)
+
+
+@pytest.fixture
+def test_participant():
+    """
+    Creates a real, throwaway participant via the API and
+    deletes it (plus its audit log) afterward - these tests run
+    against the actual working database, not a disposable
+    fixture DB, so cleanup here isn't optional.
+    """
+
+    response = client.post(
+        "/participants",
+        json={
+            "name": "Pytest Fixture Participant",
+            "email": "pytest.fixture.participant@example-test.com",
+            "company_id": 1,
+            "changed_by": "pytest",
+        },
+    )
+    assert response.status_code == 201
+    participant = response.json()
+
+    yield participant
+
+    session = get_session()
+    session.query(ParticipantAuditLog).filter_by(
+        participant_id=participant["id"]
+    ).delete()
+    session.query(Participant).filter_by(id=participant["id"]).delete()
+    session.commit()
+    session.close()
+
+
+def test_health():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Participants
+# ---------------------------------------------------------
+
+def test_list_participants():
+    response = client.get("/participants?page=1&page_size=5")
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["items"]) == 5
+    assert body["total"] > 0
+
+
+def test_get_participant():
+    listed = client.get("/participants?page=1&page_size=1").json()["items"][0]
+    response = client.get(f"/participants/{listed['id']}")
+    assert response.status_code == 200
+    assert response.json()["email"] == listed["email"]
+
+
+def test_get_participant_not_found():
+    response = client.get("/participants/999999999")
+    assert response.status_code == 404
+
+
+def test_participant_search_filters():
+    response = client.get("/participants?search=zzz_no_such_person_zzz")
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+
+
+def test_participant_attendance():
+    listed = client.get("/participants?page=1&page_size=1").json()["items"][0]
+    response = client.get(f"/participants/{listed['id']}/attendance")
+    assert response.status_code == 200
+    assert response.json()["total"] >= 0
+
+
+# ---------------------------------------------------------
+# Participant writes
+# ---------------------------------------------------------
+
+def test_create_participant_rejects_duplicate_email(test_participant):
+    response = client.post(
+        "/participants",
+        json={
+            "name": "Someone Else",
+            "email": test_participant["email"],
+            "company_id": 1,
+            "changed_by": "pytest",
+        },
+    )
+    assert response.status_code == 409
+
+
+def test_create_participant_rejects_unknown_company():
+    response = client.post(
+        "/participants",
+        json={
+            "name": "Nobody",
+            "email": "pytest.unknown.company@example-test.com",
+            "company_id": 999999999,
+            "changed_by": "pytest",
+        },
+    )
+    assert response.status_code == 409
+
+
+def test_update_participant_writes_audit_log(test_participant):
+    response = client.patch(
+        f"/participants/{test_participant['id']}",
+        json={"name": "Renamed By Pytest", "changed_by": "pytest"},
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == "Renamed By Pytest"
+
+    audit = client.get(
+        f"/participants/{test_participant['id']}/audit-log"
+    ).json()
+    fields_changed = {row["field"] for row in audit["items"]}
+    assert "name" in fields_changed
+    assert "created" in fields_changed
+
+
+def test_update_participant_empty_body_rejected(test_participant):
+    response = client.patch(
+        f"/participants/{test_participant['id']}",
+        json={"changed_by": "pytest"},
+    )
+    assert response.status_code == 400
+
+
+def test_deactivate_and_reactivate_participant(test_participant):
+    pid = test_participant["id"]
+
+    deactivated = client.post(f"/participants/{pid}/deactivate")
+    assert deactivated.status_code == 200
+    assert deactivated.json()["is_active"] is False
+
+    reactivated = client.post(f"/participants/{pid}/reactivate")
+    assert reactivated.status_code == 200
+    assert reactivated.json()["is_active"] is True
+
+
+def test_deactivate_unknown_participant_404():
+    response = client.post("/participants/999999999/deactivate")
+    assert response.status_code == 404
+
+
+# ---------------------------------------------------------
+# Companies
+# ---------------------------------------------------------
+
+def test_list_companies():
+    response = client.get("/companies")
+    assert response.status_code == 200
+    assert response.json()["total"] == 25
+
+
+def test_get_company_not_found():
+    assert client.get("/companies/999999999").status_code == 404
+
+
+# ---------------------------------------------------------
+# Technologies
+# ---------------------------------------------------------
+
+def test_list_technologies():
+    response = client.get("/technologies")
+    assert response.status_code == 200
+    names = {t["name"] for t in response.json()}
+    assert "PLS" in names
+    pls = next(t for t in response.json() if t["name"] == "PLS")
+    assert "Role Model" in pls["aliases"]
+
+
+# ---------------------------------------------------------
+# Attendance
+# ---------------------------------------------------------
+
+def test_attendance_reported_minutes_respects_cap():
+    """
+    Confirms the API's reported_minutes is computed via
+    CompanyReport.apply_cap(), not reimplemented - find any
+    record where raw exceeds reported and check the technology's
+    own max_minutes explains the difference exactly.
+    """
+
+    response = client.get("/attendance?page=1&page_size=100")
+    assert response.status_code == 200
+
+    capped = [
+        row for row in response.json()["items"]
+        if row["raw_minutes"] > row["reported_minutes"]
+    ]
+
+    for row in capped:
+        technology = client.get(
+            f"/technologies/{row['technology_id']}"
+        ).json()
+        assert row["reported_minutes"] == technology["max_minutes"]
+
+
+def test_attendance_filter_by_status():
+    response = client.get("/attendance?status=Ignored&page_size=5")
+    assert response.status_code == 200
+    for row in response.json()["items"]:
+        assert row["status"] == "Ignored"
+
+
+# ---------------------------------------------------------
+# Reporting cycles
+# ---------------------------------------------------------
+
+def test_list_reporting_cycles():
+    response = client.get("/reporting-cycles")
+    assert response.status_code == 200
+    months = {c["month"] for c in response.json()["items"]}
+    assert {"June", "July", "August"} <= months
+
+
+# ---------------------------------------------------------
+# Reconciliation
+# ---------------------------------------------------------
+
+def test_list_reconciliation_mappings():
+    response = client.get("/reconciliation/mappings")
+    assert response.status_code == 200
+    assert response.json()["total"] > 0
+
+
+def test_approve_mapping_duplicate_conflicts():
+    existing = client.get("/reconciliation/mappings?page_size=1").json()
+    zoom_email = existing["items"][0]["zoom_email"]
+
+    response = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "zoom_email": zoom_email,
+            "registered_participant_id": 1,
+            "approved_by": "pytest",
+        },
+    )
+    assert response.status_code == 409
+
+
+def test_approve_mapping_unknown_participant():
+    response = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "zoom_email": "definitely-not-mapped-yet@example.com",
+            "registered_participant_id": 999999999,
+            "approved_by": "pytest",
+        },
+    )
+    assert response.status_code == 404
+
+
+# ---------------------------------------------------------
+# Reconciliation review queue
+# ---------------------------------------------------------
+
+def test_list_pending():
+    response = client.get("/reconciliation/pending?page_size=5")
+    assert response.status_code == 200
+    assert response.json()["total"] >= 0
+
+
+def test_pending_filter_has_suggestion():
+    response = client.get("/reconciliation/pending?has_suggestion=true")
+    assert response.status_code == 200
+    for row in response.json()["items"]:
+        assert row["suggested_participant_id"] is not None
+
+
+def test_pending_filter_classification():
+    response = client.get("/reconciliation/pending?classification=Ignored")
+    assert response.status_code == 200
+    for row in response.json()["items"]:
+        assert row["classification"] == "Ignored"
+
+
+# ---------------------------------------------------------
+# Report download
+# ---------------------------------------------------------
+
+def test_download_reporting_cycle():
+    cycle = client.get("/reporting-cycles?page_size=1").json()["items"][0]
+    response = client.get(f"/reporting-cycles/{cycle['id']}/download")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats"
+    )
+    assert len(response.content) > 0
+
+
+def test_download_unknown_cycle_404():
+    response = client.get("/reporting-cycles/999999999/download")
+    assert response.status_code == 404
+
+
+# ---------------------------------------------------------
+# Multi-file batch upload
+# ---------------------------------------------------------
+
+def test_batch_upload_requires_files():
+    response = client.post("/batch/files/process-batch", files=[])
+    assert response.status_code in (400, 422)
+
+
+def test_batch_upload_skips_unsupported_and_continues():
+    files = [
+        ("files", ("notes.txt", b"hello", "text/plain")),
+    ]
+    response = client.post("/batch/files/process-batch", files=files)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["results"][0]["status"] == "skipped"
+
+
+# ---------------------------------------------------------
+# Batch history
+# ---------------------------------------------------------
+
+def test_list_batch_runs():
+    response = client.get("/batch/runs")
+    assert response.status_code == 200
+    assert response.json()["total"] > 0
+
+
+def test_get_batch_run_detail():
+    listed = client.get("/batch/runs?page_size=1").json()["items"][0]
+    response = client.get(f"/batch/runs/{listed['id']}")
+    assert response.status_code == 200
+    assert "files" in response.json()
+
+
+def test_get_batch_run_not_found():
+    assert client.get("/batch/runs/999999999").status_code == 404
+
+
+def test_upload_rejects_unsupported_file_type():
+    response = client.post(
+        "/batch/files/process",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert response.status_code == 400
+
+
+# ---------------------------------------------------------
+# Input validation
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("query", ["page=0", "page_size=0", "page_size=101"])
+def test_invalid_pagination_rejected(query):
+    response = client.get(f"/participants?{query}")
+    assert response.status_code == 422

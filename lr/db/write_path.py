@@ -42,6 +42,7 @@ Author:
 
 from datetime import datetime, timezone
 
+import pandas as pd
 from sqlalchemy import select
 
 from lr.core.logger import Logger
@@ -53,6 +54,7 @@ from lr.db.models import (
     Technology,
     TechnologyAlias,
     AttendanceRecord,
+    UnmatchedAttendee,
     ReconciliationMapping,
     Participant,
 )
@@ -300,6 +302,170 @@ def write_attendance(
             f"{technology_name} this cycle were previously written by a "
             f"DIFFERENT source file - technologies aren't expected to "
             f"repeat within a cycle, so this is worth a manual look."
+        )
+
+    return written
+
+
+# =========================================================
+# Unmatched attendees (the reconciliation review queue)
+# =========================================================
+
+def write_unmatched_attendees(
+    session,
+    ignored_df,
+    name_unmatched_df,
+    name_suggestions_df,
+    technology_name: str,
+    technology_lookup: dict,
+    reporting_cycle: ReportingCycle,
+    batch_run_file: BatchRunFile | None,
+) -> int:
+    """
+    Persists every attendee this run couldn't confidently
+    attribute to a registered participant - previously these
+    only ever showed up as an orange "Review" cell in Excel (or
+    a console printout), with nothing queryable behind them.
+    Backs the /reconciliation/pending API endpoint.
+
+    Upserts on (reporting_cycle, technology, raw_email), the
+    same pattern write_attendance() uses for AttendanceRecord,
+    so rerunning the same file doesn't duplicate rows.
+    """
+
+    technology = technology_lookup.get(normalize_text(technology_name))
+
+    if technology is None:
+        return 0
+
+    # Only the single best (highest-confidence) candidate per
+    # attendee is persisted - name_suggestions_df lists up to
+    # MAX_CANDIDATES_PER_ATTENDEE per attendee, already sorted
+    # by confidence, matching what build_review_lookup() already
+    # does for the Excel highlight.
+    top_suggestion_by_email = {}
+
+    if not name_suggestions_df.empty:
+
+        top_suggestions = name_suggestions_df.drop_duplicates(
+            subset="zoom_email", keep="first"
+        )
+
+        top_suggestion_by_email = {
+            row["zoom_email"]: row
+            for _, row in top_suggestions.iterrows()
+        }
+
+    participant_id_by_email = {
+        participant.email: participant.id
+        for participant in session.execute(select(Participant)).scalars()
+    }
+
+    existing_by_email = {
+        record.raw_email: record
+        for record in session.execute(
+            select(UnmatchedAttendee).where(
+                UnmatchedAttendee.technology_id == technology.id,
+                UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
+            )
+        ).scalars()
+    }
+
+    written = 0
+
+    def clean(value, default=None):
+        """
+        SPOC-only rows in ignored_df carry just an "email"
+        column (see the pd.concat in main.py) - every other
+        field reads back as NaN, not simply missing. NaN is
+        truthy in Python, so a plain `value or default` doesn't
+        catch it, and NaN can't be stored in an Integer/String
+        column either way.
+        """
+
+        return default if value is None or pd.isna(value) else value
+
+    def upsert(email, name, minutes, classification, reason, suggestion_row):
+
+        nonlocal written
+
+        suggested_participant_id = None
+        suggested_confidence = None
+
+        if suggestion_row is not None:
+
+            suggested_participant_id = participant_id_by_email.get(
+                suggestion_row["candidate_email"]
+            )
+            suggested_confidence = round(suggestion_row["confidence"])
+
+        record = existing_by_email.get(email)
+
+        if record is None:
+            record = UnmatchedAttendee(
+                reporting_cycle_id=reporting_cycle.id,
+                technology_id=technology.id,
+                raw_email=email,
+            )
+            session.add(record)
+
+        record.raw_name = name
+        record.attendance_minutes = int(minutes)
+        record.classification = classification
+        record.reason = reason
+        record.suggested_participant_id = suggested_participant_id
+        record.suggested_confidence = suggested_confidence
+        record.source_batch_run_file_id = (
+            batch_run_file.id if batch_run_file else None
+        )
+
+        written += 1
+
+    if not ignored_df.empty and "email" in ignored_df.columns:
+
+        for _, row in ignored_df.iterrows():
+
+            upsert(
+                row["email"],
+                clean(row.get("User Name (Original Name)")),
+                clean(row.get("attendance_minutes"), 0),
+                "Ignored",
+                clean(row.get("reason")),
+                None,
+            )
+
+    if not name_unmatched_df.empty and "email" in name_unmatched_df.columns:
+
+        for _, row in name_unmatched_df.iterrows():
+
+            upsert(
+                row["email"],
+                clean(row.get("User Name (Original Name)")),
+                clean(row.get("attendance_minutes"), 0),
+                "Needs Review",
+                clean(row.get("reason")),
+                None,
+            )
+
+    for email, suggestion_row in top_suggestion_by_email.items():
+
+        upsert(
+            email,
+            suggestion_row["zoom_name"],
+            suggestion_row["attendance_minutes"],
+            "Needs Review",
+            "Name/username similarity match found",
+            suggestion_row,
+        )
+
+    session.commit()
+
+    if written:
+        Logger.success(
+            f"Database: wrote {written} unmatched attendee record(s) for "
+            f"{technology_name} / Cohort {reporting_cycle.cohort} Phase "
+            f"{reporting_cycle.phase} {reporting_cycle.month} "
+            f"{reporting_cycle.year}"
         )
 
     return written

@@ -8,3 +8,13 @@ python-dotenv==1.2.3
 # at Postgres instead of the local SQLite default (see
 # lr/db/session.py). Not needed for the SQLite-only path.
 psycopg2-binary==2.9.12
+
+# Backend API (lr/api) - see lr/api/app.py
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+python-multipart==0.0.32
+email-validator==2.3.0
+
+# Testing (tests/) - run with: pytest tests/test_api.py -v
+httpx==0.28.1
+pytest==9.1.1

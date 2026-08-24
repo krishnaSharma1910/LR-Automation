@@ -355,7 +355,22 @@ class AttendanceRecord(Base):
 
 
 class UnmatchedAttendee(Base):
+    """
+    A queryable record of every Zoom/LMS attendee this run
+    couldn't confidently attribute to a registered participant -
+    previously this only ever surfaced as an orange "Review"
+    cell in the Excel output (or a console printout), with
+    nothing else to query. Backs the /reconciliation/pending API
+    endpoint, i.e. the reconciliation review queue.
+    """
+
     __tablename__ = "unmatched_attendees"
+    __table_args__ = (
+        UniqueConstraint(
+            "reporting_cycle_id", "technology_id", "raw_email",
+            name="uq_unmatched_cycle_technology_email"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
@@ -374,12 +389,28 @@ class UnmatchedAttendee(Base):
     classification: Mapped[str] = mapped_column(String(20))
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # NameReconciliation's best (highest-confidence) candidate
+    # match for this attendee, if any - suggest-only, same as
+    # the orange Excel highlight it replaces; never auto-applied
+    # to attendance. Null when classification is "Ignored", or
+    # when "Needs Review" but no candidate cleared the confidence
+    # threshold (see lr/reconciliation/name_reconciliation.py).
+    suggested_participant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("participants.id"), nullable=True, index=True
+    )
+    suggested_confidence: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+
     source_batch_run_file_id: Mapped[int | None] = mapped_column(
         ForeignKey("batch_run_files.id"), nullable=True, index=True
     )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
 
 
