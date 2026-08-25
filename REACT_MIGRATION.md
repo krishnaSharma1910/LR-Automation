@@ -4,7 +4,7 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 2 complete. Phase 3 not started.
+**Status:** Phase 3 complete. Phase 4 not started.
 
 ---
 
@@ -142,9 +142,39 @@ shadcn's `CommandDialog` renders a `Dialog` **without** a `<Command>` root, so
 every cmdk primitive inside it threw on open and the dialog never appeared.
 Search now wraps its children in `<Command>` explicitly.
 
-### Phase 3 — Simple pages
-- [ ] Reports (list cycles, authenticated file download)
-- [ ] Upload (drag-drop, multi-file, per-file results, post-upload download links)
+### Phase 3 — Simple pages ✅
+- [x] Reports (list cycles, authenticated file download)
+- [x] Upload (drag-drop, multi-file, per-file results, post-upload download links)
+- [x] `useApi` hook — shared by every page from here on
+- [x] Shared loading / error / empty states, page header, download button
+
+Notes:
+
+- **`useApi` discards stale responses.** Change a filter twice quickly and the
+  two requests can land out of order; a sequence number means only the newest
+  may write state. It also distinguishes `loading` (nothing to show yet) from
+  `fetching` (refreshing), so a filter change does not blank the table. Phases
+  4-6 depend on both behaviours.
+- **A cycle with no `output_filename` gets a disabled button**, not a live one.
+  The endpoint 404s in that case, so the old build offered a download that was
+  guaranteed to fail.
+- **Reports is deliberately not paginated** — one cycle per month means years
+  of history fits, and paging would hide how far back the data goes.
+- No dependency was added for data fetching. TanStack Query would be
+  reasonable later, but the hook is ~60 lines and nothing yet needs a cache.
+
+Verified against the live API in a headless browser: the Reports table renders
+all three real cycles, and clicking Download produced a 107 KB `.xlsx` on disk
+that is **byte-identical** to the file in `data/output` — so the authenticated
+blob path is proven end to end, not just assumed.
+
+Upload was tested without mutating anything. A `.txt` is rejected before the
+pipeline stages it, so a real request exercises the form, the per-file result
+list and the counts while writing nothing (confirmed: no new `BatchRun`). The
+success path — including the post-upload download links and the disabled
+button for a cycle with no report — was verified by stubbing that one endpoint
+in the browser. **Uploading a genuine Zoom/LMS export was deliberately not
+done: it would rewrite real workbooks and real database rows.**
 
 ### Phase 4 — Table pages
 - [ ] Participants (search, company/active/SPOC filters, pagination, detail

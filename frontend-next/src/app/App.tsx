@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import { AuthProvider } from '@/auth/AuthProvider'
@@ -7,10 +8,21 @@ import { Toaster } from '@/components/ui/sonner'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import LoginPage from '@/pages/LoginPage'
 import { PlaceholderPage } from '@/pages/PlaceholderPage'
-import { VIEWS } from './routes'
+import ReportsPage from '@/pages/ReportsPage'
+import UploadPage from '@/pages/UploadPage'
+import { VIEWS, type ViewId } from './routes'
 
-/** Which phase of the migration builds each page. */
-const PHASE_BY_VIEW: Record<string, string> = {
+/**
+ * Pages that have been migrated. Anything not listed here still
+ * renders a placeholder naming the phase that will build it, so
+ * the nav stays complete and nothing looks broken.
+ */
+const MIGRATED: Partial<Record<ViewId, ComponentType>> = {
+  upload: UploadPage,
+  reports: ReportsPage,
+}
+
+const PHASE_BY_VIEW: Record<ViewId, string> = {
   dashboard: 'phase 6',
   analytics: 'phase 6',
   participants: 'phase 4',
@@ -53,19 +65,27 @@ export default function App() {
             <Route path="/login" element={<LoginRoute />} />
 
             <Route element={<RequireAuth />}>
-              {VIEWS.map((view) => (
-                <Route
-                  key={view.id}
-                  path={view.path}
-                  element={
-                    <PlaceholderPage
-                      title={view.title}
-                      phase={PHASE_BY_VIEW[view.id]}
-                      legacyHash={view.id}
-                    />
-                  }
-                />
-              ))}
+              {VIEWS.map((view) => {
+                const Migrated = MIGRATED[view.id]
+
+                return (
+                  <Route
+                    key={view.id}
+                    path={view.path}
+                    element={
+                      Migrated ? (
+                        <Migrated />
+                      ) : (
+                        <PlaceholderPage
+                          title={view.title}
+                          phase={PHASE_BY_VIEW[view.id]}
+                          legacyHash={view.id}
+                        />
+                      )
+                    }
+                  />
+                )
+              })}
             </Route>
 
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
