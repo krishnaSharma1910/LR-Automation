@@ -5,18 +5,47 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Learning Report Automation</title>
   <link rel="stylesheet" href="/static/style.css" />
+  <script>
+    // Applied before first paint, deliberately inline and ahead
+    // of the stylesheet-driven render - app.js loads at the end
+    // of <body>, which is far too late: a dark-mode user would
+    // see a white flash on every page load. Wrapped in try/catch
+    // because localStorage throws outright in some privacy modes.
+    (function () {
+      try {
+        var t = localStorage.getItem("lr.theme");
+        var a = localStorage.getItem("lr.accent");
+        var s = localStorage.getItem("lr.sidebar");
+        if (!t) {
+          t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+        document.documentElement.setAttribute("data-accent", a || "violet");
+        document.documentElement.setAttribute("data-sidebar", s || "expanded");
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+        document.documentElement.setAttribute("data-accent", "violet");
+        document.documentElement.setAttribute("data-sidebar", "expanded");
+      }
+    })();
+  </script>
 </head>
 <body>
 
   <!-- ================= LOGIN SCREEN ================= -->
   <div id="login-screen" class="login-screen">
-    <div class="login-card">
+    <div class="login-panel">
       <div class="login-brand">
         <div class="login-mark">LR</div>
         <div>
-          <div class="login-title">Learning Report Automation</div>
-          <div class="login-subtitle">Nasscom Foundation</div>
+          <div style="font-weight:600; font-size:14px;">Learning Report Automation</div>
+          <div style="color:var(--text-muted); font-size:12.5px;">Nasscom Foundation</div>
         </div>
+      </div>
+
+      <div class="login-form-head">
+        <div class="login-title">Welcome back</div>
+        <div class="login-subtitle">Enter your email below to sign in to your account</div>
       </div>
 
       <form id="login-form" class="login-form">
@@ -36,35 +65,104 @@
         Access is restricted to <strong>@nasscomfoundation.org</strong> accounts.
       </div>
     </div>
+
+    <div class="login-visual">
+      <!-- Placeholder graphic - swap #login-visual-image's contents
+           for a real <img> once one is available. -->
+      <div class="login-visual-image" id="login-visual-image">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      </div>
+      <div class="login-visual-caption">Track participation, reconcile attendance, and generate reports - all in one place.</div>
+    </div>
   </div>
 
   <!-- ================= APP SHELL ================= -->
   <div id="app-shell" class="app-shell" hidden>
 
     <aside class="sidebar">
-      <div class="sidebar-brand">
+      <div class="sidebar-brand" title="Learning Report Automation">
         <div class="brand-mark">LR</div>
-        <div class="brand-name">Learning Report<br />Automation</div>
+        <div class="brand-text">
+          <div class="brand-name">Learning Report</div>
+          <div class="brand-sub">Nasscom Foundation</div>
+        </div>
       </div>
 
       <nav class="nav" id="nav">
-        <button class="nav-item" data-view="dashboard">Dashboard</button>
-        <button class="nav-item" data-view="participants">Participants</button>
-        <button class="nav-item" data-view="companies">Companies</button>
-        <button class="nav-item" data-view="reconciliation">Reconciliation</button>
-        <button class="nav-item" data-view="upload">Upload</button>
-        <button class="nav-item" data-view="reports">Reports</button>
+        <div class="nav-group-label">Overview</div>
+        <button class="nav-item" data-view="dashboard" title="Dashboard">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="6" height="6" rx="1.3"/><rect x="11.5" y="2.5" width="6" height="6" rx="1.3"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.3"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.3"/></svg>
+          <span class="nav-label">Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="analytics" title="Analytics">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17V10M8 17V4M13 17V12M17.5 17V7"/></svg>
+          <span class="nav-label">Analytics</span>
+        </button>
+
+        <div class="nav-group-label">Workspace</div>
+        <button class="nav-item" data-view="participants" title="Participants">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="3"/><path d="M2 17c0-3 2.2-5 5-5s5 2 5 5"/><circle cx="15" cy="7.5" r="2.3"/><path d="M13.3 12.2c2.3.3 3.9 2 3.9 4.8"/></svg>
+          <span class="nav-label">Participants</span>
+        </button>
+        <button class="nav-item" data-view="companies" title="Companies">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="14" rx="1"/><path d="M6 6.5h1M9.5 6.5h1M6 9.5h1M9.5 9.5h1M6 12.5h1M9.5 12.5h1"/><path d="M13 8h3.5a.6.6 0 0 1 .6.6V17h-4"/></svg>
+          <span class="nav-label">Companies</span>
+        </button>
+        <button class="nav-item" data-view="attendance" title="Attendance">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="15" height="13" rx="1.5"/><path d="M2.5 8h15"/><path d="M6 2.5v3M14 2.5v3"/><path d="M6.5 12.3l2 2 4-4.2"/></svg>
+          <span class="nav-label">Attendance</span>
+        </button>
+        <button class="nav-item" data-view="reconciliation" title="Reconciliation">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.3"/><path d="M6.8 10.2l2.1 2.1 4.3-4.6"/></svg>
+          <span class="nav-label">Reconciliation</span>
+        </button>
+        <button class="nav-item" data-view="upload" title="Upload">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 14.5a3.6 3.6 0 0 1-.6-7.1 4.6 4.6 0 0 1 8.9-1.6 3.4 3.4 0 0 1-.4 8.7"/><path d="M10 15.5v-6M7.6 11.6L10 9.2l2.4 2.4"/></svg>
+          <span class="nav-label">Upload</span>
+        </button>
+        <button class="nav-item" data-view="reports" title="Reports">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6.5L15 6v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"/><path d="M11.3 2.5V6H15"/><path d="M6.5 10h5M6.5 12.7h5M6.5 15h3.2"/></svg>
+          <span class="nav-label">Reports</span>
+        </button>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="user-email" id="sidebar-user-email"></div>
-        <button class="btn btn-ghost btn-block" id="logout-btn">Sign out</button>
+      <div class="sidebar-user" id="user-menu">
+        <button class="sidebar-user-trigger" id="user-menu-trigger">
+          <span class="user-avatar" id="user-avatar"></span>
+          <span class="user-menu-meta">
+            <span class="user-menu-name" id="user-menu-name"></span>
+            <span class="user-menu-sub" id="user-menu-sub"></span>
+          </span>
+          <span class="user-menu-dots">⋮</span>
+        </button>
+        <div class="user-menu-dropdown" id="user-menu-dropdown" hidden>
+          <div class="user-menu-email" id="user-menu-email"></div>
+          <button class="user-menu-logout" id="logout-btn">Log out</button>
+        </div>
       </div>
     </aside>
 
     <div class="main-column">
       <header class="topbar">
-        <div class="topbar-title" id="view-title">Dashboard</div>
+        <div class="topbar-lead">
+          <button class="icon-btn" id="sidebar-toggle" title="Show / hide sidebar" aria-label="Show or hide sidebar">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M8 3.5v13"/></svg>
+          </button>
+          <div class="topbar-divider"></div>
+          <div class="topbar-title" id="view-title">Dashboard</div>
+        </div>
+        <div class="topbar-search" id="topbar-search">
+          <svg class="topbar-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8.7" cy="8.7" r="5.7"/><path d="M16.5 16.5l-3.6-3.6"/></svg>
+          <input type="search" id="global-search-input" placeholder="Search pages… (press /)" autocomplete="off" />
+          <div class="topbar-search-results" id="topbar-search-results" hidden></div>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="icon-btn" id="theme-toggle" title="Toggle light / dark" aria-label="Toggle light or dark theme"></button>
+          <button class="icon-btn" id="customizer-open" title="Customize appearance" aria-label="Customize appearance">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M16.1 12.3a1.4 1.4 0 0 0 .3 1.5l.1.1a1.7 1.7 0 1 1-2.4 2.4l-.1-.1a1.4 1.4 0 0 0-1.5-.3 1.4 1.4 0 0 0-.9 1.3v.2a1.7 1.7 0 1 1-3.4 0v-.1a1.4 1.4 0 0 0-.9-1.3 1.4 1.4 0 0 0-1.5.3l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.4 1.4 0 0 0 .3-1.5 1.4 1.4 0 0 0-1.3-.9h-.2a1.7 1.7 0 1 1 0-3.4h.1a1.4 1.4 0 0 0 1.3-.9 1.4 1.4 0 0 0-.3-1.5l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.4 1.4 0 0 0 1.5.3h.1a1.4 1.4 0 0 0 .9-1.3v-.2a1.7 1.7 0 1 1 3.4 0v.1a1.4 1.4 0 0 0 .9 1.3 1.4 1.4 0 0 0 1.5-.3l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.4 1.4 0 0 0-.3 1.5v.1a1.4 1.4 0 0 0 1.3.9h.2a1.7 1.7 0 1 1 0 3.4h-.1a1.4 1.4 0 0 0-1.3.9z"/></svg>
+          </button>
+        </div>
       </header>
 
       <main class="content" id="view-content">
@@ -84,6 +182,61 @@
       <div class="modal-body" id="modal-body"></div>
     </div>
   </div>
+
+  <!-- Appearance customizer -->
+  <div id="customizer-backdrop" class="customizer-backdrop" hidden></div>
+  <aside id="customizer" class="customizer" hidden aria-label="Appearance settings">
+    <div class="customizer-header">
+      <div class="customizer-header-title">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5a7.5 7.5 0 0 0 0 15c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1 0-.9.7-1.6 1.6-1.6h1.9a4.2 4.2 0 0 0 4.2-4.2c0-3.2-3.4-5.5-8.5-5.5z"/><circle cx="6.6" cy="9" r="1"/><circle cx="9.4" cy="6.2" r="1"/><circle cx="13.3" cy="7.1" r="1"/></svg>
+        <span>Customize</span>
+      </div>
+      <button class="icon-btn" id="customizer-close" aria-label="Close">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+      </button>
+    </div>
+
+    <div class="customizer-body">
+      <div>
+        <div class="customizer-section-label">Mode</div>
+        <div class="mode-toggle" id="mode-toggle">
+          <button class="mode-option" data-mode="light">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="3.4"/><path d="M10 1.8v2M10 16.2v2M18.2 10h-2M3.8 10h-2M15.8 4.2l-1.4 1.4M5.6 14.4l-1.4 1.4M15.8 15.8l-1.4-1.4M5.6 5.6L4.2 4.2"/></svg>
+            <span>Light</span>
+          </button>
+          <button class="mode-option" data-mode="dark">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 11.6A7.3 7.3 0 0 1 8.4 3 7.5 7.5 0 1 0 17 11.6z"/></svg>
+            <span>Dark</span>
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <div class="customizer-section-label">Accent color</div>
+        <div class="accent-options" id="accent-options">
+          <button class="accent-option" data-accent="violet">
+            <span class="accent-swatch" style="background:#6d5bf6"></span>
+            <span>Violet</span>
+            <span class="accent-check" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></span>
+          </button>
+          <button class="accent-option" data-accent="blue">
+            <span class="accent-swatch" style="background:#2e6ff2"></span>
+            <span>Blue</span>
+            <span class="accent-check" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></span>
+          </button>
+          <button class="accent-option" data-accent="emerald">
+            <span class="accent-swatch" style="background:#0e9f6e"></span>
+            <span>Emerald</span>
+            <span class="accent-check" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="customizer-note">
+        Your choices are saved in this browser only - they don't change what anyone else sees.
+      </div>
+    </div>
+  </aside>
 
   <div id="toast" class="toast" hidden></div>
 

@@ -1,24 +1,36 @@
 /* =========================================================
    Learning Report Automation - Frontend styles
 
-   Design intent: a plain, restrained admin-dashboard look
-   (closer to Linear/Stripe dashboard than a marketing site) -
-   one accent color, neutral grays, no gradients, no icon
-   font/emoji, generous whitespace. System font stack only, so
+   Design intent: a soft, rounded admin-dashboard look - one
+   violet accent, warm neutral grays, pill-shaped buttons and
+   badges, gently textured page background, generous whitespace.
+   System font stack only + hand-drawn inline SVG icons, so
    nothing external has to load.
    ========================================================= */
 
-:root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --border: #e4e7ec;
-  --text: #101828;
-  --text-muted: #667085;
-  --text-faint: #98a2b3;
+/* ---------------------------------------------------------
+   Theming
 
-  --accent: #2952e3;
-  --accent-hover: #1f3fc4;
-  --accent-soft: #eef1fd;
+   Two independent axes, both persisted in localStorage and
+   applied as attributes on <html> (see applyTheme in app.js):
+
+     data-theme="light|dark"        - surface/text palette
+     data-accent="violet|blue|emerald" - brand + chart hues
+
+   Accent blocks are declared AFTER the light/dark blocks so an
+   accent choice wins over whichever mode is active, and every
+   accent defines its own dark-mode variant (a mid-tone that
+   reads on white is usually too dark on near-black).
+   --------------------------------------------------------- */
+
+:root {
+  --bg: #f6f5fb;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --border: #eae8f4;
+  --text: #16151f;
+  --text-muted: #6c6a80;
+  --text-faint: #a3a1b8;
 
   --success: #067647;
   --success-soft: #ecfdf3;
@@ -26,13 +38,167 @@
   --warning-soft: #fffaeb;
   --danger: #b42318;
   --danger-soft: #fef3f2;
-  --neutral-soft: #f2f4f7;
+  --neutral-soft: #f2f1f8;
 
-  --radius: 8px;
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-md: 0 4px 16px rgba(16, 24, 40, 0.08);
+  /* The plane the sidebar sits on. Deliberately carries a faint
+     wash of the active accent (set per-accent below) so the
+     sidebar reads as tinted rather than plain grey, while the
+     main panel floating on top stays neutral white. */
+  --chrome-bg: #f2f0fb;
+  --chrome-border: #e6e2f4;
+  --chrome-text: #16151f;
+  --chrome-text-muted: #726f88;
+  --chrome-hover-bg: #e7e3f7;
+
+  /* Chart palette - used by the Analytics page's donut/bar
+     charts, in this order, so the same series always gets the
+     same color across every chart on the page. --chart-1 is
+     overridden per accent below; the rest stay fixed so a
+     multi-series chart keeps its distinct hues whatever the
+     brand color is. */
+  --chart-2: #17b26a;
+  --chart-3: #f79009;
+  --chart-4: #0ba5ec;
+  --chart-5: #ee46bc;
+  --chart-6: #667085;
+  --chart-7: #d0d5dd;
+
+  --bg-glow-1: rgba(109, 91, 246, 0.08);
+  --bg-glow-2: rgba(11, 165, 236, 0.06);
+
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(30, 20, 90, 0.05);
+  --shadow-md: 0 10px 30px rgba(45, 30, 130, 0.10);
+  --shadow-lift: 0 6px 20px rgba(45, 30, 130, 0.09);
+
+  /* Motion. Two easings do almost all the work: --ease-out for
+     things entering (decelerating into place) and --ease-spring
+     for things responding to a click/hover (a touch of overshoot
+     so it feels physical rather than mechanical). */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 420ms;
 
   color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --shadow-lift: 0 6px 20px rgba(0, 0, 0, 0.5);
+  --bg: #0d0d13;
+  --surface: #16161f;
+  --surface-raised: #1c1c27;
+  --border: #26262f;
+  --text: #f2f1f7;
+  --text-muted: #9d9bb0;
+  --text-faint: #6e6c82;
+
+  --success: #3ccb7f;
+  --success-soft: rgba(60, 203, 127, 0.14);
+  --warning: #f5b544;
+  --warning-soft: rgba(245, 181, 68, 0.14);
+  --danger: #f97066;
+  --danger-soft: rgba(249, 112, 102, 0.14);
+  --neutral-soft: #22222d;
+
+  --chrome-bg: #0a0a10;
+  --chrome-border: #22222c;
+  --chrome-text: #f2f1f7;
+  --chrome-text-muted: #9d9bb0;
+  --chrome-hover-bg: #1c1c27;
+
+  --chart-6: #8b8aa3;
+  --chart-7: #3a3a47;
+
+  --bg-glow-1: rgba(109, 91, 246, 0.13);
+  --bg-glow-2: rgba(11, 165, 236, 0.08);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.5);
+
+  color-scheme: dark;
+}
+
+/* ---- Accent: Violet (default) ---- */
+:root, :root[data-accent="violet"] {
+  --accent: #6d5bf6;
+  --accent-hover: #5a47e8;
+  --accent-soft: #eeebfe;
+  --chart-1: #6d5bf6;
+}
+:root[data-theme="dark"], :root[data-theme="dark"][data-accent="violet"] {
+  --accent: #8f80f8;
+  --accent-hover: #a396fa;
+  --accent-soft: rgba(143, 128, 248, 0.16);
+  --chart-1: #8f80f8;
+}
+
+/* ---- Accent: Blue ---- */
+:root[data-accent="blue"] {
+  --accent: #2e6ff2;
+  --accent-hover: #1f59d6;
+  --accent-soft: #e8f0fe;
+  --chart-1: #2e6ff2;
+  --bg-glow-1: rgba(46, 111, 242, 0.08);
+  --chrome-bg: #eef3fd;
+  --chrome-border: #e0e9fa;
+  --chrome-hover-bg: #e3ecfc;
+}
+:root[data-theme="dark"][data-accent="blue"] {
+  --accent: #5b93ff;
+  --accent-hover: #7dabff;
+  --accent-soft: rgba(91, 147, 255, 0.16);
+  --chart-1: #5b93ff;
+  --bg-glow-1: rgba(91, 147, 255, 0.13);
+}
+
+/* ---- Accent: Emerald ---- */
+:root[data-accent="emerald"] {
+  --accent: #0e9f6e;
+  --accent-hover: #0b8159;
+  --accent-soft: #e6f7f0;
+  --chart-1: #0e9f6e;
+  --chart-2: #6d5bf6;
+  --bg-glow-1: rgba(14, 159, 110, 0.08);
+  --chrome-bg: #ecf7f2;
+  --chrome-border: #dcefe6;
+  --chrome-hover-bg: #e1f2ea;
+}
+:root[data-theme="dark"][data-accent="emerald"] {
+  --accent: #34d399;
+  --accent-hover: #5ee0ae;
+  --accent-soft: rgba(52, 211, 153, 0.16);
+  --chart-1: #34d399;
+  --chart-2: #8f80f8;
+  --bg-glow-1: rgba(52, 211, 153, 0.12);
+}
+
+/* ---- Theme switch: circular reveal ----
+
+   The View Transitions API snapshots the old and new document
+   and cross-fades them by default. Killing that default
+   animation and instead clip-path-animating ONLY the new
+   snapshot (see applyTheme in app.js) is what produces the
+   "new theme wipes outward from the toggle button" effect
+   rather than a plain fade. Browsers without the API skip all
+   of this and just swap instantly. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -42,12 +208,8 @@
    declaration (flex/grid/block/etc.) silently wins over the
    browser's built-in `[hidden] { display: none }` rule, because
    author-stylesheet rules always beat user-agent rules in the
-   cascade regardless of selector specificity. That exact bug hit
-   .modal-backdrop, .app-shell, and .login-screen one at a time as
-   they were each written with their own `display:` - rather than
-   keep patching components individually as more get added, this
-   one global, maximum-priority rule makes the bug structurally
-   impossible from here on. */
+   cascade regardless of selector specificity. One global,
+   maximum-priority rule makes that bug structurally impossible. */
 [hidden] { display: none !important; }
 
 html, body {
@@ -58,7 +220,15 @@ body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     Helvetica, Arial, sans-serif;
-  background: var(--bg);
+  /* A very soft double radial-gradient "texture" behind the app
+     shell - two faint violet/blue blooms pinned to fixed corners
+     of the viewport, well under the content's opacity, so it
+     reads as depth rather than a visible graphic. */
+  background:
+    radial-gradient(880px 520px at 6% -8%, var(--bg-glow-1), transparent 60%),
+    radial-gradient(760px 480px at 104% 8%, var(--bg-glow-2), transparent 55%),
+    var(--bg);
+  background-attachment: fixed;
   color: var(--text);
   font-size: 14px;
   line-height: 1.5;
@@ -70,37 +240,46 @@ button, input, select {
   color: inherit;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------------- Login screen ---------------- */
 
 .login-screen {
   min-height: 100vh;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
 }
 
-.login-card {
-  width: 100%;
-  max-width: 380px;
+.login-panel {
+  flex: 1 1 460px;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 48px 64px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-md);
-  padding: 32px;
 }
 
 .login-brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 28px;
+  margin-bottom: 40px;
 }
 
 .login-mark, .brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
   background: var(--accent);
   color: #fff;
   display: flex;
@@ -112,14 +291,18 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.login-form-head { margin-bottom: 26px; }
+
 .login-title {
-  font-weight: 600;
-  font-size: 15px;
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: -0.01em;
 }
 
 .login-subtitle {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 13.5px;
+  margin-top: 4px;
 }
 
 .login-form {
@@ -144,11 +327,11 @@ input[type="text"], input[type="email"], input[type="password"],
 input[type="search"], input[type="number"], select, textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 9px 12px;
+  padding: 10px 13px;
   font-size: 14px;
   background: var(--surface);
   width: 100%;
-  transition: border-color 0.12s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 input:focus, select:focus, textarea:focus {
@@ -166,10 +349,75 @@ input:focus, select:focus, textarea:focus {
 }
 
 .login-footnote {
-  margin-top: 20px;
+  margin-top: 24px;
   font-size: 12.5px;
   color: var(--text-faint);
+}
+
+.login-visual {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(160deg, #f1effe 0%, #eef4fd 55%, #fdf1fa 100%);
+}
+
+/* Faint concentric rings + radiating spokes, standing in for a
+   real photo/illustration until one is dropped in - see
+   #login-visual-image below for exactly where. */
+.login-visual::before {
+  content: "";
+  position: absolute;
+  width: 620px;
+  height: 620px;
+  border-radius: 50%;
+  border: 1px solid rgba(109, 91, 246, 0.14);
+  background:
+    repeating-conic-gradient(
+      from 0deg,
+      rgba(109, 91, 246, 0.07) 0deg 1.2deg,
+      transparent 1.2deg 15deg
+    );
+}
+.login-visual::after {
+  content: "";
+  position: absolute;
+  width: 380px;
+  height: 380px;
+  border-radius: 50%;
+  border: 1px solid rgba(109, 91, 246, 0.16);
+}
+
+.login-visual-image {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+}
+.login-visual-image svg { width: 46px; height: 46px; }
+
+.login-visual-caption {
+  position: absolute;
+  bottom: 56px;
+  left: 50%;
+  transform: translateX(-50%);
   text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+  width: 280px;
+}
+
+@media (max-width: 860px) {
+  .login-visual { display: none; }
+  .login-panel { max-width: none; }
 }
 
 /* ---------------- Buttons ---------------- */
@@ -180,12 +428,12 @@ input:focus, select:focus, textarea:focus {
   justify-content: center;
   gap: 6px;
   border: 1px solid transparent;
-  border-radius: var(--radius);
-  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  padding: 9px 16px;
   font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
   white-space: nowrap;
 }
 
@@ -194,6 +442,7 @@ input:focus, select:focus, textarea:focus {
 .btn-primary {
   background: var(--accent);
   color: #fff;
+  box-shadow: 0 1px 2px rgba(45, 30, 130, 0.15);
 }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 
@@ -218,41 +467,73 @@ input:focus, select:focus, textarea:focus {
 }
 .btn-danger:hover:not(:disabled) { background: var(--danger-soft); }
 
-.btn-sm { padding: 5px 10px; font-size: 12.5px; }
+.btn-sm { padding: 6px 12px; font-size: 12.5px; }
 .btn-block { width: 100%; }
 
 /* ---------------- App shell ---------------- */
 
+/* The shell is two distinct surfaces: a tinted "chrome" plane
+   that the sidebar sits directly on, and the main column as a
+   rounded panel floating on top of it. That inset gap - rather
+   than a plain dividing border - is what gives the separation
+   its depth. */
 .app-shell {
   display: flex;
   min-height: 100vh;
+  background: var(--chrome-bg);
 }
 
 .sidebar {
-  width: 220px;
+  width: 256px;
   flex-shrink: 0;
-  background: var(--surface);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 20px 14px;
+  padding: 18px 14px;
   position: sticky;
   top: 0;
   height: 100vh;
+  overflow: hidden;
+  transition: width var(--dur-base) var(--ease-out), padding var(--dur-base) var(--ease-out);
 }
+
+/* Collapsed: an icon-only rail. Labels are hidden rather than
+   removed, so the nav keeps its accessible names and the width
+   change can animate. */
+:root[data-sidebar="collapsed"] .sidebar {
+  width: 72px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+:root[data-sidebar="collapsed"] .brand-text,
+:root[data-sidebar="collapsed"] .nav-label,
+:root[data-sidebar="collapsed"] .nav-group-label,
+:root[data-sidebar="collapsed"] .user-menu-meta,
+:root[data-sidebar="collapsed"] .user-menu-dots { display: none; }
+:root[data-sidebar="collapsed"] .nav-item,
+:root[data-sidebar="collapsed"] .sidebar-user-trigger,
+:root[data-sidebar="collapsed"] .sidebar-brand { justify-content: center; }
+:root[data-sidebar="collapsed"] .nav { gap: 6px; }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 6px;
-  margin-bottom: 24px;
+  gap: 11px;
+  padding: 4px 8px;
+  margin-bottom: 22px;
 }
 
+.brand-text { min-width: 0; }
 .brand-name {
+  font-size: 13.5px;
   font-weight: 600;
-  font-size: 13px;
-  line-height: 1.3;
+  color: var(--text);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.brand-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .nav {
@@ -260,68 +541,454 @@ input:focus, select:focus, textarea:focus {
   flex-direction: column;
   gap: 2px;
   flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
+.nav-group-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+  letter-spacing: 0.01em;
+  padding: 0 10px;
+  margin: 18px 0 6px;
+  white-space: nowrap;
+}
+.nav-group-label:first-child { margin-top: 0; }
+
 .nav-item {
-  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 11px;
   background: transparent;
   border: none;
   border-radius: var(--radius);
-  padding: 9px 12px;
-  font-size: 13.5px;
-  font-weight: 500;
+  padding: 9px 10px;
   color: var(--text-muted);
   cursor: pointer;
+  text-align: left;
+  width: 100%;
 }
 
-.nav-item:hover { background: var(--neutral-soft); color: var(--text); }
+.nav-icon { width: 18px; height: 18px; flex-shrink: 0; }
+
+.nav-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.nav-item:hover { background: var(--chrome-hover-bg); color: var(--text); }
 
 .nav-item.active {
   background: var(--accent-soft);
   color: var(--accent);
+  font-weight: 600;
 }
 
-.sidebar-footer {
-  border-top: 1px solid var(--border);
-  padding-top: 14px;
-  margin-top: 14px;
+.sidebar-user {
+  position: relative;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--chrome-border);
 }
 
-.user-email {
-  font-size: 12.5px;
+.sidebar-user-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  padding: 8px 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.sidebar-user-trigger:hover { background: var(--chrome-hover-bg); }
+
+.user-menu-meta { min-width: 0; flex: 1; }
+.user-menu-sub {
+  display: block;
+  font-size: 11.5px;
   color: var(--text-muted);
-  padding: 0 6px;
-  margin-bottom: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-menu-dots { color: var(--text-faint); font-size: 15px; }
+
+.user-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.user-menu-name {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-dropdown {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: calc(100% + 8px);
+  min-width: 200px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  z-index: 30;
+}
+
+.user-menu-email {
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
   word-break: break-all;
 }
+
+.user-menu-logout {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  background: none;
+  border: none;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--danger);
+  cursor: pointer;
+}
+.user-menu-logout:hover { background: var(--danger-soft); }
 
 .main-column {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin: 10px 10px 10px 0;
+  overflow: hidden;
+}
+
+.topbar-lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  justify-self: start;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  flex-shrink: 0;
 }
 
 .topbar {
-  height: 60px;
+  height: 64px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
-  display: flex;
+  /* Three columns rather than flex + a spacer: with flex, the
+     search box's position shifted with every page's title
+     length ("Dashboard" vs "Reconciliation"). A grid with a
+     fixed center column keeps it in the same spot regardless
+     of what's in the outer two. */
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  padding: 0 28px;
+  column-gap: 20px;
+  padding: 0 22px;
   background: var(--surface);
 }
 
 .topbar-title {
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* ---------------- Global search ---------------- */
+
+.topbar-search {
+  position: relative;
+  width: 340px;
+  justify-self: center;
+}
+
+.topbar-search-icon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.topbar-search input[type="search"] {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 9px 14px 9px 38px;
+  font-size: 13px;
+  color: var(--text);
+}
+.topbar-search input[type="search"]::placeholder { color: var(--text-faint); }
+.topbar-search input[type="search"]:focus {
+  outline: none;
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.topbar-search-results {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  z-index: 40;
+}
+
+.search-result-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  background: none;
+  border: none;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.search-result-item:hover, .search-result-item.active { background: var(--bg); }
+
+/* ---------------- Topbar actions ---------------- */
+
+.topbar-actions {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.icon-btn:hover { background: var(--chrome-hover-bg); color: var(--text); }
+.icon-btn svg { width: 18px; height: 18px; }
+
+/* ---------------- Customizer panel ---------------- */
+
+.customizer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.customizer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 320px;
+  max-width: 90vw;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+}
+
+.customizer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.customizer-header-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.customizer-header-title svg { width: 17px; height: 17px; color: var(--accent); }
+
+.customizer-body {
+  padding: 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.customizer-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 10px;
+}
+
+.mode-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mode-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.mode-option svg { width: 15px; height: 15px; }
+.mode-option:hover { background: var(--neutral-soft); }
+.mode-option.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.accent-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.accent-option {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.accent-option:hover { background: var(--neutral-soft); }
+.accent-option.active { border-color: var(--accent); background: var(--accent-soft); }
+
+.accent-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+.accent-check {
+  margin-left: auto;
+  color: var(--accent);
+  display: flex;
+}
+.accent-check svg { width: 15px; height: 15px; }
+
+.customizer-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
 .content {
   flex: 1;
-  padding: 32px 36px 48px;
-  max-width: 1440px;
+  /* Full width of the panel rather than a capped, centred column:
+     the panel itself is already inset from the viewport, so
+     capping again left everything squeezed into the middle with
+     dead space either side. */
+  padding: 26px 28px 40px;
   width: 100%;
+  overflow-x: hidden;
+}
+
+/* ---------------- Page heading ---------------- */
+
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 28px;
+  flex-wrap: wrap;
+}
+
+.page-heading-title {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.page-heading-subtitle {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  margin-top: 4px;
+}
+
+.page-head-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
 }
 
 /* ---------------- Cards / stats ---------------- */
@@ -329,7 +996,7 @@ input:focus, select:focus, textarea:focus {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
 
@@ -337,40 +1004,103 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 18px 22px;
   border-bottom: 1px solid var(--border);
   gap: 12px;
   flex-wrap: wrap;
 }
 
-.card-title {
-  font-size: 14.5px;
-  font-weight: 600;
+.card-title { font-size: 14.5px; font-weight: 600; }
+.card-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+/* Compact filter control that lives in a card's own header.
+   `appearance: none` plus an inline-SVG chevron replaces the OS
+   dropdown arrow, which is the single thing that makes a native
+   <select> read as unstyled browser furniture rather than part
+   of the product. */
+.select-wrap { position: relative; display: inline-flex; }
+
+.card-select {
+  width: auto;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 7px 32px 7px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%236c6a80' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.5L8 10.5l4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+  color: var(--text);
+  cursor: pointer;
+  max-width: 200px;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.card-select:hover { background-color: var(--neutral-soft); }
+.card-select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.card-body { padding: 20px; }
+.card-body { padding: 22px; }
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
-  margin-bottom: 32px;
+  margin-bottom: 28px;
 }
 
 .stat-card {
+  /* Plain surface first as a fallback: the layered gradient
+     below uses color-mix(), and a browser that can't parse it
+     drops the whole declaration - so the solid one has to stand
+     on its own line to survive that. */
   background: var(--surface);
+  background:
+    linear-gradient(
+      152deg,
+      color-mix(in srgb, var(--accent) 9%, transparent) 0%,
+      color-mix(in srgb, var(--accent) 2%, transparent) 45%,
+      transparent 75%
+    ),
+    var(--surface);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--stat-accent, var(--accent));
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: 20px 22px;
   box-shadow: var(--shadow-sm);
 }
+
+.stat-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stat-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.stat-icon svg { width: 17px; height: 17px; }
 
 .stat-value {
   font-size: 30px;
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.15;
+  margin-top: 14px;
 }
 
 .stat-label {
@@ -378,6 +1108,21 @@ input:focus, select:focus, textarea:focus {
   color: var(--text-muted);
   margin-top: 2px;
 }
+
+.stat-hint {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Note: the reference design puts a "+12%" style delta pill on
+   each stat card. There is no historical snapshot to compare
+   against yet (attendance is stored per cycle, not as a running
+   series), so rather than render an invented or duplicated
+   number, stat cards carry a factual hint line instead. Add a
+   pill here once a real prior-period comparison exists. */
 
 .section-title {
   font-size: 13px;
@@ -410,7 +1155,7 @@ input:focus, select:focus, textarea:focus {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 13px 20px;
+  padding: 13px 22px;
   border-bottom: 1px solid var(--border);
   font-size: 13px;
 }
@@ -426,6 +1171,74 @@ input:focus, select:focus, textarea:focus {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.panel-row.clickable { cursor: pointer; }
+.panel-row.clickable:hover { background: var(--bg); }
+
+/* ---------------- Row action menu ---------------- */
+
+.col-actions {
+  /* Keeps this column snug around its content (a button plus a
+     small ⋮ toggle) instead of an auto-layout table handing it
+     the container's leftover width - which is what was pushing
+     the actions far away from the row's own data with a big
+     empty gap in between. Plain text-align + inline-block,
+     deliberately NOT flex: mixing a flex formatting context
+     into a table cell is what produced the previous inconsistent
+     spacing between rows (a table cell's width algorithm and a
+     flex container's don't compose reliably across browsers).
+  */
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.row-menu-cell > .btn {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+
+.row-menu { position: relative; display: inline-block; vertical-align: middle; }
+
+.row-menu-toggle {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.row-menu-toggle:hover { background: var(--bg); border-color: var(--border); }
+
+.row-menu-list {
+  /* position is set inline (fixed, computed from the toggle
+     button's position) when opened - see loadPendingTable in
+     app.js - rather than absolute-within-.row-menu, since the
+     table's horizontal-scroll container clips vertical overflow
+     too and would cut off the menu for rows near the bottom. */
+  z-index: 20;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  min-width: 180px;
+  overflow: hidden;
+}
+
+.row-menu-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 14px;
+  background: none;
+  border: none;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.row-menu-list button:hover { background: var(--bg); }
 
 .card-link {
   font-size: 12.5px;
@@ -455,13 +1268,13 @@ thead th {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  padding: 10px 20px;
+  padding: 10px 22px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 
 tbody td {
-  padding: 12px 20px;
+  padding: 12px 22px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -479,8 +1292,8 @@ tbody tr.clickable:hover { background: var(--bg); }
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -515,7 +1328,7 @@ tbody tr.clickable:hover { background: var(--bg); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 20px;
+  padding: 14px 22px;
   border-top: 1px solid var(--border);
   font-size: 13px;
   color: var(--text-muted);
@@ -540,7 +1353,7 @@ tbody tr.clickable:hover { background: var(--bg); }
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(16, 24, 40, 0.45);
+  background: rgba(22, 16, 50, 0.45);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -550,7 +1363,7 @@ tbody tr.clickable:hover { background: var(--bg); }
 
 .modal {
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   width: 100%;
   max-width: 560px;
@@ -563,7 +1376,7 @@ tbody tr.clickable:hover { background: var(--bg); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
+  padding: 18px 22px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -580,7 +1393,7 @@ tbody tr.clickable:hover { background: var(--bg); }
 }
 
 .modal-body {
-  padding: 20px;
+  padding: 22px;
   overflow-y: auto;
 }
 
@@ -605,7 +1418,7 @@ tbody tr.clickable:hover { background: var(--bg); }
 
 .dropzone {
   border: 2px dashed var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 48px 24px;
   text-align: center;
   color: var(--text-muted);
@@ -644,6 +1457,18 @@ tbody tr.clickable:hover { background: var(--bg); }
   font-size: 13px;
 }
 
+.file-row-downloads {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  flex-wrap: wrap;
+}
+
+.download-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ---------------- Toast ---------------- */
 
 .toast {
@@ -661,6 +1486,759 @@ tbody tr.clickable:hover { background: var(--bg); }
 
 .toast.toast-danger { background: var(--danger); }
 .toast.toast-success { background: var(--success); }
+
+/* ---------------- Analytics charts ---------------- */
+
+.chart-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
+  /* Stretch, not start: paired cards match heights so a shorter
+     one doesn't leave a ragged gap beside a taller neighbour. */
+  align-items: stretch;
+}
+
+.chart-grid > .card {
+  display: flex;
+  flex-direction: column;
+}
+.chart-grid > .card > .card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+@media (max-width: 980px) {
+  .chart-grid { grid-template-columns: 1fr; }
+}
+
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 30px;
+  flex-wrap: wrap;
+  height: 100%;
+}
+
+.donut {
+  position: relative;
+  width: var(--donut-size, 208px);
+  height: var(--donut-size, 208px);
+  flex-shrink: 0;
+}
+
+.donut-svg { display: block; overflow: visible; }
+
+.donut-seg {
+  transition: stroke-width var(--dur-fast) var(--ease-out), opacity var(--dur-fast) ease;
+  cursor: default;
+}
+/* Dim every sibling instead of only brightening the hovered one -
+   a single slice reads much more clearly when the rest recede. */
+.donut-svg:hover .donut-seg { opacity: 0.42; }
+.donut-svg .donut-seg:hover { opacity: 1; stroke-width: 44; }
+
+.donut-hole {
+  position: absolute;
+  /* Inset comes from the ring geometry (buildDonutChart computes
+     it from radius and stroke) so the hole always meets the
+     inner edge of the band exactly. */
+  inset: var(--donut-hole-inset, 44px);
+  border-radius: 50%;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.donut-hole-value { font-size: 23px; font-weight: 700; letter-spacing: -0.02em; }
+.donut-hole-label { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+
+.legend {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  /* Sized to its content instead of `flex: 1`. Stretching it to
+     fill the card pushed the values hard against the right edge
+     and left a wide dead gap between each label and its number -
+     the empty band that made this card look unfinished. */
+  flex: 0 1 auto;
+  min-width: 220px;
+  max-width: 340px;
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* Roomy: a long company name and its figures were butting up
+     against each other with the old 10px. */
+  gap: 24px;
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  cursor: default;
+}
+.legend-row:hover { background: var(--neutral-soft); }
+
+.legend-row > div:last-child {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-right: 9px;
+}
+
+.legend-label { display: flex; align-items: center; min-width: 0; color: var(--text); }
+.legend-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.legend-value { font-weight: 600; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.legend-pct {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  min-width: 30px;
+  text-align: right;
+}
+
+/* ---------------- Radar chart ---------------- */
+
+.radar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.radar-chart {
+  width: 100%;
+  max-width: 330px;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.radar-area {
+  transition: opacity var(--dur-fast) ease;
+}
+
+.radar-dot {
+  cursor: default;
+  transition: r var(--dur-fast) var(--ease-out);
+}
+.radar-dot:hover { r: 6; }
+
+.radar-caption {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bar-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.bar-row-name { font-weight: 500; color: var(--text); }
+.bar-row-value { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.bar-track {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-soft);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--bar-color, var(--accent));
+}
+
+/* ---------------- Ring gauges ----------------
+   Used for "most engaged companies" - deliberately a different
+   visual language from the .bar-list beside it, which otherwise
+   made two adjacent cards read as the same chart twice. */
+
+.ring-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+
+@media (max-width: 1180px) {
+  .ring-grid { grid-template-columns: 1fr; }
+}
+
+.ring-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: default;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-base) var(--ease-out);
+}
+.ring-row:hover {
+  background: var(--neutral-soft);
+  border-color: var(--border);
+  transform: translateY(-2px);
+}
+
+.ring {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+}
+.ring svg { display: block; }
+
+.ring-hole {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* The number and its "%" are one inline run inside a single
+   span, not two children of the flex container. As separate
+   flex items they were each centred on their own, which is what
+   left the "%" floating away from the digits. */
+.ring-num {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.ring-pct {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 1px;
+}
+
+.ring-main { min-width: 0; }
+
+.ring-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ring-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.leaderboard {
+  display: flex;
+  flex-direction: column;
+}
+
+.leaderboard-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 22px;
+  border-bottom: 1px solid var(--border);
+}
+.leaderboard-row:last-child { border-bottom: none; }
+
+.leaderboard-rank {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--neutral-soft);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.leaderboard-row:nth-child(1) .leaderboard-rank { background: #fef3c7; color: #92400e; }
+.leaderboard-row:nth-child(2) .leaderboard-rank { background: #e5e7eb; color: #374151; }
+.leaderboard-row:nth-child(3) .leaderboard-rank { background: #fde4cf; color: #9a3412; }
+
+.leaderboard-main { flex: 1; min-width: 0; }
+.leaderboard-name { font-weight: 500; font-size: 13px; color: var(--text); }
+.leaderboard-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leaderboard-value { font-weight: 600; font-size: 13px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+.trend-chart { width: 100%; height: auto; display: block; }
+
+.column-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+/* .column-hit is a full-height transparent rect spanning the
+   column's whole slot, so the tooltip triggers anywhere in that
+   band rather than only on the (often short) bar itself. */
+.column-group { cursor: default; }
+
+/* Hover recedes the other columns rather than lighting up the
+   hovered one - a restrained way to isolate a value without
+   introducing a glow or a second accent. */
+.column-group,
+.column-bar,
+.column-value { transition: opacity var(--dur-fast) ease, fill var(--dur-fast) ease; }
+.column-chart:hover .column-group { opacity: 0.38; }
+.column-chart .column-group:hover { opacity: 1; }
+
+/* Placeholder stub for a technology with no hours in the
+   selected cycle - holds the slot on the axis so columns keep
+   their positions, without printing a meaningless "0h". */
+.column-empty {
+  animation: fade-in var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(140ms + var(--col-index, 0) * 45ms);
+}
+
+/* ---------------- Chart card composition ---------------- */
+
+.chart-card-header {
+  padding: 20px 24px 16px;
+  border-bottom: none;
+  align-items: flex-start;
+}
+
+.chart-card .card-title { font-size: 15.5px; letter-spacing: -0.01em; }
+.chart-card .card-subtitle { font-size: 12px; margin-top: 3px; }
+
+/* The plot owns the card: minimal side padding, no top padding
+   (the header already provides that gap), and just enough at the
+   bottom to clear the axis labels. */
+.chart-card-body { padding: 0 20px 8px; }
+
+/* ---------------- Insight strip ---------------- */
+
+.insight-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 20px 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--neutral-soft);
+}
+
+.insight-icon {
+  color: var(--text-faint);
+  flex-shrink: 0;
+  display: block;
+  margin-top: 1px;
+}
+.insight-icon svg { width: 15px; height: 15px; display: block; }
+
+.insight-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.insight-text strong {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- Chart tooltip ---------------- */
+
+.chart-tooltip {
+  position: fixed;
+  z-index: 200;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  padding: 9px 12px;
+  font-size: 12.5px;
+  max-width: 260px;
+  line-height: 1.45;
+}
+
+.chart-tooltip .tip-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+.chart-tooltip .tip-line { color: var(--text-muted); font-size: 12px; }
+
+
+/* =========================================================
+   Motion
+
+   Everything below is presentation-only: if any of it fails to
+   run (older browser, reduced-motion preference) the interface
+   is still complete and usable, just static. Nothing here gates
+   content on an animation finishing.
+   ========================================================= */
+
+/* ---- View / route transitions ---- */
+
+@keyframes view-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Applied by handleRoute() after a view renders. Direct children
+   are staggered so a page assembles top-down instead of all
+   appearing at once. */
+.view-enter > * {
+  animation: view-in var(--dur-slow) var(--ease-out) both;
+}
+.view-enter > *:nth-child(1) { animation-delay: 0ms; }
+.view-enter > *:nth-child(2) { animation-delay: 60ms; }
+.view-enter > *:nth-child(3) { animation-delay: 120ms; }
+.view-enter > *:nth-child(4) { animation-delay: 180ms; }
+.view-enter > *:nth-child(n + 5) { animation-delay: 220ms; }
+
+/* Cards inside a grid get their own second-level stagger, so a
+   row of stat cards flows left-to-right rather than snapping in
+   as one block. */
+.view-enter .stat-grid > .stat-card,
+.view-enter .chart-grid > .card,
+.view-enter .dashboard-grid > .card {
+  animation: view-in var(--dur-slow) var(--ease-out) both;
+}
+.view-enter .stat-grid > .stat-card:nth-child(1) { animation-delay: 40ms; }
+.view-enter .stat-grid > .stat-card:nth-child(2) { animation-delay: 100ms; }
+.view-enter .stat-grid > .stat-card:nth-child(3) { animation-delay: 160ms; }
+.view-enter .stat-grid > .stat-card:nth-child(4) { animation-delay: 220ms; }
+.view-enter .chart-grid > .card:nth-child(1),
+.view-enter .dashboard-grid > .card:nth-child(1) { animation-delay: 120ms; }
+.view-enter .chart-grid > .card:nth-child(2),
+.view-enter .dashboard-grid > .card:nth-child(2) { animation-delay: 190ms; }
+
+/* ---- Donut / ring reveal ----
+
+   Both charts are stroked SVG arcs now. Each slice carries its
+   own stroke-dashoffset to position it, so a dash-based draw-on
+   would have to animate from a different value per slice;
+   staggered fade-and-scale gets the same "assembling" feel
+   without that coupling, and degrades to simply appearing. */
+@keyframes donut-scale {
+  from { transform: scale(0.92); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+
+.donut {
+  animation: donut-scale var(--dur-slow) var(--ease-out) both;
+  animation-delay: 120ms;
+}
+
+.donut-seg {
+  animation: donut-scale 520ms var(--ease-out) both;
+  animation-delay: calc(180ms + var(--seg-index, 0) * 90ms);
+  transform-origin: center;
+}
+
+.ring-arc {
+  animation: donut-scale 520ms var(--ease-out) both;
+  animation-delay: calc(160ms + var(--ring-index, 0) * 70ms);
+  transform-box: fill-box;
+}
+
+/* Radar: the filled shape scales up from the centre, then the
+   vertices and their labels arrive around it. */
+.radar-area {
+  animation: donut-scale 620ms var(--ease-out) both;
+  animation-delay: 140ms;
+  transform-origin: center;
+  transform-box: view-box;
+}
+
+.radar-dot,
+.radar-label {
+  animation: fade-in var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(420ms + var(--dot-index, 0) * 55ms);
+}
+
+/* Legend rows trail the sweep they describe. */
+@keyframes legend-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+.legend-row {
+  animation: legend-in var(--dur-base) var(--ease-out) both;
+}
+.legend-row:nth-child(1) { animation-delay: 340ms; }
+.legend-row:nth-child(2) { animation-delay: 400ms; }
+.legend-row:nth-child(3) { animation-delay: 460ms; }
+.legend-row:nth-child(4) { animation-delay: 520ms; }
+.legend-row:nth-child(5) { animation-delay: 580ms; }
+.legend-row:nth-child(6) { animation-delay: 640ms; }
+.legend-row:nth-child(n + 7) { animation-delay: 700ms; }
+
+/* ---- Bars ---- */
+
+@keyframes bar-grow {
+  from { width: 0; }
+  to   { width: var(--bar-width); }
+}
+
+.bar-fill {
+  width: 0;
+  animation: bar-grow 760ms var(--ease-out) both;
+  animation-delay: calc(220ms + var(--bar-index, 0) * 60ms);
+}
+
+@keyframes bar-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+.bar-row { animation: bar-row-in var(--dur-base) var(--ease-out) both; }
+.bar-row:nth-child(1) { animation-delay: 160ms; }
+.bar-row:nth-child(2) { animation-delay: 210ms; }
+.bar-row:nth-child(3) { animation-delay: 260ms; }
+.bar-row:nth-child(4) { animation-delay: 310ms; }
+.bar-row:nth-child(5) { animation-delay: 360ms; }
+.bar-row:nth-child(n + 6) { animation-delay: 400ms; }
+
+/* ---- Column chart ----
+
+   Columns grow from the baseline up. SVG rects can't be
+   transform-origin'd reliably across browsers, so this animates
+   `height` and `y` together instead - a scaleY would also
+   stretch the rounded corners. */
+@keyframes column-grow {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+
+.column-bar {
+  animation: column-grow 620ms var(--ease-out) both;
+  animation-delay: calc(140ms + var(--col-index, 0) * 45ms);
+  /* fill-box + bottom origin scales the column up from its own
+     baseline. The bars are <path>s now (top-only rounding needs
+     one), and a path has no height/y attribute to animate the
+     way a <rect> does. */
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+.column-value,
+.column-label {
+  animation: fade-in var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(360ms + var(--col-index, 0) * 45ms);
+}
+
+/* ---- Trend line draw ---- */
+
+@keyframes trend-draw {
+  from { stroke-dashoffset: var(--trend-length, 1200); }
+  to   { stroke-dashoffset: 0; }
+}
+.trend-line {
+  stroke-dasharray: var(--trend-length, 1200);
+  animation: trend-draw 1100ms var(--ease-out) both;
+  animation-delay: 200ms;
+}
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.trend-area { animation: fade-in 700ms var(--ease-out) both; animation-delay: 700ms; }
+.trend-dot { animation: fade-in var(--dur-base) var(--ease-out) both; }
+.trend-label { animation: fade-in var(--dur-base) var(--ease-out) both; animation-delay: 800ms; }
+
+/* ---- Ring gauge rows ---- */
+
+.ring-row {
+  animation: view-in var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(140ms + var(--ring-index, 0) * 55ms);
+}
+
+/* ---- Leaderboard / list rows ---- */
+
+.leaderboard-row {
+  animation: view-in var(--dur-base) var(--ease-out) both;
+}
+.leaderboard-row:nth-child(1) { animation-delay: 120ms; }
+.leaderboard-row:nth-child(2) { animation-delay: 165ms; }
+.leaderboard-row:nth-child(3) { animation-delay: 210ms; }
+.leaderboard-row:nth-child(4) { animation-delay: 255ms; }
+.leaderboard-row:nth-child(5) { animation-delay: 300ms; }
+.leaderboard-row:nth-child(n + 6) { animation-delay: 340ms; }
+
+.leaderboard-row,
+.panel-row {
+  transition: background-color var(--dur-fast) ease;
+}
+
+/* ---- Hover / interaction polish ---- */
+
+.card {
+  transition:
+    box-shadow var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
+    border-color var(--dur-base) ease;
+}
+
+.stat-card {
+  transition:
+    box-shadow var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+.stat-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lift);
+}
+
+.stat-icon { transition: transform var(--dur-base) var(--ease-spring); }
+.stat-card:hover .stat-icon { transform: scale(1.08) rotate(-4deg); }
+
+.btn { transition:
+  background-color var(--dur-fast) ease,
+  border-color var(--dur-fast) ease,
+  box-shadow var(--dur-fast) ease,
+  transform var(--dur-fast) var(--ease-spring); }
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: translateY(0) scale(0.97); }
+
+.nav-item {
+  transition:
+    background-color var(--dur-base) ease,
+    color var(--dur-base) ease,
+    transform var(--dur-base) var(--ease-spring);
+}
+.nav-item:active { transform: scale(0.94); }
+.nav-icon { transition: transform var(--dur-base) var(--ease-spring); }
+.nav-item:hover .nav-icon { transform: translateY(-2px); }
+
+.icon-btn { transition:
+  background-color var(--dur-fast) ease,
+  color var(--dur-fast) ease,
+  transform var(--dur-base) var(--ease-spring); }
+.icon-btn:hover { transform: rotate(12deg); }
+.icon-btn:active { transform: scale(0.9); }
+
+.row-menu-toggle,
+.card-link,
+.search-result-item,
+.accent-option,
+.mode-option,
+.user-menu-logout,
+.row-menu-list button {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+tbody tr { transition: background-color var(--dur-fast) ease; }
+
+.sidebar-user-trigger { transition: background-color var(--dur-fast) ease; }
+
+.accent-swatch { transition: transform var(--dur-base) var(--ease-spring); }
+.accent-option:hover .accent-swatch { transform: scale(1.18); }
+
+/* ---- Overlays ---- */
+
+@keyframes overlay-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(-14px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes panel-in {
+  from { transform: translateX(100%); }
+  to   { transform: none; }
+}
+@keyframes dropdown-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes dropdown-up-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to   { opacity: 1; transform: none; }
+}
+
+.modal-backdrop { animation: overlay-fade var(--dur-base) ease both; }
+.modal { animation: modal-in var(--dur-base) var(--ease-out) both; }
+.customizer { animation: panel-in var(--dur-base) var(--ease-out) both; }
+.customizer-backdrop { animation: overlay-fade var(--dur-base) ease both; }
+.topbar-search-results,
+.row-menu-list { animation: dropdown-in var(--dur-fast) var(--ease-out) both; }
+.user-menu-dropdown { animation: dropdown-up-in var(--dur-fast) var(--ease-out) both; }
+.toast { animation: toast-in var(--dur-base) var(--ease-spring) both; }
+
+/* ---- Login ---- */
+
+.login-panel > * { animation: view-in var(--dur-slow) var(--ease-out) both; }
+.login-panel > *:nth-child(1) { animation-delay: 40ms; }
+.login-panel > *:nth-child(2) { animation-delay: 110ms; }
+.login-panel > *:nth-child(3) { animation-delay: 180ms; }
+.login-panel > *:nth-child(4) { animation-delay: 250ms; }
+.login-visual-image { animation: donut-scale 700ms var(--ease-out) both; animation-delay: 200ms; }
+
+/* ---- Respect the OS setting ----
+
+   One blanket override rather than per-rule guards: anyone who
+   has asked their system to reduce motion gets the interface
+   fully assembled, with no entrance animations and no transitions
+   to sit through. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .bar-fill { width: var(--bar-width); }
+  .column-bar { transform: none; }
+}
 
 /* ---------------- Misc ---------------- */
 
