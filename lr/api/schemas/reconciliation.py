@@ -17,6 +17,16 @@ class ReconciliationMappingOut(BaseModel):
     approved_at: datetime | None
     active: bool
 
+    # Only meaningful on the response to POST /mappings/approve -
+    # how many previously-pending UnmatchedAttendee rows this
+    # approval just resolved (attendance backfilled, dropped from
+    # the review queue), and any report files that couldn't be
+    # patched automatically and still need a manual look. Absent
+    # (defaults empty) on GET /mappings, which just lists existing
+    # mappings.
+    resolved_unmatched_count: int = 0
+    excel_update_warnings: list[str] = []
+
 
 class ReconciliationApproveRequest(BaseModel):
     """
@@ -64,4 +74,50 @@ class UnmatchedAttendeeOut(BaseModel):
     suggested_participant_name: str | None
     suggested_participant_email: str | None
     suggested_confidence: int | None
+
+    # "pending" / "approved" / "rejected" - see
+    # UnmatchedAttendee.review_status in lr/db/models.py. This is
+    # what the review_status filter on /reconciliation/pending
+    # selects on.
+    review_status: str
+
+    # Only meaningful when review_status == "approved" (see
+    # reconciliation_service.resolve_unmatched_for_email).
+    resolved_participant_id: int | None
+    resolved_participant_name: str | None
+    resolved_participant_email: str | None
+    resolved_at: datetime | None
+    approved_by: str | None
+
+    # Who last changed review_status via reject/reset - null for
+    # rows approved through /mappings/approve (see approved_by
+    # above instead).
+    reviewed_by: str | None
+
     updated_at: datetime
+
+
+class ReconciliationRejectRequest(BaseModel):
+    reviewed_by: str
+    reason: str | None = None
+
+
+class ReconciliationResetRequest(BaseModel):
+    reviewed_by: str
+
+
+class UnmatchedAttendeeActionOut(BaseModel):
+    """
+    Response for /pending/{id}/reject and /pending/{id}/reset -
+    deliberately smaller than UnmatchedAttendeeOut (no suggested/
+    resolved-participant lookups, which those two actions don't
+    touch); `warning`, when present, flags a side effect the
+    action did NOT undo (see reset_unmatched).
+    """
+
+    id: int
+    raw_email: str
+    review_status: str
+    reviewed_by: str | None
+    resolved_at: datetime | None
+    warning: str | None = None

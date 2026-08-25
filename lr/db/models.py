@@ -402,6 +402,44 @@ class UnmatchedAttendee(Base):
         Integer, nullable=True
     )
 
+    # "pending" / "approved" / "rejected" - a human decision,
+    # separate from `classification` (which describes WHY the
+    # pipeline couldn't place this attendee, not what a person
+    # has since decided about it). Drives which bucket
+    # /reconciliation/pending shows a row in. "rejected" means
+    # someone looked at this and confirmed it should NOT be
+    # linked to any registered participant - distinct from
+    # "pending", which just means nobody's decided yet.
+    review_status: Mapped[str] = mapped_column(
+        String(20), default="pending", server_default="pending"
+    )
+
+    # Who last changed review_status via reject/reset (see
+    # reconciliation_service.reject_unmatched /
+    # reset_unmatched). Approvals record their "who" on the
+    # ReconciliationMapping row instead (approved_by), joined in
+    # at read time - this column exists for the two actions that
+    # have nowhere else to record it.
+    reviewed_by: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+
+    # Set once a human approves a mapping for this raw_email
+    # (see reconciliation_service.approve_mapping) - distinct
+    # from suggested_participant_id, which is only ever a
+    # candidate NameReconciliation proposed, never confirmed.
+    # Null means never approved; once set (review_status also
+    # becomes "approved"), this row is excluded from the default
+    # /reconciliation/pending queue and its attendance has been
+    # backfilled onto an AttendanceRecord for
+    # resolved_participant_id.
+    resolved_participant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("participants.id"), nullable=True, index=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     source_batch_run_file_id: Mapped[int | None] = mapped_column(
         ForeignKey("batch_run_files.id"), nullable=True, index=True
     )

@@ -86,7 +86,7 @@ async def process_file_batch(files: list[UploadFile] = File(...)):
 
     payload = [(f.filename, await f.read()) for f in files]
 
-    results = file_processing_service.process_uploaded_batch(payload)
+    results, reporting_cycles = file_processing_service.process_uploaded_batch(payload)
 
     succeeded = sum(1 for r in results if r["status"] == "success")
 
@@ -94,4 +94,5 @@ async def process_file_batch(files: list[UploadFile] = File(...)):
         "results": results,
         "succeeded": succeeded,
         "needs_attention": len(results) - succeeded,
+        "reporting_cycles": reporting_cycles,
     }

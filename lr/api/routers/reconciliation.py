@@ -7,12 +7,17 @@ from lr.api.schemas.common import Page
 from lr.api.schemas.reconciliation import (
     ReconciliationMappingOut,
     ReconciliationApproveRequest,
+    ReconciliationRejectRequest,
+    ReconciliationResetRequest,
     UnmatchedAttendeeOut,
+    UnmatchedAttendeeActionOut,
 )
 from lr.api.services import reconciliation_service
 from lr.api.services.reconciliation_service import (
     DuplicateMappingError,
     ParticipantNotFoundError,
+    UnmatchedAttendeeNotFoundError,
+    InvalidReviewTransitionError,
 )
 
 router = APIRouter(
@@ -47,6 +52,9 @@ def list_pending(
     has_suggestion: bool | None = Query(
         None, description="Filter to entries with/without a candidate match"
     ),
+    review_status: str | None = Query(
+        None, description="pending (default) / approved / rejected"
+    ),
     db: Session = Depends(get_db),
 ):
     """
@@ -61,9 +69,66 @@ def list_pending(
         reporting_cycle_id=reporting_cycle_id,
         technology_id=technology_id,
         has_suggestion=has_suggestion,
+        review_status=review_status,
     )
 
     return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.post(
+    "/pending/{row_id}/reject",
+    response_model=UnmatchedAttendeeActionOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+def reject_unmatched(
+    row_id: int, request: ReconciliationRejectRequest, db: Session = Depends(get_db)
+):
+    """
+    Confirms this attendee should NOT be linked to any
+    registered participant - the "this really doesn't match
+    anyone" outcome, as opposed to just leaving it pending
+    forever. See reconciliation_service.reject_unmatched.
+    """
+
+    try:
+
+        return reconciliation_service.reject_unmatched(
+            db, row_id, request.reviewed_by, request.reason
+        )
+
+    except UnmatchedAttendeeNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    except InvalidReviewTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post(
+    "/pending/{row_id}/reset",
+    response_model=UnmatchedAttendeeActionOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+def reset_unmatched(
+    row_id: int, request: ReconciliationResetRequest, db: Session = Depends(get_db)
+):
+    """
+    Undoes an approve or reject, putting a row back to pending -
+    the mistake-correction path. See
+    reconciliation_service.reset_unmatched for what does and
+    doesn't get reverted.
+    """
+
+    try:
+
+        return reconciliation_service.reset_unmatched(
+            db, row_id, request.reviewed_by
+        )
+
+    except UnmatchedAttendeeNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    except InvalidReviewTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.post(

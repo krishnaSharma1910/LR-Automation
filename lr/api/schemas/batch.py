@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from lr.api.schemas.reporting_cycle import ReportingCycleOut
+
 
 class BatchRunFileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -55,3 +57,8 @@ class BatchUploadResultOut(BaseModel):
     results: list[BatchFileResultOut]
     succeeded: int
     needs_attention: int
+
+    # Every reporting cycle this upload actually wrote to, so the
+    # frontend can offer a direct download right after processing
+    # instead of sending the user to the Reports page to find it.
+    reporting_cycles: list[ReportingCycleOut] = []

@@ -25,6 +25,7 @@ from openpyxl import load_workbook
 
 from lr.core.logger import Logger
 from lr.reports.company_report import CompanyReport
+from lr.exporters.excel_styles import CORRECTED_FILL
 from config.company_sheet_mapping import COMPANY_SHEET_MAPPING
 
 class LearningReport:
@@ -229,3 +230,86 @@ class LearningReport:
 
         for company, reason in skipped_companies:
             Logger.warning(f"  - {company}: {reason}")
+
+    @staticmethod
+    def patch_participant_cell(
+        output_path,
+        worksheet_name: str,
+        participant_email: str,
+        technology_name: str,
+        minutes: int,
+        max_minutes: int | None,
+    ) -> None:
+        """
+        Updates a single participant's attendance cell in an
+        already-generated report workbook, without touching
+        anything else in the file.
+
+        For the reconciliation "approve" flow: an attendee who
+        was unmatched (and so absent/blank) when the report was
+        first generated has since been linked to a registered
+        participant, and the file that's already sitting in
+        data/output - the one /reporting-cycles/{id}/download
+        actually streams - needs to reflect that too, not just
+        the database. Re-running the full generate() pipeline
+        for one cell would require the original source files and
+        would touch every company's sheet again; this only opens
+        the one sheet and writes the one cell.
+
+        Marks the cell CORRECTED_FILL, same as an automatic
+        email-reconciliation fix, since a human just confirmed
+        this attendance by hand.
+
+        Raises KeyError if the worksheet or participant row
+        isn't found, ValueError if the technology has no column
+        on that sheet, PermissionError if the file is open
+        elsewhere - callers decide whether that's fatal or just
+        worth warning about.
+        """
+
+        workbook = load_workbook(output_path)
+
+        if worksheet_name not in workbook.sheetnames:
+
+            raise KeyError(
+                f"Worksheet '{worksheet_name}' not found in "
+                f"{Path(output_path).name}"
+            )
+
+        worksheet = workbook[worksheet_name]
+
+        column_map = CompanyReport.get_column_mapping(worksheet)
+
+        participant_rows = CompanyReport.get_participant_rows(
+            worksheet, column_map
+        )
+
+        row_number = participant_rows.get(
+            participant_email.strip().lower()
+        )
+
+        if row_number is None:
+
+            raise KeyError(
+                f"{participant_email} not found on worksheet "
+                f"'{worksheet_name}'"
+            )
+
+        technology_column = CompanyReport.find_technology_column(
+            column_map, technology_name
+        )
+
+        if technology_column is None:
+
+            raise ValueError(
+                f"No '{technology_name}' column found on worksheet "
+                f"'{worksheet_name}'."
+            )
+
+        cell = worksheet.cell(row=row_number, column=technology_column)
+        cell.value = CompanyReport.apply_cap(minutes, max_minutes)
+        cell.fill = CORRECTED_FILL
+
+        CompanyReport.calculate_totals(worksheet)
+
+        workbook.save(output_path)

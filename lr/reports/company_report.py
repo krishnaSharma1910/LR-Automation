@@ -256,6 +256,32 @@ class CompanyReport:
         return CompanyReport.apply_cap(value, max_minutes), False
 
     @staticmethod
+    def find_technology_column(column_map: dict, technology: str) -> int | None:
+        """
+        Looks up a technology's column, falling back to any
+        known historical rename (e.g. an older template still
+        says "Role Model" where a newer one says "PLS") before
+        giving up. Shared by update_attendance() and the
+        reconciliation "approve" single-cell patch
+        (lr/exporters/learning_report.py's patch_participant_cell)
+        so the alias fallback only lives in one place.
+        """
+
+        technology_key = normalize_text(technology)
+
+        if technology_key in column_map:
+            return column_map[technology_key]
+
+        for alias in TECHNOLOGY_COLUMN_ALIASES.get(technology, []):
+
+            alias_key = normalize_text(alias)
+
+            if alias_key in column_map:
+                return column_map[alias_key]
+
+        return None
+
+    @staticmethod
     def update_attendance(
         worksheet: Worksheet,
         attendance_lookup: dict,
@@ -278,32 +304,16 @@ class CompanyReport:
             column_map
         )
 
-        technology_key = normalize_text(technology)
+        technology_column = CompanyReport.find_technology_column(
+            column_map, technology
+        )
 
-        if technology_key not in column_map:
-
-            # The technology's own column isn't present -
-            # try any known historical rename (e.g. an older
-            # template still says "Role Model" where a newer
-            # one says "PLS") before giving up.
-            for alias in TECHNOLOGY_COLUMN_ALIASES.get(technology, []):
-
-                alias_key = normalize_text(alias)
-
-                if alias_key in column_map:
-
-                    technology_key = alias_key
-
-                    break
-
-        if technology_key not in column_map:
+        if technology_column is None:
 
             raise ValueError(
                 f"No '{technology}' column found on worksheet "
                 f"'{worksheet.title}'."
             )
-
-        technology_column = column_map[technology_key]
 
         # attendance_lookup holds raw (uncapped) minutes - the
         # report-facing value is capped here, at write time, so

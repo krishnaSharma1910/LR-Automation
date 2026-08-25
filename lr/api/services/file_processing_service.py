@@ -33,7 +33,11 @@ import shutil
 import uuid
 from pathlib import Path
 
+from sqlalchemy import select
+
 from config.settings import UPLOAD_DIR
+from lr.db.session import get_session
+from lr.db.models import BatchRun, BatchRunFile, ReportingCycle
 
 ALLOWED_SUFFIXES = {".csv", ".xlsx"}
 
@@ -100,7 +104,7 @@ def process_uploaded_file(filename: str, content: bytes) -> dict:
         staging_path.unlink(missing_ok=True)
 
 
-def process_uploaded_batch(files: list[tuple[str, bytes]]) -> list[dict]:
+def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], list[dict]]:
     """
     The multi-file equivalent of process_uploaded_file() -
     stages every uploaded file into its own fresh directory
@@ -114,6 +118,11 @@ def process_uploaded_batch(files: list[tuple[str, bytes]]) -> list[dict]:
     Unsupported file types are skipped up front (mirrors
     run_batch()'s own "unrecognized file type" handling) rather
     than failing the whole request over one bad file.
+
+    Returns (per-file results, reporting cycles this batch
+    actually wrote to) - the second part is what lets the
+    frontend offer a download right after processing instead of
+    making the user go find it on the Reports page.
     """
 
     import main as pipeline
@@ -145,12 +154,68 @@ def process_uploaded_batch(files: list[tuple[str, bytes]]) -> list[dict]:
             staged_any = True
 
         if not staged_any:
-            return results
+            return results, []
 
         batch_results = pipeline.run_batch(batch_dir)
 
-        return results + (batch_results or [])
+        return (
+            results + (batch_results or []),
+            _reporting_cycles_touched(str(batch_dir)),
+        )
 
     finally:
 
         shutil.rmtree(batch_dir, ignore_errors=True)
+
+
+def _reporting_cycles_touched(folder_path: str) -> list[dict]:
+    """
+    Every ReportingCycle this batch run actually wrote a
+    successful file into, read back from the BatchRun/
+    BatchRunFile history run_batch() itself already records -
+    not tracked separately here, just queried after the fact.
+    A fresh session, since run_batch() closes its own before
+    returning.
+    """
+
+    session = get_session()
+
+    try:
+
+        batch_run = session.execute(
+            select(BatchRun)
+            .where(BatchRun.folder_path == folder_path)
+            .order_by(BatchRun.id.desc())
+        ).scalars().first()
+
+        if batch_run is None:
+            return []
+
+        cycles = session.execute(
+            select(ReportingCycle)
+            .join(
+                BatchRunFile,
+                BatchRunFile.reporting_cycle_id == ReportingCycle.id,
+            )
+            .where(
+                BatchRunFile.batch_run_id == batch_run.id,
+                BatchRunFile.status == "success",
+            )
+            .distinct()
+        ).scalars().all()
+
+        return [
+            {
+                "id": cycle.id,
+                "cohort": cycle.cohort,
+                "phase": cycle.phase,
+                "month": cycle.month,
+                "year": cycle.year,
+                "output_filename": cycle.output_filename,
+            }
+            for cycle in cycles
+        ]
+
+    finally:
+
+        session.close()

@@ -30,7 +30,13 @@ from fastapi.testclient import TestClient
 
 from lr.api.app import app
 from lr.db.session import get_session
-from lr.db.models import Participant, ParticipantAuditLog
+from lr.db.models import (
+    Participant,
+    ParticipantAuditLog,
+    UnmatchedAttendee,
+    AttendanceRecord,
+    ReconciliationMapping,
+)
 from lr.db import user_admin
 
 client = TestClient(app)
@@ -200,6 +206,25 @@ def test_participant_attendance():
     assert response.json()["total"] >= 0
 
 
+def test_participant_company_filter():
+    company_id = client.get("/participants?page=1&page_size=1").json()["items"][0]["company_id"]
+
+    response = client.get(f"/participants?company_id={company_id}&page_size=100")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] > 0
+    assert all(p["company_id"] == company_id for p in body["items"])
+
+
+def test_participants_sorted_by_company_then_name():
+    # No company filter - the full list should still be grouped by
+    # company (then name within it), not just alphabetical by name,
+    # so scanning the table reads as "one company at a time".
+    items = client.get("/participants?page=1&page_size=100").json()["items"]
+    company_names = [p["company_name"] for p in items]
+    assert company_names == sorted(company_names)
+
+
 # ---------------------------------------------------------
 # Participant writes
 # ---------------------------------------------------------
@@ -356,16 +381,62 @@ def test_list_reconciliation_mappings():
 def test_approve_mapping_duplicate_conflicts():
     existing = client.get("/reconciliation/mappings?page_size=1").json()
     zoom_email = existing["items"][0]["zoom_email"]
+    mapped_participant_id = existing["items"][0]["registered_participant_id"]
+
+    # Needs a real, DIFFERENT participant to actually conflict -
+    # a made-up id would 404 (unknown participant) instead of 409
+    # (already mapped elsewhere), which isn't what this test is for.
+    participants = client.get("/participants?page_size=5").json()["items"]
+    other_participant_id = next(
+        p["id"] for p in participants if p["id"] != mapped_participant_id
+    )
 
     response = client.post(
         "/reconciliation/mappings/approve",
         json={
             "zoom_email": zoom_email,
-            "registered_participant_id": 1,
+            "registered_participant_id": other_participant_id,
             "approved_by": "pytest",
         },
     )
     assert response.status_code == 409
+
+
+def test_approve_mapping_same_participant_is_idempotent():
+    # Re-approving a zoom_email that's already mapped to the SAME
+    # participant must succeed (200), not 409 - this is exactly
+    # the case that used to fail with a stale "already mapped"
+    # error whenever the review queue still showed an already-
+    # approved row (see resolve_unmatched_for_email's docstring).
+    existing = client.get("/reconciliation/mappings?page_size=1").json()
+    zoom_email = existing["items"][0]["zoom_email"]
+    mapped_participant_id = existing["items"][0]["registered_participant_id"]
+
+    response = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "zoom_email": zoom_email,
+            "registered_participant_id": mapped_participant_id,
+            "approved_by": "pytest",
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["registered_participant_id"] == mapped_participant_id
+
+    # Re-approving the same (email, participant) pair a second
+    # time right after must find nothing left to resolve, whatever
+    # it resolved the first time around.
+    second = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "zoom_email": zoom_email,
+            "registered_participant_id": mapped_participant_id,
+            "approved_by": "pytest",
+        },
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["resolved_unmatched_count"] == 0
 
 
 def test_approve_mapping_unknown_participant():
@@ -378,6 +449,190 @@ def test_approve_mapping_unknown_participant():
         },
     )
     assert response.status_code == 404
+
+
+def test_reject_unmatched_not_found():
+    response = client.post(
+        "/reconciliation/pending/999999999/reject",
+        json={"reviewed_by": "pytest"},
+    )
+    assert response.status_code == 404
+
+
+@pytest.fixture
+def test_unmatched_attendee(test_participant):
+    """
+    A throwaway UnmatchedAttendee row - reusing the first real
+    Technology/ReportingCycle (read-only lookups) but a made-up
+    zoom_email/participant pairing, so approving it can't collide
+    with real reconciliation data. Cleans up the UnmatchedAttendee
+    row, any AttendanceRecord/ReconciliationMapping the approval
+    in the test created, and the row itself, afterward.
+    """
+
+    technology = client.get("/technologies").json()[0]
+    cycle = client.get("/reporting-cycles?page_size=1").json()["items"][0]
+
+    zoom_email = "pytest.zoom.unmatched@example-test.com"
+
+    session = get_session()
+    row = UnmatchedAttendee(
+        reporting_cycle_id=cycle["id"],
+        technology_id=technology["id"],
+        raw_email=zoom_email,
+        raw_name="Pytest Unmatched",
+        attendance_minutes=42,
+        classification="Needs Review",
+        reason="pytest fixture",
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+
+    yield {
+        "row_id": row.id,
+        "zoom_email": zoom_email,
+        "technology_id": technology["id"],
+        "reporting_cycle_id": cycle["id"],
+        "participant_id": test_participant["id"],
+    }
+
+    session.query(AttendanceRecord).filter_by(
+        participant_id=test_participant["id"],
+        technology_id=technology["id"],
+        reporting_cycle_id=cycle["id"],
+    ).delete()
+    session.query(ReconciliationMapping).filter_by(
+        zoom_email=zoom_email
+    ).delete()
+    session.query(UnmatchedAttendee).filter_by(id=row.id).delete()
+    session.commit()
+    session.close()
+
+
+def test_approve_mapping_resolves_pending_row_and_writes_attendance(
+    test_unmatched_attendee,
+):
+    fixture = test_unmatched_attendee
+
+    pending_before = client.get(
+        f"/reconciliation/pending?technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    assert any(row["raw_email"] == fixture["zoom_email"] for row in pending_before)
+
+    response = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "zoom_email": fixture["zoom_email"],
+            "registered_participant_id": fixture["participant_id"],
+            "approved_by": "pytest",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["resolved_unmatched_count"] == 1
+
+    pending_after = client.get(
+        f"/reconciliation/pending?technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    assert not any(
+        row["raw_email"] == fixture["zoom_email"] for row in pending_after
+    )
+
+    attendance = client.get(
+        f"/attendance?participant_id={fixture['participant_id']}"
+        f"&technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    assert len(attendance) == 1
+    assert attendance[0]["raw_minutes"] == 42
+    assert attendance[0]["status"] == "Present"
+
+    # Resolved rows move to the "Approved" view (review_status=approved)
+    # instead of just vanishing - see resolve_unmatched_for_email.
+    approved = client.get(
+        f"/reconciliation/pending?review_status=approved"
+        f"&technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    approved_row = next(
+        row for row in approved if row["raw_email"] == fixture["zoom_email"]
+    )
+    assert approved_row["resolved_participant_id"] == fixture["participant_id"]
+    assert approved_row["approved_by"] == "pytest"
+    assert approved_row["resolved_at"] is not None
+
+
+def test_reject_then_reset_unmatched_row(test_unmatched_attendee):
+    fixture = test_unmatched_attendee
+    row_id = fixture["row_id"]
+
+    reject = client.post(
+        f"/reconciliation/pending/{row_id}/reject",
+        json={"reviewed_by": "pytest", "reason": "not a real attendee"},
+    )
+    assert reject.status_code == 200, reject.text
+    assert reject.json()["review_status"] == "rejected"
+
+    # Rejecting an already-rejected row is a conflict, not a
+    # silent no-op - it must be reset first.
+    reject_again = client.post(
+        f"/reconciliation/pending/{row_id}/reject",
+        json={"reviewed_by": "pytest"},
+    )
+    assert reject_again.status_code == 409
+
+    rejected_view = client.get(
+        f"/reconciliation/pending?review_status=rejected"
+        f"&technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    assert any(row["raw_email"] == fixture["zoom_email"] for row in rejected_view)
+
+    reset = client.post(
+        f"/reconciliation/pending/{row_id}/reset",
+        json={"reviewed_by": "pytest"},
+    )
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["review_status"] == "pending"
+    assert reset.json()["warning"] is None  # rejecting never had a side effect
+
+    pending_view = client.get(
+        f"/reconciliation/pending?technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    assert any(row["raw_email"] == fixture["zoom_email"] for row in pending_view)
+
+    # Resetting an already-pending row is also a conflict.
+    reset_again = client.post(
+        f"/reconciliation/pending/{row_id}/reset",
+        json={"reviewed_by": "pytest"},
+    )
+    assert reset_again.status_code == 409
+
+
+def test_reset_approved_row_warns_about_side_effects(test_unmatched_attendee):
+    fixture = test_unmatched_attendee
+    row_id = fixture["row_id"]
+
+    approve = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "zoom_email": fixture["zoom_email"],
+            "registered_participant_id": fixture["participant_id"],
+            "approved_by": "pytest",
+        },
+    )
+    assert approve.status_code == 200, approve.text
+
+    reset = client.post(
+        f"/reconciliation/pending/{row_id}/reset",
+        json={"reviewed_by": "pytest"},
+    )
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["review_status"] == "pending"
+    assert reset.json()["warning"] is not None
 
 
 # ---------------------------------------------------------
@@ -469,6 +724,125 @@ def test_upload_rejects_unsupported_file_type():
         files={"file": ("notes.txt", b"hello", "text/plain")},
     )
     assert response.status_code == 400
+
+
+# ---------------------------------------------------------
+# Analytics
+# ---------------------------------------------------------
+
+def test_analytics_overview_shape():
+    response = client.get("/analytics/overview")
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["total_active_participants"] > 0
+    assert isinstance(body["participants_by_company"], list)
+    assert isinstance(body["minutes_by_technology"], list)
+    assert isinstance(body["top_participants"], list)
+    assert isinstance(body["engagement_by_cycle"], list)
+    assert isinstance(body["attendance_status_breakdown"], list)
+
+    # Company shares must actually cover every active,
+    # non-SPOC participant - "Other" exists so nobody's silently
+    # dropped just because their company isn't in the top N.
+    assert (
+        sum(row["count"] for row in body["participants_by_company"])
+        == body["total_active_participants"]
+    )
+
+
+def test_analytics_excludes_lms_from_per_technology_breakdown():
+    # LMS is a Technology row so the pipeline can write against
+    # it, but it's self-paced portal time, not a taught session -
+    # it must be reported on its own, never inside the
+    # per-technology comparison. See PORTAL_TECHNOLOGY_NAME.
+    body = client.get("/analytics/overview").json()
+
+    names = [t["technology_name"] for t in body["minutes_by_technology"]]
+    assert "LMS" not in names
+
+    assert body["portal_total_minutes"] > 0
+    assert body["session_total_minutes"] > 0
+
+    # The per-technology rows must add up to the session total -
+    # proves nothing else silently fell out alongside LMS.
+    assert (
+        sum(t["total_minutes"] for t in body["minutes_by_technology"])
+        == body["session_total_minutes"]
+    )
+
+
+def test_analytics_engagement_by_company_ranking():
+    body = client.get("/analytics/overview").json()
+    rows = body["engagement_by_company"]
+
+    assert rows, "expected at least one company with decided records"
+    assert all(0 <= row["attendance_rate"] <= 100 for row in rows)
+
+    # Small-sample companies must never outrank a large one on a
+    # single lucky data point - they sort to the bottom whatever
+    # their rate. See MIN_PARTICIPANTS_FOR_RANKING.
+    flags = [row["is_small_sample"] for row in rows]
+    assert flags == sorted(flags), "small-sample companies must sort last"
+
+    ranked = [row for row in rows if not row["is_small_sample"]]
+    rates = [row["attendance_rate"] for row in ranked]
+    assert rates == sorted(rates, reverse=True)
+
+
+def test_analytics_participation_bands_cover_every_participant():
+    body = client.get("/analytics/overview").json()
+    bands = body["participation_bands"]
+
+    assert [b["label"] for b in bands] == [
+        "None", "1-2", "3-4", "5-6", "7-8", "9+"
+    ]
+    # Bands must partition the roster exactly - nobody counted
+    # twice, nobody dropped.
+    assert sum(b["count"] for b in bands) == body["total_active_participants"]
+
+
+def test_analytics_per_cycle_slices_sum_to_totals():
+    # The cycle dropdowns filter client-side against these
+    # pre-sliced maps, so they have to reconcile exactly with the
+    # unfiltered totals - otherwise "All cycles" and the sum of
+    # each individual cycle would quietly disagree.
+    body = client.get("/analytics/overview").json()
+
+    assert body["cycles"], "expected at least one reporting cycle"
+
+    per_cycle_total = 0
+    for cycle in body["cycles"]:
+        rows = body["minutes_by_technology_by_cycle"][str(cycle["id"])]
+        per_cycle_total += sum(r["total_minutes"] for r in rows)
+
+    assert per_cycle_total == body["session_total_minutes"]
+
+    # Every cycle must have a company slice too (possibly empty),
+    # so the frontend never indexes a missing key.
+    for cycle in body["cycles"]:
+        assert str(cycle["id"]) in body["engagement_by_company_by_cycle"]
+
+
+def test_analytics_attendance_rate_is_present_over_decided():
+    body = client.get("/analytics/overview").json()
+
+    counts = {row["status"]: row["count"] for row in body["attendance_status_breakdown"]}
+    present = counts.get("Present", 0)
+    decided = present + counts.get("Absent", 0)
+
+    assert body["attendance_rate"] == round((present / decided) * 100)
+    assert 0 <= body["attendance_rate"] <= 100
+
+
+def test_analytics_overview_excludes_spocs():
+    non_spoc_total = client.get(
+        "/participants?is_active=true&is_spoc=false&page_size=1"
+    ).json()["total"]
+
+    body = client.get("/analytics/overview").json()
+
+    assert body["total_active_participants"] == non_spoc_total
 
 
 # ---------------------------------------------------------

@@ -54,7 +54,7 @@ def list_participants(
     ).scalar_one()
 
     rows = db.execute(
-        query.order_by(Participant.name)
+        query.order_by(Company.name, Participant.name)
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()

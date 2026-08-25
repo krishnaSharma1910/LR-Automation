@@ -42,6 +42,7 @@ from lr.api.routers import (
     reporting_cycles,
     reconciliation,
     batch,
+    analytics,
 )
 
 FRONTEND_DIR = ROOT_DIR / "frontend"
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     app.include_router(reporting_cycles.router)
     app.include_router(reconciliation.router)
     app.include_router(batch.router)
+    app.include_router(analytics.router)
 
     @app.get("/health", tags=["health"])
     def health():
