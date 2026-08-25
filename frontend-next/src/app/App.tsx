@@ -6,7 +6,10 @@ import { useAuth } from '@/auth/auth-context'
 import { AppShell } from '@/components/layout/AppShell'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeProvider } from '@/theme/ThemeProvider'
+import AttendancePage from '@/pages/AttendancePage'
+import CompaniesPage from '@/pages/CompaniesPage'
 import LoginPage from '@/pages/LoginPage'
+import ParticipantsPage from '@/pages/ParticipantsPage'
 import { PlaceholderPage } from '@/pages/PlaceholderPage'
 import ReportsPage from '@/pages/ReportsPage'
 import UploadPage from '@/pages/UploadPage'
@@ -18,6 +21,9 @@ import { VIEWS, type ViewId } from './routes'
  * the nav stays complete and nothing looks broken.
  */
 const MIGRATED: Partial<Record<ViewId, ComponentType>> = {
+  participants: ParticipantsPage,
+  companies: CompaniesPage,
+  attendance: AttendancePage,
   upload: UploadPage,
   reports: ReportsPage,
 }

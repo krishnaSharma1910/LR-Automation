@@ -4,7 +4,7 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 3 complete. Phase 4 not started.
+**Status:** Phase 4 complete. Phase 5 not started.
 
 ---
 
@@ -176,11 +176,50 @@ button for a cycle with no report — was verified by stubbing that one endpoint
 in the browser. **Uploading a genuine Zoom/LMS export was deliberately not
 done: it would rewrite real workbooks and real database rows.**
 
-### Phase 4 — Table pages
-- [ ] Participants (search, company/active/SPOC filters, pagination, detail
+### Phase 4 — Table pages ✅
+- [x] Participants (search, company/active/SPOC filters, pagination, detail
       modal, create, activate/deactivate)
-- [ ] Companies (list, detail modal with attendance)
-- [ ] Attendance (cycle/technology/company/status filters, pagination)
+- [x] Companies (list, active filter, detail modal with attendance)
+- [x] Attendance (cycle/technology/company/status filters, clear-all, pagination)
+- [x] Shared: `Pagination`, `FilterSelect`, `MinutesCell`, status badges,
+      `useDebounced`, `useAllPages`
+
+Two real bugs were found by driving a browser, both invisible to `tsc`:
+
+- **`page_size` is capped at 100, and exceeding it is a 422, not a clamp.**
+  The lookup hooks asked for 200, so the 422 arrived as "no data" and every
+  **company dropdown was silently empty** — on Participants, on Attendance,
+  and in the create dialog. Fixed by `useAllPages`, which reads `total_pages`
+  and fetches the rest, so a reference list can never silently omit options.
+- **A required `FilterSelect` rendered blank.** It always substituted its
+  "unset" sentinel, but a required select has no matching item, so Radix
+  showed neither a value nor the placeholder.
+
+Notes:
+
+- **`useAllPages` is only for small bounded reference lists** (companies,
+  technologies, cycles). Never point it at participants or attendance.
+- **Capping is displayed, never computed.** `MinutesCell` shows
+  `reported_minutes` and adds "of N" only when `raw_minutes_is_exact` is true.
+  Every current row has that flag false, so the hint correctly never appears
+  on real data — verified with stubbed rows that it appears when it should and
+  stays hidden for inexact historical rows.
+- **Participants defaults to active only**, matching the old build.
+- **`changed_by` is the signed-in user**, not `"api"` — it lands in the audit
+  log, so it has to name whoever actually clicked.
+
+Verified against live data: every table's totals match the API exactly
+(714 participants, 25 companies, 21,006 attendance rows), and so does every
+filter — SPOC 714→23, Present 21,006→4,040, Bosch 714→229 and 21,006→6,834.
+Pagination, both detail dialogs, and dark mode all check out.
+
+**Writes were verified without performing them.** Creating a participant or
+deactivating one mutates real roster data, so the requests were intercepted
+and their shape checked instead: the create body carries the right fields and
+`changed_by`, deactivate hits the right URL, and submitting without a company
+is refused client-side with zero requests sent. Confirmed afterwards that the
+roster was unchanged — 714 participants, none deactivated, no test row left
+behind.
 
 ### Phase 5 — Reconciliation (most complex — budget accordingly)
 - [ ] Pending / approved / rejected views driven by `review_status`
