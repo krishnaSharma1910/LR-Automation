@@ -5,6 +5,36 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Learning Report Automation</title>
+    <script>
+      // Applied before first paint. This deliberately lives here
+      // rather than in a React effect: the bundle is a module and
+      // therefore deferred, so by the time any component runs the
+      // browser has already painted - a dark-mode user would see a
+      // white flash on every load. Wrapped in try/catch because
+      // localStorage throws outright in some privacy modes.
+      (function () {
+        try {
+          var t = localStorage.getItem("lr.theme");
+          var a = localStorage.getItem("lr.accent");
+          var s = localStorage.getItem("lr.sidebar");
+          if (!t) {
+            t = window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+          }
+          document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.setAttribute("data-accent", a || "violet");
+          document.documentElement.setAttribute(
+            "data-sidebar",
+            s || "expanded"
+          );
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+          document.documentElement.setAttribute("data-accent", "violet");
+          document.documentElement.setAttribute("data-sidebar", "expanded");
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

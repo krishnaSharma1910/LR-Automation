@@ -4,7 +4,7 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 1 complete. Phase 2 not started.
+**Status:** Phase 2 complete. Phase 3 not started.
 
 ---
 
@@ -90,24 +90,57 @@ Notes for whoever picks this up:
   lists every backend path prefix. A new router added to `lr/api/app.py`
   without a matching entry will 404 in `npm run dev` but work in the build —
   a confusing failure mode.
-- **shadcn's dark variant is class-based** (`@custom-variant dark (&:is(.dark *))`),
-  but the current app themes off `data-theme="dark"` on `<html>`. Phase 2 has
-  to pick one; changing the `@custom-variant` line to target the data attribute
-  is the smaller change and keeps parity with what already ships.
+- **shadcn's dark variant is class-based** by default; Phase 2 repointed it at
+  `[data-theme="dark"]` to match what already ships.
 - The mount is skipped when `frontend-next/dist` is absent, so the backend
   still starts on a machine that has never run a build.
 
-### Phase 2 — Core infrastructure
-- [ ] Generate TS types from `/openapi.json`; script it so it can be re-run
-- [ ] API client: base fetch wrapper, `Authorization: Bearer` header,
-      401 → force logout. **Tokens go in the header only, never in a URL.**
-- [ ] Auth: login form, token persistence, route guarding
-- [ ] Router + the eight routes (see parity checklist)
-- [ ] Theme system: `data-theme` (light/dark) × `data-accent`
-      (violet/blue/emerald), persisted to localStorage
-- [ ] **No-flash theme init** — must run before first paint, not in a component
-      (see "Theme system" below)
-- [ ] App shell: collapsible sidebar, topbar, global page search, user menu
+### Phase 2 — Core infrastructure ✅
+- [x] TS types generated from `/openapi.json` into `src/api/schema.d.ts`,
+      re-runnable with `npm run types` (uvicorn must be running)
+- [x] `src/api/types.ts` — friendly aliases over the generated schema, plus a
+      unified `Page<T>` (FastAPI emits one concrete schema per paginated
+      resource, so the envelope had to be reunified by hand)
+- [x] API client: fetch wrapper, `Authorization: Bearer`, `ApiError` carrying
+      the status, FastAPI `detail` flattening, 401 → force logout,
+      authenticated blob download. **Token is header-only, never in a URL.**
+- [x] Auth: login page, token persistence, route guard, cross-tab logout,
+      background `/auth/me` session check
+- [x] HashRouter + the eight routes, each behind the guard
+- [x] Theme system: `data-theme` × `data-accent`, persisted, with the
+      View-Transitions circular reveal ported over
+- [x] No-flash theme init inline in `index.html`
+- [x] App shell: collapsible sidebar, topbar, global search, user menu,
+      appearance customizer, toasts
+
+Decisions taken:
+
+- **HashRouter, not BrowserRouter.** Deep links are served by a plain static
+  mount with no SPA fallback, so `/next/participants` would 404 on reload.
+  Hash routing also keeps existing `#/reconciliation` links working.
+- **shadcn's `.dark` class variant was repointed at `[data-theme="dark"]`**
+  rather than the app being changed to use a class. One mechanism means a
+  shadcn component and a hand-written one cannot disagree about the mode.
+- **shadcn's semantic tokens are mapped onto the LR palette** in `@theme`
+  (`--color-primary: var(--accent)` and so on), so every shadcn component
+  picks up both theme and accent for free.
+- **`openapi-typescript` is NOT a dependency.** It peers on TypeScript 5 and
+  the project is on 6; installing it would make `npm ci` fail on a clean
+  machine. `npm run types` invokes it through a pinned `npx` instead.
+- **Session check is fire-and-forget.** `/auth/me` runs on mount but is not
+  awaited — blocking first paint on a round trip to catch a rare, self-
+  correcting case is the wrong trade.
+
+Verified in a real headless browser over the DevTools protocol, not just by a
+green build: all eight routes cold-load and deep-link, in light and dark,
+across all three accents; sidebar collapse and theme toggle persist; a forged
+token is rejected and returns the user to login with a toast; global search
+opens, filters by keyword, and closes.
+
+One real bug was found and fixed this way that the build could not catch:
+shadcn's `CommandDialog` renders a `Dialog` **without** a `<Command>` root, so
+every cmdk primitive inside it threw on open and the dialog never appeared.
+Search now wraps its children in `<Command>` explicitly.
 
 ### Phase 3 — Simple pages
 - [ ] Reports (list cycles, authenticated file download)
