@@ -1,0 +1,288 @@
+# React Migration Plan
+
+Living document. Tick boxes as phases complete. Written to survive
+context loss between sessions — if you are picking this up cold,
+read "Ground rules" and "Domain rules that must not be lost" first.
+
+**Status:** Phase 0 complete (work committed at `7daec22`). Phase 1 not started.
+
+---
+
+## Why
+
+The current frontend is three hand-written static files (`frontend/index.html`,
+`static/app.js` ~2.3k lines, `static/style.css` ~2.2k lines). It works and is
+fully functional, but rendering via template strings is past the size where it
+is comfortable to extend, and sustained feature growth is expected.
+
+This was a deliberate decision, not drift. The earlier recommendation was to
+*stay* on vanilla, conditioned on the project not growing much. That condition
+no longer holds.
+
+## Ground rules
+
+1. **The backend does not change.** No route, schema, service, or migration is
+   touched by this migration. All 57 tests must still pass, untouched, at every
+   phase. If a phase seems to require a backend change, stop and reconsider.
+2. **Build in parallel, never incrementally.** The new app lives in
+   `frontend-next/` and is developed to full parity before it replaces anything.
+   Do not migrate page-by-page in place — that leaves two live frontends to
+   maintain and is where these efforts stall.
+3. **The old frontend keeps working until the switch.** It stays served and
+   functional right up to Phase 7. It is the fallback.
+4. **Node is a build-time dependency only.** Vite compiles to static files that
+   FastAPI serves exactly as it serves `frontend/` today. Nothing new runs in
+   production.
+
+## Stack
+
+| Concern | Choice |
+| --- | --- |
+| Build | Vite |
+| Framework | React 18 + TypeScript |
+| Styling | Tailwind |
+| Components | shadcn/ui |
+| Charts | Recharts |
+| Routing | React Router (hash or browser — see Phase 2) |
+| Types | Generated from FastAPI's `/openapi.json` |
+
+Note: shadcn's docs assume Next.js. It works on Vite; the init flow differs.
+
+**Generate API types from OpenAPI.** FastAPI already publishes the schema.
+Deriving TypeScript types from it (e.g. `openapi-typescript`) means frontend
+types come from the real backend contract rather than being hand-copied and
+drifting. Do this in Phase 2, before any page is written against the API.
+
+---
+
+## Phases
+
+### Phase 0 — Commit current work ✅
+- [x] Commit and push all outstanding work (`7daec22`)
+- [x] Confirm working tree clean, 57 tests green
+- [x] Confirm DB schema and repo in sync (both Alembic migrations committed)
+
+### Phase 1 — Scaffold
+- [ ] `frontend-next/` — Vite + React + TS
+- [ ] Tailwind configured
+- [ ] shadcn/ui initialised
+- [ ] Vite `build.outDir` set so FastAPI can serve the bundle
+- [ ] FastAPI mounts the build at a **temporary** path (e.g. `/next`) so both
+      frontends run side by side. Do not touch the existing `/` mount.
+- [ ] `npm run build` produces a page that loads at `/next`
+- [ ] Decide: is `node_modules/` gitignored and the build committed, or is the
+      build run at deploy time? (Recommend: gitignore `node_modules`, do not
+      commit `dist`, build during deploy.)
+
+### Phase 2 — Core infrastructure
+- [ ] Generate TS types from `/openapi.json`; script it so it can be re-run
+- [ ] API client: base fetch wrapper, `Authorization: Bearer` header,
+      401 → force logout. **Tokens go in the header only, never in a URL.**
+- [ ] Auth: login form, token persistence, route guarding
+- [ ] Router + the eight routes (see parity checklist)
+- [ ] Theme system: `data-theme` (light/dark) × `data-accent`
+      (violet/blue/emerald), persisted to localStorage
+- [ ] **No-flash theme init** — must run before first paint, not in a component
+      (see "Theme system" below)
+- [ ] App shell: collapsible sidebar, topbar, global page search, user menu
+
+### Phase 3 — Simple pages
+- [ ] Reports (list cycles, authenticated file download)
+- [ ] Upload (drag-drop, multi-file, per-file results, post-upload download links)
+
+### Phase 4 — Table pages
+- [ ] Participants (search, company/active/SPOC filters, pagination, detail
+      modal, create, activate/deactivate)
+- [ ] Companies (list, detail modal with attendance)
+- [ ] Attendance (cycle/technology/company/status filters, pagination)
+
+### Phase 5 — Reconciliation (most complex — budget accordingly)
+- [ ] Pending / approved / rejected views driven by `review_status`
+- [ ] Approve (with the resolved-count + Excel-warning response)
+- [ ] Reject, reset-to-pending
+- [ ] Per-row ⋮ menu, assign-to-participant search modal
+
+### Phase 6 — Dashboard + Analytics
+- [ ] Dashboard: stat cards, recent batch runs, needs-review panel
+- [ ] Analytics: participants-by-company donut, company engagement rings,
+      technology column chart, cycle trend, participation radar, leaderboard
+- [ ] Cycle filters on technology + company charts; range filter on trend
+- [ ] Tooltips on all charts
+
+### Phase 7 — Cutover
+- [ ] Full parity pass against the checklist below
+- [ ] Verify in light **and** dark, all three accents
+- [ ] Point FastAPI's `/` mount at the new build; remove the `/next` mount
+- [ ] Delete `frontend/` (it is in git history if needed)
+- [ ] Update README / deploy notes with the build step
+
+---
+
+## Parity checklist
+
+Every one of these works today. None may regress.
+
+**Auth** — login (domain-restricted), logout, session persistence across
+reload, 401 handling, page guarding.
+
+**Dashboard** — active participant count *excluding SPOCs and inactive*,
+company count, pending-review count, recent batch runs, needs-review preview,
+"View all" deep-linking into Reconciliation pre-filtered.
+
+**Participants** — paginated, search, company filter, active filter, SPOC
+filter, sorted by company then name, detail modal (attendance + audit log),
+create, deactivate/reactivate.
+
+**Companies** — paginated list, detail modal with attendance.
+
+**Attendance** — filters for cycle, technology, company, status; pagination;
+"corrected" badge.
+
+**Reconciliation** — pending/approved/rejected views; approve (writes mapping,
+backfills attendance, patches the workbook); reject; reset; assign to arbitrary
+participant via search; classification and suggestion filters.
+
+**Upload** — multi-file drag-drop, per-file status, download links for cycles
+the batch touched.
+
+**Reports** — cycle list, authenticated `.xlsx` download.
+
+**Analytics** — four stat cards; six charts; cycle filters; trend range filter;
+LMS reported separately; hover tooltips.
+
+**Cross-cutting** — light/dark toggle, three accents, collapsible sidebar,
+global page search (`/` focuses), toasts, modals, responsive layout,
+`prefers-reduced-motion` respected.
+
+---
+
+## API surface
+
+All routes except `/health` require `Authorization: Bearer <jwt>`.
+
+```
+POST   /auth/login                              GET    /auth/me
+POST   /auth/logout
+
+GET    /participants                            GET    /participants/{id}
+POST   /participants                            PATCH  /participants/{id}
+POST   /participants/{id}/deactivate
+POST   /participants/{id}/reactivate
+
+GET    /companies                               GET    /companies/{id}
+GET    /companies/{id}/attendance
+
+GET    /technologies                            GET    /technologies/{id}
+GET    /attendance
+GET    /reporting-cycles                        GET    /reporting-cycles/{id}
+GET    /reporting-cycles/{id}/download
+
+GET    /reconciliation/pending                  GET    /reconciliation/mappings
+POST   /reconciliation/mappings/approve
+POST   /reconciliation/pending/{id}/reject
+POST   /reconciliation/pending/{id}/reset
+
+GET    /batch/runs                              GET    /batch/runs/{id}
+POST   /batch/files/process
+POST   /batch/files/process-batch
+
+GET    /analytics/overview                      GET    /health   (no auth)
+```
+
+Query conventions: `page`, `page_size` (max 100) on paginated routes; list
+responses are `{items, total, page, page_size, total_pages}`.
+
+---
+
+## Domain rules that must not be lost
+
+These were established over many sessions. Re-deriving them wrongly in React
+would introduce real data bugs.
+
+**LMS is not a technology.** It is a `Technology` row so the pipeline can write
+against it, but it is self-paced portal time, not a taught session, and it is
+uncapped where sessions are capped. It must be reported separately and never
+included in per-technology comparisons. See `PORTAL_TECHNOLOGY_NAME`.
+
+**Raw vs capped minutes.** `AttendanceRecord.raw_minutes` is the true uncapped
+duration. The per-technology cap is applied only when a value is *displayed*,
+via `CompanyReport.apply_cap()` — the single source of truth. Never re-implement
+capping in the frontend.
+
+**SPOCs and inactive participants are excluded** from every count and
+aggregate. A SPOC attends but must never count toward a tally.
+
+**Attendance rate = Present / (Present + Absent).** `Ignored` and `Review` rows
+are excluded — they are not someone failing to attend, they are rows the
+pipeline could not attribute or is required to exclude.
+
+**Name-based reconciliation is suggest-only, never auto-applied.** A name match
+is far weaker than an email match; auto-applying would silently credit
+attendance to the wrong person.
+
+**Approving a mapping is not just a mapping.** It also backfills the
+`AttendanceRecord` and patches the existing `.xlsx` cell. The Excel patch is
+best-effort — a locked file returns a warning, not a failure, because the
+database is already correct at that point.
+
+**Resetting an approved row does not undo its side effects.** The attendance
+record and patched cell are deliberately left; the UI must surface that warning.
+
+**Rejected rows stay rejected.** Approving an email elsewhere must not silently
+resurrect a row a human explicitly rejected.
+
+**Small-sample companies sort last** in engagement ranking regardless of rate,
+so a one-person 100% cannot outrank a large genuinely-engaged company. They are
+still shown and flagged, never hidden.
+
+**Technology column order is pinned** to the all-cycles ranking and does not
+re-sort when the cycle filter changes; technologies absent from a cycle render
+at zero rather than disappearing.
+
+---
+
+## Frontend implementation notes worth carrying over
+
+**Theme system — no flash.** Theme/accent must be applied to `<html>` before
+first paint. In the current build that is an inline `<script>` in `<head>`
+(`app.js` loads at end of `<body>`, far too late — dark-mode users saw a white
+flash). In Vite, put the equivalent inline script in `index.html`, not in a
+React effect. Wrap localStorage access in try/catch — it throws outright in
+some privacy modes.
+
+**Charts.** Recharts replaces the hand-built SVG. Two things the current
+implementation learned the hard way:
+- A CSS `conic-gradient` donut cannot have per-slice hover — it is one paint on
+  one element. Stroked arcs (what Recharts uses) give each slice a hit area.
+- An SVG mask applies to an element's **children**, so masking a donut wipes
+  out its centre label too. Keep the label outside the masked element.
+
+**Tooltip escaping.** If any tooltip renders HTML from data, dynamic values
+must be HTML-escaped *before* the snippet is attribute-escaped. Getting the
+order wrong lets a company name containing markup execute. React's default JSX
+escaping handles this correctly — just never reach for `dangerouslySetInnerHTML`
+with company/participant names in it.
+
+**Excel downloads are authenticated** — they need the Bearer header, so they
+cannot be a plain `<a href>`. Fetch as a blob and trigger the download.
+
+---
+
+## Known gaps (pre-existing — do not treat as migration regressions)
+
+- Logout is client-side only; no server-side token revocation
+- Rate limiting is in-memory: resets on restart, not shared across processes
+- Every authenticated user is effectively admin; no real role distinctions
+- OTP email verification deferred by the user; never built
+- **CORS is hardcoded to localhost and must be changed before any deployment**
+- Historical June/July/August records have `raw_minutes_is_exact=False` — the
+  capped value was stored before the raw/capped split existed and cannot be
+  recovered
+
+---
+
+## Rollback
+
+Until Phase 7, rollback is free: the old frontend is still mounted at `/` and
+untouched. After Phase 7, `git revert` the cutover commit — `frontend/` remains
+in history.
