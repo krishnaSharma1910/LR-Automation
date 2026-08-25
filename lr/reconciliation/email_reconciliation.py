@@ -57,6 +57,40 @@ class EmailReconciliation:
 
         email_column = CANONICAL_COLUMNS["email"]
 
+        suggestion_columns = [
+            "zoom_email", "zoom_domain", "attendance_minutes",
+            "participant_name", "company", "registered_email",
+            "registered_domain", "reason", "confidence"
+        ]
+
+        # -------------------------------------------------
+        # Nothing to reconcile
+        # -------------------------------------------------
+        #
+        # (e.g. every attendee matched directly, or was
+        # resolved by an earlier stage already - in which case
+        # reconciliation_df is an empty frame with NO columns
+        # at all, not just no rows: an upstream stage builds it
+        # via pd.DataFrame(list_of_dicts), and pandas gives a
+        # columnless frame when that list is empty). Must be
+        # checked before the column-validation below, or a
+        # legitimate "nothing left to do" gets misreported as a
+        # missing-column error. Also short-circuits before
+        # running username-splitting on an empty frame, which
+        # pandas can't shape back into columns.
+
+        if reconciliation_df.empty:
+
+            return (
+                pd.DataFrame(columns=suggestion_columns),
+                reconciliation_df,
+                {
+                    "total_unmatched": 0,
+                    "suggestions_found": 0,
+                    "still_unmatched": 0
+                }
+            )
+
         # -------------------------------------------------
         # Validate Columns
         # -------------------------------------------------
@@ -69,33 +103,6 @@ class EmailReconciliation:
         if email_column not in participant_lookup_df.columns:
             raise ValueError(
                 f"Missing required column: {email_column}"
-            )
-
-        suggestion_columns = [
-            "zoom_email", "zoom_domain", "attendance_minutes",
-            "participant_name", "company", "registered_email",
-            "registered_domain", "reason", "confidence"
-        ]
-
-        # -------------------------------------------------
-        # Nothing to reconcile
-        # -------------------------------------------------
-        #
-        # (e.g. every attendee matched directly, or was
-        # resolved by an earlier stage already). Short-circuit
-        # rather than running username-splitting on an empty
-        # frame, which pandas can't shape back into columns.
-
-        if reconciliation_df.empty:
-
-            return (
-                pd.DataFrame(columns=suggestion_columns),
-                reconciliation_df,
-                {
-                    "total_unmatched": 0,
-                    "suggestions_found": 0,
-                    "still_unmatched": 0
-                }
             )
 
         # -------------------------------------------------

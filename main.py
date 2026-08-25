@@ -461,6 +461,10 @@ def run_reconciliation_and_report(
                 year=cycle_info["year"]
             )
 
+            write_path.set_reporting_cycle_output_filename(
+                db_session, reporting_cycle, Path(output_path).name
+            )
+
             technology_lookup = write_path.build_technology_lookup(
                 db_session
             )

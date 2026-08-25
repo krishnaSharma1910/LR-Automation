@@ -149,6 +149,32 @@ def get_or_create_reporting_cycle(
     return cycle
 
 
+def set_reporting_cycle_output_filename(
+    session, cycle: ReportingCycle, output_filename: str
+) -> None:
+    """
+    Keeps ReportingCycle.output_filename in sync with what
+    LearningReport.generate() actually just wrote, every time a
+    report is generated or added to.
+
+    Before this, output_filename was only ever set once, by the
+    one-time historical import in lr/db/backfill.py - a cycle
+    the LIVE pipeline created for the first time (a genuinely
+    new cohort/phase/month, never backfilled) kept it null
+    forever, even though a real file existed on disk at the
+    deterministic name LearningReport.build_output_filename()
+    computed. That silently broke /reporting-cycles/{id}/download
+    (and anything else that reads output_filename) for exactly
+    the cycles someone would actually want to download right
+    after processing them.
+    """
+
+    if cycle.output_filename != output_filename:
+
+        cycle.output_filename = output_filename
+        session.commit()
+
+
 def build_technology_lookup(session) -> dict:
     """
     Returns {normalized_name_or_alias: Technology}, same shape
