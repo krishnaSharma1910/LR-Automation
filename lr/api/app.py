@@ -29,6 +29,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from config.settings import ROOT_DIR
@@ -46,6 +47,15 @@ from lr.api.routers import (
 )
 
 FRONTEND_DIR = ROOT_DIR / "frontend"
+
+# The React rebuild, served alongside the current frontend rather
+# than replacing it, so both can run side by side until the new one
+# reaches parity (see REACT_MIGRATION.md). This is a build artefact:
+# it only exists after `npm run build` in frontend-next/, and the
+# mount is skipped when it doesn't. At cutover this takes over "/"
+# and the temporary path goes away.
+NEXT_FRONTEND_DIR = ROOT_DIR / "frontend-next" / "dist"
+NEXT_FRONTEND_PATH = "/next"
 
 
 def create_app() -> FastAPI:
@@ -90,6 +100,23 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["health"])
     def health():
         return {"status": "ok"}
+
+    # Must come before the "/" mount below, which is a catch-all -
+    # routes are matched in registration order, so anything mounted
+    # after it would never be reached.
+    if NEXT_FRONTEND_DIR.is_dir():
+
+        # A mount only serves paths *below* it, so the bare "/next"
+        # someone actually types into the address bar would 404.
+        @app.get(NEXT_FRONTEND_PATH, include_in_schema=False)
+        def next_frontend_root():
+            return RedirectResponse(f"{NEXT_FRONTEND_PATH}/")
+
+        app.mount(
+            NEXT_FRONTEND_PATH,
+            StaticFiles(directory=NEXT_FRONTEND_DIR, html=True),
+            name="frontend_next",
+        )
 
     # Registered after every API route above, so a request only
     # falls through to serving frontend files when nothing more

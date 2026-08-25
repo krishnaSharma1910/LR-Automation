@@ -4,7 +4,7 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 0 complete (work committed at `7daec22`). Phase 1 not started.
+**Status:** Phase 1 complete. Phase 2 not started.
 
 ---
 
@@ -36,17 +36,23 @@ no longer holds.
 
 ## Stack
 
-| Concern | Choice |
-| --- | --- |
-| Build | Vite |
-| Framework | React 18 + TypeScript |
-| Styling | Tailwind |
-| Components | shadcn/ui |
-| Charts | Recharts |
-| Routing | React Router (hash or browser — see Phase 2) |
-| Types | Generated from FastAPI's `/openapi.json` |
+| Concern | Choice | Installed |
+| --- | --- | --- |
+| Runtime | Node (build-time only) | 24.19.0 LTS |
+| Build | Vite | 8.2.2 |
+| Framework | React + TypeScript | 19.2 / TS 6.0 |
+| Styling | Tailwind | 4.3 (`@tailwindcss/vite`) |
+| Components | shadcn/ui | `radix-nova`, Lucide icons |
+| Charts | Recharts | Phase 6 |
+| Routing | React Router (hash or browser — see Phase 2) | Phase 2 |
+| Types | Generated from FastAPI's `/openapi.json` | Phase 2 |
+
+React 19 rather than the 18 originally written here — that is simply what
+`create-vite` scaffolds now, and both shadcn/ui and Recharts support it.
 
 Note: shadcn's docs assume Next.js. It works on Vite; the init flow differs.
+Tailwind v4 has **no `tailwind.config.js`** — theme tokens are declared in CSS
+(`src/index.css`, under `@theme` and `:root`/`.dark`).
 
 **Generate API types from OpenAPI.** FastAPI already publishes the schema.
 Deriving TypeScript types from it (e.g. `openapi-typescript`) means frontend
@@ -62,17 +68,34 @@ drifting. Do this in Phase 2, before any page is written against the API.
 - [x] Confirm working tree clean, 57 tests green
 - [x] Confirm DB schema and repo in sync (both Alembic migrations committed)
 
-### Phase 1 — Scaffold
-- [ ] `frontend-next/` — Vite + React + TS
-- [ ] Tailwind configured
-- [ ] shadcn/ui initialised
-- [ ] Vite `build.outDir` set so FastAPI can serve the bundle
-- [ ] FastAPI mounts the build at a **temporary** path (e.g. `/next`) so both
-      frontends run side by side. Do not touch the existing `/` mount.
-- [ ] `npm run build` produces a page that loads at `/next`
-- [ ] Decide: is `node_modules/` gitignored and the build committed, or is the
-      build run at deploy time? (Recommend: gitignore `node_modules`, do not
-      commit `dist`, build during deploy.)
+### Phase 1 — Scaffold ✅
+- [x] Node 24.19.0 LTS installed (was not present on the machine at all)
+- [x] `frontend-next/` — Vite + React + TS
+- [x] Tailwind v4 configured via `@tailwindcss/vite`
+- [x] shadcn/ui initialised (`components.json`, `button`, `lib/utils`)
+- [x] `@/*` alias wired in **both** `vite.config.ts` and the tsconfigs
+- [x] Vite `base: "/next/"` so assets resolve behind the mount
+- [x] FastAPI mounts `frontend-next/dist` at `/next`, registered **before**
+      the catch-all `/` mount. The existing `/` mount is untouched.
+- [x] `npm run build` produces a page that loads at `/next`
+- [x] Decided: `node_modules/` and `dist/` are both gitignored; the build runs
+      at deploy time. 17 source files tracked, no build artefacts.
+- [x] Backend unchanged in behaviour — 57 tests still pass
+
+Notes for whoever picks this up:
+
+- **`base: "/next/"` must become `"/"` at cutover** (Phase 7), or every asset
+  URL will 404 from the root.
+- **The dev proxy is a maintenance point.** `API_PREFIXES` in `vite.config.ts`
+  lists every backend path prefix. A new router added to `lr/api/app.py`
+  without a matching entry will 404 in `npm run dev` but work in the build —
+  a confusing failure mode.
+- **shadcn's dark variant is class-based** (`@custom-variant dark (&:is(.dark *))`),
+  but the current app themes off `data-theme="dark"` on `<html>`. Phase 2 has
+  to pick one; changing the `@custom-variant` line to target the data attribute
+  is the smaller change and keeps parity with what already ships.
+- The mount is skipped when `frontend-next/dist` is absent, so the backend
+  still starts on a machine that has never run a build.
 
 ### Phase 2 — Core infrastructure
 - [ ] Generate TS types from `/openapi.json`; script it so it can be re-run
@@ -112,7 +135,9 @@ drifting. Do this in Phase 2, before any page is written against the API.
 ### Phase 7 — Cutover
 - [ ] Full parity pass against the checklist below
 - [ ] Verify in light **and** dark, all three accents
-- [ ] Point FastAPI's `/` mount at the new build; remove the `/next` mount
+- [ ] Set Vite `base` back to `"/"`
+- [ ] Point FastAPI's `/` mount at the new build; remove the `/next` mount and
+      the `next_frontend_root` redirect
 - [ ] Delete `frontend/` (it is in git history if needed)
 - [ ] Update README / deploy notes with the build step
 
