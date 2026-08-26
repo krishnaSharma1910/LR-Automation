@@ -40,6 +40,10 @@ export type BatchRunDetail = Schemas['BatchRunDetailOut']
 export type BatchUploadResult = Schemas['BatchUploadResultOut']
 export type FileProcessResult = Schemas['FileProcessResultOut']
 
+export type BetaUploadResult = Schemas['BetaUploadResultOut']
+export type BetaSkippedCompany = Schemas['BetaSkippedCompanyOut']
+export type BetaRegenerateResult = Schemas['BetaRegenerateResultOut']
+
 export type AnalyticsOverview = Schemas['AnalyticsOverviewOut']
 export type CycleRef = Schemas['CycleRef']
 export type CompanyShare = Schemas['CompanyShare']

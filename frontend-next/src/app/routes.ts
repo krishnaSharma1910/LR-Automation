@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   CircleCheckBig,
   FileText,
+  FlaskConical,
   LayoutDashboard,
   Upload,
   Users,
@@ -19,6 +20,7 @@ export type ViewId =
   | 'reconciliation'
   | 'upload'
   | 'reports'
+  | 'roster-snapshots-beta'
 
 export interface ViewDefinition {
   id: ViewId
@@ -26,7 +28,7 @@ export interface ViewDefinition {
   title: string
   icon: LucideIcon
   /** Which sidebar group the item sits under. */
-  group: 'Overview' | 'Workspace'
+  group: 'Overview' | 'Workspace' | 'Beta'
   /**
    * Extra search terms beyond the title, so typing what you are
    * actually thinking about ("approve", "excel", "roster") finds
@@ -107,9 +109,17 @@ export const VIEWS: ViewDefinition[] = [
     group: 'Workspace',
     keywords: 'download excel export workbook',
   },
+  {
+    id: 'roster-snapshots-beta',
+    path: '/roster-snapshots-beta',
+    title: 'Roster Snapshots',
+    icon: FlaskConical,
+    group: 'Beta',
+    keywords: 'sandbox test experimental snapshot regenerate dropout',
+  },
 ]
 
-export const NAV_GROUPS = ['Overview', 'Workspace'] as const
+export const NAV_GROUPS = ['Overview', 'Workspace', 'Beta'] as const
 
 export function viewsInGroup(group: ViewDefinition['group']): ViewDefinition[] {
   return VIEWS.filter((view) => view.group === group)

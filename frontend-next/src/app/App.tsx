@@ -13,6 +13,7 @@ import LoginPage from '@/pages/LoginPage'
 import ParticipantsPage from '@/pages/ParticipantsPage'
 import ReconciliationPage from '@/pages/ReconciliationPage'
 import ReportsPage from '@/pages/ReportsPage'
+import RosterSnapshotsBetaPage from '@/pages/RosterSnapshotsBetaPage'
 import UploadPage from '@/pages/UploadPage'
 import { VIEWS, type ViewId } from './routes'
 
@@ -39,6 +40,7 @@ const PAGES: Record<ViewId, ComponentType> = {
   reconciliation: ReconciliationPage,
   upload: UploadPage,
   reports: ReportsPage,
+  'roster-snapshots-beta': RosterSnapshotsBetaPage,
 }
 
 /**

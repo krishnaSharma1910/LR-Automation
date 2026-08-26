@@ -29,11 +29,16 @@ Author:
 =========================================================
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from config.settings import OUTPUT_DIR
 from lr.api.auth import get_current_user, require_role
 from lr.api.dependencies import PaginationParams, get_sandbox_db
+from lr.api.schemas.beta_report import BetaRegenerateResultOut, BetaUploadResultOut
 from lr.api.schemas.common import Page
 from lr.api.schemas.company import CompanyOut
 from lr.api.schemas.participant import (
@@ -42,7 +47,16 @@ from lr.api.schemas.participant import (
     ParticipantOut,
     ParticipantUpdateRequest,
 )
-from lr.api.services import company_service, participant_service
+from lr.api.schemas.reporting_cycle import ReportingCycleOut
+from lr.api.schemas.technology import TechnologyOut
+from lr.api.services import (
+    beta_report_service,
+    company_service,
+    participant_service,
+    reporting_cycle_service,
+    technology_service,
+)
+from lr.api.services.beta_report_service import BetaUploadError
 from lr.api.services.participant_service import ParticipantWriteError
 
 router = APIRouter(
@@ -221,3 +235,115 @@ def list_companies(
     )
 
     return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/technologies", response_model=list[TechnologyOut])
+def list_technologies(db: Session = Depends(get_sandbox_db)):
+    return technology_service.list_technologies(db)
+
+
+@router.get("/reporting-cycles", response_model=Page[ReportingCycleOut])
+def list_reporting_cycles(
+    pagination: PaginationParams = Depends(),
+    db: Session = Depends(get_sandbox_db),
+):
+
+    items, total = reporting_cycle_service.list_reporting_cycles(
+        db, pagination.page, pagination.page_size
+    )
+
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/reporting-cycles/{cycle_id}/download")
+def download_reporting_cycle(
+    cycle_id: int, db: Session = Depends(get_sandbox_db)
+):
+    """
+    Same contract as /reporting-cycles/{id}/download - streams the
+    generated file - but resolved under OUTPUT_DIR/beta, where
+    every beta-generated workbook lives (see beta_report_service).
+    """
+
+    cycle = reporting_cycle_service.get_reporting_cycle(db, cycle_id)
+
+    if cycle is None:
+        raise HTTPException(status_code=404, detail="Reporting cycle not found")
+
+    if not cycle.output_filename:
+        raise HTTPException(
+            status_code=404, detail="No report has been generated for this cycle yet"
+        )
+
+    file_path = (OUTPUT_DIR / cycle.output_filename).resolve()
+
+    if OUTPUT_DIR.resolve() not in file_path.parents or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Report file not found on disk")
+
+    return FileResponse(
+        path=file_path,
+        filename=Path(cycle.output_filename).name,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument"
+            ".spreadsheetml.sheet"
+        ),
+    )
+
+
+@router.post(
+    "/reporting-cycles/upload",
+    response_model=BetaUploadResultOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+async def upload_beta_attendance(
+    cohort: str = Form(...),
+    phase: str = Form(...),
+    month: str = Form(...),
+    year: str = Form(...),
+    technology_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_sandbox_db),
+):
+    """
+    The beta page's "Upload" action - see beta_report_service's
+    module docstring for why this takes a plain email,minutes CSV
+    rather than a real Zoom/LMS export.
+    """
+
+    content = await file.read()
+
+    try:
+
+        return beta_report_service.upload_attendance(
+            db, cohort, phase, month, year, technology_id, content
+        )
+
+    except BetaUploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post(
+    "/reporting-cycles/{cycle_id}/regenerate",
+    response_model=BetaRegenerateResultOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+def regenerate_beta_cycle(cycle_id: int, db: Session = Depends(get_sandbox_db)):
+
+    try:
+        return beta_report_service.regenerate(db, cycle_id)
+    except (BetaUploadError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/reset", dependencies=[Depends(require_role("admin"))])
+def reset_sandbox():
+    """
+    Wipes and reseeds the sandbox database (see
+    lr/db/sandbox_seed.py) - lets a person exploring or testing
+    this page start from a known state on demand, e.g. to redo the
+    "someone deactivated mid-cycle" click-through from scratch.
+    """
+
+    beta_report_service.reset_sandbox()
+
+    return {"status": "reset"}

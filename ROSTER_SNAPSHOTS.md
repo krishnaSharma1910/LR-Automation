@@ -4,9 +4,9 @@ Living document. Written to survive context loss between sessions — if you
 are picking this up cold, read "Why", "Facts established", and "Decisions
 made" before touching any code. Tick boxes as phases complete.
 
-**Status:** Phases 0-3 complete (sandbox, edit dialog + snapshot schema,
-generation rebuilt on the snapshot, Regenerate). Phase 4 (beta dashboard
-page) not started.
+**Status:** Phases 0-4 complete (sandbox, edit dialog + snapshot schema,
+generation rebuilt on the snapshot, Regenerate, beta dashboard page with a
+full proven click-through). Phase 5 (cutover) not started.
 **Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
 `main` is untouched and stays deployable for the entire duration of this work.
 
@@ -334,11 +334,43 @@ principles only if this section is somehow missing — don't guess.
       `test_regenerate_rebuilds_purely_from_database`, along with cap
       application and `CORRECTED_FILL` restoration.
 
-### Phase 4 — Beta dashboard page
-- [ ] "Upload (Beta)" page wired only to the sandbox backend from Phase 0
-- [ ] Full click-through: upload, snapshot freezes, a second cycle rolls
-      forward correctly excluding someone deactivated in between, regenerate
-      reproduces a prior cycle unchanged
+### Phase 4 — Beta dashboard page ✅ done
+- [x] "Roster Snapshots" page under a new **Beta** sidebar group
+      (`RosterSnapshotsBetaPage.tsx`, `/#/roster-snapshots-beta`), wired
+      only to `/beta/...` routes → `get_sandbox_db` → the Phase 0 sandbox.
+      "Upload" here is a plain `email,minutes` CSV, not a real Zoom/LMS
+      export — a deliberate scope decision (see
+      `beta_report_service.py`'s module docstring): this phase proves the
+      snapshot mechanism end to end, not a second implementation of
+      Zoom/LMS parsing against sandbox data that could never match a real
+      export's shape anyway. `generate_from_snapshot()` itself is the same
+      real Phase 2 function, unmodified. Page includes a "Reset sandbox"
+      action (wipes + reseeds via `sandbox_seed.seed_sandbox()`) so a
+      click-through can always start from a known state.
+- [x] Full click-through, proven twice — once via the real HTTP API
+      (`tests/test_beta_report_routes.py`, 5 tests) and once through the
+      actual rendered UI in a headless browser (technology dropdown
+      populated from `/beta/technologies`, a real file set on the CSV
+      input via CDP `DOM.setFileInputFiles`, real form submission, real
+      toasts, real table update) — not stubbed fetches: upload a cycle,
+      deactivate a participant, upload a second cycle and confirm they're
+      excluded from it while still present if the first cycle is read
+      again, then Regenerate and confirm the rebuilt file has the exact
+      minutes values that were originally uploaded.
+- **Bug caught during this phase's own verification, not by a static
+  review**: the beta upload path initially only called
+  `generate_from_snapshot()` (writes Excel cells) and never
+  `write_path.write_attendance()` (writes `AttendanceRecord` rows) — the
+  same two-call order `main.py` always uses. Regenerate, which rebuilds
+  *purely* from `AttendanceRecord`, silently produced an empty workbook
+  (a real UI click reported "0 attendance values applied" instead of
+  erroring). Fixed by calling the real, unmodified `write_attendance()`
+  right after generation, in the same order and with the same SPOC-folded-
+  into-`ignored_df` shape `main.py` already uses. The test that should
+  have caught this only asserted `>= 0`; it's now `> 2` and checks the
+  actual regenerated cell values match what was uploaded — a lesson worth
+  keeping: a Regenerate/reproduction test needs to assert on a real
+  number, not just "didn't crash."
 
 ### Phase 5 — Cutover
 - [ ] Point the real pipeline at the new generation path
@@ -347,6 +379,16 @@ principles only if this section is somehow missing — don't guess.
 - [ ] Update this document's status to complete
 
 ---
+
+## Running the sandbox tests locally
+
+If the API dev server (`uvicorn lr.api.app:app --reload`) is running,
+every sandbox-touching test (anything that calls `seed_sandbox()`) will
+fail with `PermissionError: The process cannot access the file` — SQLite
+on Windows won't let a second process delete a file the server's own
+connection pool still has open. Stop the dev server before running
+`pytest`, then restart it afterward. Not a bug, just a Windows/SQLite
+file-locking fact worth not re-discovering under time pressure.
 
 ## Open items to resolve when work starts
 
@@ -373,7 +415,16 @@ principles only if this section is somehow missing — don't guess.
   `slim_template()` against the actual master file once, as part of
   cutover — every test so far has run it against a throwaway copy on
   purpose, so this has never yet touched the real file.
-- Phase 4's beta page needs its own slim template + a way to seed
-  `AttendanceRecord`/`ReportingCycleParticipant` data in the sandbox
-  realistically enough to click through generate → add a second
-  technology → regenerate, end to end.
+- Resolved: Phase 4's beta page has its own lazily-built slim template
+  (`Company_Layout_Template.beta_slim.xlsx`, built once by
+  `ensure_slim_template()`) and generates real `AttendanceRecord` +
+  `ReportingCycleParticipant` rows on every upload, realistic enough that
+  the full generate → deactivate → second cycle → Regenerate
+  click-through is proven both via the API and the real UI.
+- **Phase 5 needs `upload_attendance()`'s fix carried over correctly**:
+  the live pipeline (`main.py`) already calls both
+  `LearningReport.generate()` and `write_path.write_attendance()` in that
+  order, so this is really a reminder to double check the replacement
+  call (`generate_from_snapshot()`) keeps sitting in the exact same spot
+  in that sequence — not a new risk, but worth explicitly re-verifying
+  given a beta-only version of this exact mistake already happened once.
