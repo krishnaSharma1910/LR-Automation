@@ -4,7 +4,8 @@ Living document. Written to survive context loss between sessions — if you
 are picking this up cold, read "Why", "Facts established", and "Decisions
 made" before touching any code. Tick boxes as phases complete.
 
-**Status:** Planning complete, Phase 0 not started.
+**Status:** Phase 0 and Phase 1 complete. Phase 2 (generation rebuilt
+on the snapshot) not started.
 **Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
 `main` is untouched and stays deployable for the entire duration of this work.
 
@@ -122,13 +123,13 @@ not assumed — re-verify if anything here seems to have drifted)
   find a matching row — safely, as a warning, not a wrong write, but it
   would fail. This has never happened because the edit-email feature has
   never been used. It will need to happen correctly once this feature ships.
-- **There is currently no "edit participant" UI anywhere in the frontend.**
-  `PATCH /participants/{id}` exists and is fully implemented on the backend;
-  zero frontend code calls it. Only Create and Deactivate/Reactivate exist
-  today (added this session — see git log). This is almost certainly *why*
-  a past email correction needed manual intervention: there was no other way
-  to do it. Building a real Edit dialog is a prerequisite for "no more
-  manual Excel, ever" to actually be true, not an optional extra.
+- ~~There is currently no "edit participant" UI anywhere in the frontend.~~
+  **No longer true as of Phase 1** — `EditParticipantDialog.tsx` now calls
+  `PATCH /participants/{id}` from both the participants table and the
+  detail dialog. Before Phase 1, this was true, and is almost certainly
+  *why* a past email correction needed manual intervention: there was no
+  other way to do it. Left here so the reasoning survives, not because
+  it's still current.
 
 ## Decisions made
 
@@ -172,12 +173,9 @@ not assumed — re-verify if anything here seems to have drifted)
   `ReportingCycleParticipant` exists — this is what keeps a future
   registered-email edit from silently breaking a reconciliation patch to an
   old, already-frozen report.
-- **An "Edit participant" dialog (name / email / company) needs to be
-  built.** It doesn't exist in any form today. Proposed as a small,
-  self-contained piece of work done *first*, ahead of the schema work in
-  Phase 1 — it's low-risk on its own, and it's the concrete thing that
-  exercises "which email should a patch use" in miniature before the bigger
-  snapshot mechanism has to get it right at scale.
+- ~~An "Edit participant" dialog (name / email / company) needs to be
+  built.~~ **Done in Phase 1** (`EditParticipantDialog.tsx`) — built first,
+  ahead of the schema work, exactly as planned.
 
 ## Domain rules that must not be lost
 
@@ -206,22 +204,73 @@ principles only if this section is somehow missing — don't guess.
 
 ## Phases
 
-### Phase 0 — Sandbox infrastructure
-- [ ] Second, dedicated SQLite database (`data/db/sandbox_roster.db`), own
-      engine/session, fully separate from production `DATABASE_URL`
-- [ ] Seed script: a realistic slice of real-shaped data (a few companies,
-      participants, technologies) — enough to click through meaningfully
-- [ ] New API routes namespaced separately (e.g. `/beta/...`), using only
-      the sandbox session — no code path from beta into the production engine
+### Phase 0 — Sandbox infrastructure ✅ done
+- [x] Second, dedicated SQLite database (`data/db/sandbox_roster.db`), own
+      engine/session (`lr/db/sandbox_session.py`), fully separate from
+      production `DATABASE_URL` — hardcoded, not env-driven, so it can
+      never accidentally point at production regardless of environment.
+      Production is actually Postgres (see `.env`); the sandbox being
+      SQLite makes the two structurally incapable of colliding.
+- [x] Seed script (`lr/db/sandbox_seed.py`, `python -m lr.db.sandbox_seed`):
+      a realistic slice of real-shaped data — all 25 real companies and
+      all real technologies (via the same config-driven
+      `sync_companies()`/`sync_technologies()` the real pipeline uses),
+      plus 11 hand-seeded participants across 3 companies (mix of active/
+      inactive/SPOC). Rebuilds the sandbox schema by running the REAL
+      Alembic migration chain (`alembic upgrade head` with `DATABASE_URL`
+      overridden in a subprocess) rather than `create_all()` — proves
+      every migration actually applies cleanly, not just that model
+      definitions match.
+- [x] New API routes namespaced separately (`/beta/...`, `lr/api/routers/
+      beta.py`), bound only to `get_sandbox_db` — reuses the exact same
+      `participant_service`/`company_service` functions the production
+      routers call (both take a plain `Session`, agnostic to which engine
+      it's bound to), so business logic can't drift between the two
+      surfaces. Verified isolated end-to-end in
+      `tests/test_beta_sandbox.py`: a participant seeded only in the
+      sandbox is invisible to `/participants`, a write through `/beta/
+      participants/{id}/deactivate` never changes production row counts.
 
-### Phase 1 — Edit participant + the schema
-- [ ] Edit-participant dialog (name / email / company) in the dashboard —
-      the first real use of `PATCH /participants/{id}` from the frontend
-- [ ] `ReportingCycleParticipant` table + migration
-- [ ] Snapshot-capture step, firing once per cycle at first-file-processing
-- [ ] Company-change rule: affects only not-yet-frozen cycles
-- [ ] All of the above tested against the Phase 0 sandbox with real
-      inserts/queries, not assumptions
+### Phase 1 — Edit participant + the schema ✅ done
+- [x] Edit-participant dialog (name / email / company) —
+      `EditParticipantDialog.tsx`, wired into both the participants table's
+      row menu and the detail dialog's footer. The first real use of
+      `PATCH /participants/{id}` from the frontend (verified via headless
+      CDP: prefilled correctly, sends the right body, shows a toast, closes
+      cleanly from both entry points, zero console errors). Deliberately
+      scoped to name/email/company only, per this doc's own scope note —
+      SPOC and program phase stay out of this dialog.
+- [x] `ReportingCycleParticipant` table + migration
+      (`alembic/versions/2a9cb171ed96_...py`, chained onto the real
+      production head `b2d5f8a1c3e7`) — denormalized name/email/
+      company_id/company_name/program_phase, `captured_at`, a unique
+      constraint on (reporting_cycle_id, participant_id). No `updated_at`
+      — the row is never expected to change after creation.
+- [x] Snapshot-capture step (`lr/db/roster_snapshot.py:capture_snapshot`) —
+      idempotent (a second call for the same cycle returns the existing
+      rows untouched, even if the live roster changed since), excludes
+      SPOCs and inactive participants, denormalizes fields at call time
+      so a later Participant edit can never retroactively rewrite a
+      captured cycle. **Deliberately NOT yet wired into the live
+      `main.py`/`write_path.get_or_create_reporting_cycle` pipeline** —
+      see the module's own docstring: nothing reads
+      `ReportingCycleParticipant` yet (that's Phase 2), so wiring capture
+      into real uploads now would mean writing rows into the production
+      database for a mechanism that isn't finished or consumed. That
+      wiring is Phase 2's job, once generation actually reads from this
+      table.
+- [x] Company-change rule: affects only not-yet-frozen cycles — enforced
+      structurally by capture_snapshot()'s denormalization (nothing ever
+      re-derives a snapshot row's company from the live Participant), and
+      proven directly in
+      `test_earlier_cycle_snapshot_survives_a_later_dropout_and_company_move`
+      using the user's own June/July/August example: a participant who
+      drops out or changes company between two cycles' captures still
+      shows correctly in the earlier cycle's snapshot and correctly
+      excluded/updated in the later one.
+- [x] All of the above tested against the Phase 0 sandbox with real
+      inserts/queries (`tests/test_roster_snapshot.py`, 3 tests, all
+      passing), not assumptions. Full suite: 61 passed.
 
 ### Phase 2 — Generation rebuilt on the snapshot
 - [ ] `Company_Layout_Template.xlsx` slimmed to layout-only (no rows)
@@ -252,6 +301,17 @@ principles only if this section is somehow missing — don't guess.
 
 ## Open items to resolve when work starts
 
-- Phase 1's Edit-participant dialog: confirm reason/audit-log wording
-  conventions to match the existing Deactivate dialog's style before
-  building it.
+- Resolved: the Edit-participant dialog doesn't take a reason field at all
+  (unlike Deactivate) — every field change already gets its own audit log
+  entry with the old/new value, which is more precise than a free-text
+  reason would be, so nothing was missing.
+- Phase 2 needs to decide exactly where `capture_snapshot()` gets called
+  from — the natural hook is `write_path.get_or_create_reporting_cycle`,
+  but that function currently only returns the `ReportingCycle`, not
+  whether it was newly created. Capturing on every call (keying off
+  "does this cycle have zero snapshot rows yet") would incorrectly give a
+  retroactive snapshot to a grandfathered pre-feature cycle (June/July/
+  August 2026) the first time it's ever touched again after this ships —
+  violating ground rule 5. `get_or_create_reporting_cycle` will need to
+  signal "was this newly created in this call", and only that case should
+  trigger a capture.

@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { Pencil } from 'lucide-react'
 
 import type {
   AttendanceRecord,
+  Company,
   Page,
   Participant,
   ParticipantAuditLog,
@@ -10,6 +12,7 @@ import { useAuth } from '@/auth/auth-context'
 import { MinutesCell } from '@/components/MinutesCell'
 import { ActiveBadge, AttendanceStatusBadge } from '@/components/StatusBadge'
 import { DeactivateDialog } from '@/components/participants/DeactivateDialog'
+import { EditParticipantDialog } from '@/components/participants/EditParticipantDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -52,16 +55,19 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 export function ParticipantDetailDialog({
   participant,
+  companies,
   onClose,
   onChanged,
 }: {
   participant: Participant | null
+  companies: Company[]
   onClose: () => void
   /** Called after a change the list needs to reflect. */
   onChanged: () => void
 }) {
   const { email } = useAuth()
   const [confirmingDeactivate, setConfirmingDeactivate] = useState(false)
+  const [editing, setEditing] = useState(false)
 
   const id = participant?.id ?? null
 
@@ -183,6 +189,10 @@ export function ParticipantDetailDialog({
               </section>
 
               <DialogFooter>
+                <Button variant="outline" onClick={() => setEditing(true)} disabled={busy}>
+                  <Pencil className="size-4" />
+                  Edit
+                </Button>
                 <Button
                   variant={participant.is_active ? 'destructive' : 'outline'}
                   onClick={() =>
@@ -205,6 +215,21 @@ export function ParticipantDetailDialog({
         busy={busy}
         onClose={() => setConfirmingDeactivate(false)}
         onConfirm={confirmDeactivate}
+      />
+
+      <EditParticipantDialog
+        participant={editing ? participant : null}
+        companies={companies}
+        onClose={() => setEditing(false)}
+        onSaved={() => {
+          // Closes the detail dialog too, same as deactivate/reactivate
+          // above - `participant` is a snapshot the parent passed in,
+          // so refetching the list alone wouldn't update what's shown
+          // here.
+          setEditing(false)
+          onChanged()
+          onClose()
+        }}
       />
     </>
   )

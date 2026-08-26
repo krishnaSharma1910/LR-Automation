@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from 'react'
-import { MoreVertical, Plus, Search, UserCheck, UserX, Users, X } from 'lucide-react'
+import { MoreVertical, Pencil, Plus, Search, UserCheck, UserX, Users, X } from 'lucide-react'
 
 import { query } from '@/api/client'
 import type { Page, Participant } from '@/api/types'
@@ -11,6 +11,7 @@ import { Pagination } from '@/components/Pagination'
 import { ActiveBadge } from '@/components/StatusBadge'
 import { CreateParticipantDialog } from '@/components/participants/CreateParticipantDialog'
 import { DeactivateDialog } from '@/components/participants/DeactivateDialog'
+import { EditParticipantDialog } from '@/components/participants/EditParticipantDialog'
 import { ParticipantDetailDialog } from '@/components/participants/ParticipantDetailDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -68,6 +69,7 @@ export default function ParticipantsPage() {
 
   const [viewing, setViewing] = useState<Participant | null>(null)
   const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<Participant | null>(null)
   const [deactivating, setDeactivating] = useState<Participant[]>([])
 
   // Which rows are checked. Scoped to the current filtered page: it
@@ -330,6 +332,10 @@ export default function ParticipantsPage() {
                         </DropdownMenuTrigger>
 
                         <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => setEditing(participant)}>
+                            <Pencil className="size-4" />
+                            Edit
+                          </DropdownMenuItem>
                           {participant.is_active ? (
                             <DropdownMenuItem
                               variant="destructive"
@@ -368,6 +374,7 @@ export default function ParticipantsPage() {
 
       <ParticipantDetailDialog
         participant={viewing}
+        companies={companies}
         onClose={() => setViewing(null)}
         onChanged={refetch}
       />
@@ -377,6 +384,13 @@ export default function ParticipantsPage() {
         onOpenChange={setCreating}
         companies={companies}
         onCreated={refetch}
+      />
+
+      <EditParticipantDialog
+        participant={editing}
+        companies={companies}
+        onClose={() => setEditing(null)}
+        onSaved={refetch}
       />
 
       <DeactivateDialog

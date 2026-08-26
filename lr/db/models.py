@@ -281,6 +281,64 @@ class ReportingCycle(Base):
     )
 
 
+class ReportingCycleParticipant(Base):
+    """
+    A cycle's frozen roster snapshot - one row per participant
+    who was active and non-SPOC the first time any file was
+    processed for this reporting_cycle_id (see
+    lr/db/roster_snapshot.py:capture_snapshot). See
+    ROSTER_SNAPSHOTS.md for the full design rationale.
+
+    Fields are deliberately denormalized (name/email/company_id/
+    company_name/program_phase) rather than a live join to
+    Participant - captured as they were AT SNAPSHOT TIME. A
+    later edit to that participant's record (name, email,
+    company, even deactivation) must never silently rewrite a
+    past cycle's history; only a fresh capture_snapshot() call
+    for a NEW cycle sees the updated Participant row. This table
+    is written once per cycle and, other than an explicit
+    Regenerate, never updated again - there is deliberately no
+    updated_at column, since the row is never expected to change
+    after creation.
+    """
+
+    __tablename__ = "reporting_cycle_participants"
+    __table_args__ = (
+        UniqueConstraint(
+            "reporting_cycle_id", "participant_id",
+            name="uq_reporting_cycle_participant"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    reporting_cycle_id: Mapped[int] = mapped_column(
+        ForeignKey("reporting_cycles.id"), index=True
+    )
+
+    # Kept alongside the denormalized fields below (not instead
+    # of them) so a snapshot row can still be traced back to the
+    # live Participant it came from - e.g. for Regenerate, or for
+    # an admin asking "which of today's participants were on
+    # August's roster."  Never used to re-derive name/email/
+    # company at read time - see class docstring.
+    participant_id: Mapped[int] = mapped_column(
+        ForeignKey("participants.id"), index=True
+    )
+
+    name: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(255))
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
+    company_name: Mapped[str] = mapped_column(String(255))
+    program_phase: Mapped[str | None] = mapped_column(
+        String(50), nullable=True
+    )
+
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
 class AttendanceRecord(Base):
     __tablename__ = "attendance_records"
     __table_args__ = (
