@@ -36,7 +36,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lr.core.logger import Logger
-from lr.db.models import Company, Participant, ReportingCycleParticipant
+from lr.db.models import (
+    Company,
+    Participant,
+    ReportingCycleParticipant,
+)
 
 
 def capture_snapshot(
@@ -104,3 +108,35 @@ def capture_snapshot(
     )
 
     return snapshot_rows
+
+
+def resolve_patch_email(
+    session: Session, reporting_cycle_id: int, participant: Participant
+) -> str:
+    """
+    Which email a single-cell patch (reconciliation approve, see
+    lr/exporters/learning_report.py:patch_participant_cell) should
+    look a participant up by in a given cycle's workbook: the
+    cycle's OWN frozen snapshot email if one was captured, since
+    that - not the participant's current live email - is what's
+    actually sitting in that cycle's Email ID column. Falls back
+    to the live Participant.email for a cycle that predates this
+    feature (no snapshot row exists at all - e.g. the grandfathered
+    June/July/August 2026 cycles), where the live email has always
+    been correct because a real email edit has never happened.
+
+    Not yet called from the live reconciliation approve path
+    (lr/api/services/reconciliation_service.py) - see
+    ROSTER_SNAPSHOTS.md's Open Items. Wiring it in only matters
+    once real cycles actually have snapshots, which starts at
+    Phase 5 cutover.
+    """
+
+    snapshot_row = session.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id,
+            ReportingCycleParticipant.participant_id == participant.id,
+        )
+    ).scalar_one_or_none()
+
+    return snapshot_row.email if snapshot_row else participant.email

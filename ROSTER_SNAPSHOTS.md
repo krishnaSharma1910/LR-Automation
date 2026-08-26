@@ -4,8 +4,9 @@ Living document. Written to survive context loss between sessions — if you
 are picking this up cold, read "Why", "Facts established", and "Decisions
 made" before touching any code. Tick boxes as phases complete.
 
-**Status:** Phase 0 and Phase 1 complete. Phase 2 (generation rebuilt
-on the snapshot) not started.
+**Status:** Phases 0-3 complete (sandbox, edit dialog + snapshot schema,
+generation rebuilt on the snapshot, Regenerate). Phase 4 (beta dashboard
+page) not started.
 **Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
 `main` is untouched and stays deployable for the entire duration of this work.
 
@@ -272,18 +273,66 @@ principles only if this section is somehow missing — don't guess.
       inserts/queries (`tests/test_roster_snapshot.py`, 3 tests, all
       passing), not assumptions. Full suite: 61 passed.
 
-### Phase 2 — Generation rebuilt on the snapshot
-- [ ] `Company_Layout_Template.xlsx` slimmed to layout-only (no rows)
-- [ ] Generation writes a cycle's frozen snapshot into a fresh skeleton copy
-- [ ] Existing `update_attendance()` / `calculate_totals()` confirmed
-      unchanged and still correct against snapshot-written rows
-- [ ] `patch_participant_cell` updated to look up by the cycle's frozen
-      snapshot email, not the participant's live email
+### Phase 2 — Generation rebuilt on the snapshot ✅ done
+- [x] `Company_Layout_Template.xlsx` slimmed to layout-only (no rows) — via
+      `lr/exporters/snapshot_report.py:slim_template()`, a general
+      transformer (not a one-off script) that strips every sheet down to
+      header + one blank "style scaffold" row + Grand Total + disclaimer.
+      **Never runs against the real master file in place** — it copies
+      source → dest first (proven in
+      `test_slim_template_never_touches_the_source`, which hashes the real
+      `data/master/Company_Layout_Template.xlsx` before and after). The
+      real file only ever becomes a `dest_path` at Phase 5 cutover,
+      deliberately, once this is proven.
+- [x] Generation writes a cycle's frozen snapshot into a fresh skeleton
+      copy — `generate_from_snapshot()`, matching `generate()`'s existing
+      accumulate-across-runs behavior exactly (template copied only the
+      first time `output_path` doesn't exist; later calls open and add).
+      Roster rows are grouped by company and written once per worksheet
+      via `write_roster_rows()` (idempotent — a second call for an
+      already-populated sheet is a no-op), independent of which companies
+      happen to appear in any one technology file's dataframe.
+- [x] Existing `update_attendance()` / `calculate_totals()` confirmed
+      unchanged and still correct against snapshot-written rows — not just
+      "confirmed", but structurally guaranteed: `generate()` was refactored
+      to extract the per-technology worksheet loop into
+      `LearningReport.apply_attendance_updates()` (behavior-preserving; the
+      full suite was green before and after), and `generate_from_snapshot()`
+      calls that exact same method. Both paths run identical code, so they
+      cannot silently drift apart. Proven in
+      `test_generate_from_snapshot_accumulates_across_two_technology_files`
+      (two technology files, same cycle: roster rows written once, both
+      technologies' data survive, `Total Minutes` still holds a live `=SUM(...)`
+      formula).
+- [x] `resolve_patch_email()` added (`lr/db/roster_snapshot.py`) — resolves
+      the correct email to patch a cell by: a cycle's frozen snapshot email
+      if one was captured, else the participant's live email (for
+      grandfathered pre-feature cycles). **Not yet wired into
+      `reconciliation_service._patch_report_cell`** — that's real,
+      currently-shipping code, and no production cycle has a snapshot yet,
+      so today's live-email lookup is still correct for every cycle that
+      actually exists. Wiring it in belongs at Phase 5, once real cycles
+      start getting snapshots — tracked in Open Items below.
 
-### Phase 3 — Regenerate
-- [ ] Explicit "Regenerate" action, rebuilding a cycle's workbook from its
-      frozen snapshot + every stored `AttendanceRecord` for it
-- [ ] No dependency on original uploaded files
+### Phase 3 — Regenerate ✅ done
+- [x] Explicit "Regenerate" action (`snapshot_report.regenerate_cycle()`),
+      rebuilding a cycle's workbook from its frozen snapshot + every stored
+      `AttendanceRecord` for it. Refuses (raises `ValueError`) for a cycle
+      with zero snapshot rows — protects ground rule 5 at this layer too,
+      so a grandfathered June/July/August cycle can never accidentally get
+      a retroactive snapshot just because someone clicks Regenerate on it.
+      Always overwrites from a fresh template copy — unlike `generate()`/
+      `generate_from_snapshot()`, which only replace the template on a
+      cycle's first file — because a full rebuild is the entire point of
+      this action, not something to guard against.
+- [x] No dependency on original uploaded files — writes directly from
+      `AttendanceRecord.raw_minutes` / `.status` / `.is_corrected` fields
+      (re-applying `Technology.max_minutes` via the same
+      `CompanyReport.apply_cap()` the live pipeline uses), never touches a
+      Zoom/LMS file. A SPOC's `AttendanceRecord` (SPOCs are excluded from
+      every snapshot) is skipped rather than crashing — proven in
+      `test_regenerate_rebuilds_purely_from_database`, along with cap
+      application and `CORRECTED_FILL` restoration.
 
 ### Phase 4 — Beta dashboard page
 - [ ] "Upload (Beta)" page wired only to the sandbox backend from Phase 0
@@ -305,13 +354,26 @@ principles only if this section is somehow missing — don't guess.
   (unlike Deactivate) — every field change already gets its own audit log
   entry with the old/new value, which is more precise than a free-text
   reason would be, so nothing was missing.
-- Phase 2 needs to decide exactly where `capture_snapshot()` gets called
-  from — the natural hook is `write_path.get_or_create_reporting_cycle`,
-  but that function currently only returns the `ReportingCycle`, not
-  whether it was newly created. Capturing on every call (keying off
-  "does this cycle have zero snapshot rows yet") would incorrectly give a
-  retroactive snapshot to a grandfathered pre-feature cycle (June/July/
-  August 2026) the first time it's ever touched again after this ships —
-  violating ground rule 5. `get_or_create_reporting_cycle` will need to
-  signal "was this newly created in this call", and only that case should
-  trigger a capture.
+- **Phase 5 needs to decide exactly where `capture_snapshot()` and
+  `generate_from_snapshot()` get called from**, replacing `main.py`'s
+  current calls to `write_path.get_or_create_reporting_cycle()` +
+  `LearningReport.generate()`. The natural hook is
+  `get_or_create_reporting_cycle`, but that function currently only
+  returns the `ReportingCycle`, not whether it was newly created.
+  Capturing on every call (keying off "does this cycle have zero snapshot
+  rows yet") would incorrectly give a retroactive snapshot to a
+  grandfathered pre-feature cycle (June/July/August 2026) the first time
+  it's ever touched again after this ships — violating ground rule 5.
+  `get_or_create_reporting_cycle` will need to signal "was this newly
+  created in this call", and only that case should trigger a capture.
+- **Phase 5 also needs to wire `resolve_patch_email()` into
+  `reconciliation_service._patch_report_cell`** (currently still passes
+  `participant.email` directly — see Phase 2 notes above) and **produce a
+  real slimmed `Company_Layout_Template.xlsx`** by running
+  `slim_template()` against the actual master file once, as part of
+  cutover — every test so far has run it against a throwaway copy on
+  purpose, so this has never yet touched the real file.
+- Phase 4's beta page needs its own slim template + a way to seed
+  `AttendanceRecord`/`ReportingCycleParticipant` data in the sandbox
+  realistically enough to click through generate → add a second
+  technology → regenerate, end to end.

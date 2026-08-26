@@ -1,0 +1,505 @@
+"""
+=========================================================
+Learning Report Automation
+
+Module:
+    snapshot_report.py
+
+Purpose:
+    Generation and Regenerate, rebuilt on top of a reporting
+    cycle's frozen ReportingCycleParticipant snapshot instead of
+    Company_Layout_Template.xlsx's pre-baked participant rows.
+    See ROSTER_SNAPSHOTS.md Phases 2 and 3.
+
+    Deliberately NOT wired into the live main.py/write_path
+    pipeline yet - same reasoning as lr/db/roster_snapshot.py:
+    this is proven against the sandbox first (see
+    tests/test_snapshot_report.py), never against production,
+    until Phase 5 cutover. Nothing here touches
+    data/master/Company_Layout_Template.xlsx or data/output/*
+    directly; callers choose the paths, and every test in this
+    feature points them at throwaway locations.
+
+    generate_from_snapshot() reuses
+    LearningReport.apply_attendance_updates() completely
+    unchanged - the same per-technology dataframe-driven update
+    logic the live pipeline already uses - so the only new
+    behavior here is WHERE a worksheet's roster rows come from,
+    never how attendance values get decided or written.
+
+    regenerate_cycle() is a different shape by necessity: it has
+    no dataframes to work from (no original files are read), so
+    it writes directly from stored AttendanceRecord rows instead
+    of going through the lookup-table/dataframe machinery that
+    only exists to serve a fresh file's data - see its own
+    docstring.
+
+Version:
+    v1.0.0
+
+Author:
+    Krishna Sharma
+=========================================================
+"""
+
+from copy import copy
+from pathlib import Path
+from shutil import copy2
+
+from openpyxl import load_workbook
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from lr.core.logger import Logger
+from lr.db.models import (
+    AttendanceRecord,
+    Company,
+    ReportingCycleParticipant,
+    Technology,
+)
+from lr.db.roster_snapshot import capture_snapshot
+from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
+from lr.exporters.learning_report import LearningReport
+from lr.reports.company_report import CompanyReport
+
+# The row immediately under the header - kept blank as a style
+# scaffold when a sheet is slimmed (see slim_template()), and
+# reused as the FIRST participant's row when roster rows are
+# written (see write_roster_rows()). Never itself a data row in
+# the master template.
+_SCAFFOLD_ROW = 2
+
+
+def slim_template(source_path, dest_path) -> None:
+    """
+    Writes a layout-only copy of a company-layout workbook to
+    dest_path: every sheet's existing participant rows are
+    removed except the first, which is kept (blanked, styling
+    intact) purely as a formatting scaffold for
+    write_roster_rows() to copy from later. Header row, Grand
+    Total row, and anything after it (e.g. the disclaimer row)
+    are untouched.
+
+    NEVER modifies source_path - copies first, edits the copy.
+    Safe to point dest_path anywhere; the real
+    Company_Layout_Template.xlsx is only ever a valid source_path
+    here, never a dest_path, until Phase 5 cutover deliberately
+    makes it one.
+    """
+
+    source_path = Path(source_path)
+    dest_path = Path(dest_path)
+
+    copy2(source_path, dest_path)
+
+    workbook = load_workbook(dest_path)
+
+    for worksheet in workbook.worksheets:
+
+        if not CompanyReport.is_valid_company_sheet(worksheet):
+            continue
+
+        grand_total_row = CompanyReport.find_grand_total_row(worksheet)
+
+        if grand_total_row is None or grand_total_row <= _SCAFFOLD_ROW:
+            # No data rows to slim down - already layout-only, or an
+            # unexpected shape this function isn't meant to touch.
+            continue
+
+        if grand_total_row > _SCAFFOLD_ROW + 1:
+            worksheet.delete_rows(
+                _SCAFFOLD_ROW + 1, grand_total_row - _SCAFFOLD_ROW - 1
+            )
+
+        for column in range(1, worksheet.max_column + 1):
+            worksheet.cell(row=_SCAFFOLD_ROW, column=column).value = None
+
+    workbook.save(dest_path)
+
+    Logger.success(f"Slimmed layout template written to {dest_path.name}")
+
+
+def _copy_row_style(worksheet, source_row: int, dest_row: int) -> None:
+
+    for column in range(1, worksheet.max_column + 1):
+
+        source_cell = worksheet.cell(row=source_row, column=column)
+        dest_cell = worksheet.cell(row=dest_row, column=column)
+
+        dest_cell.font = copy(source_cell.font)
+        dest_cell.fill = copy(source_cell.fill)
+        dest_cell.border = copy(source_cell.border)
+        dest_cell.alignment = copy(source_cell.alignment)
+        dest_cell.number_format = source_cell.number_format
+
+
+def write_roster_rows(worksheet, participants: list) -> None:
+    """
+    Writes one row per participant (each needs .name, .email,
+    .company_name, .program_phase - a ReportingCycleParticipant
+    satisfies this) into a slimmed worksheet's scaffold row plus
+    as many freshly-inserted, identically-styled rows as needed,
+    all placed before the Grand Total row.
+
+    Idempotent, same as capture_snapshot(): if this worksheet
+    already has participant rows (i.e. get_participant_rows()
+    returns anything), this is a no-op - roster rows are written
+    once per cycle's worksheet, exactly like the snapshot itself
+    is captured once per cycle. participants=[] is also a no-op;
+    the scaffold row simply stays blank, which
+    CompanyReport.calculate_totals() already handles correctly
+    (it returns early when there are no participant rows).
+    """
+
+    column_map = CompanyReport.get_column_mapping(worksheet)
+
+    if CompanyReport.get_participant_rows(worksheet, column_map):
+        return
+
+    if not participants:
+        return
+
+    grand_total_row = CompanyReport.find_grand_total_row(worksheet)
+
+    if grand_total_row is None:
+        raise ValueError(
+            f"No Grand Total row found on worksheet '{worksheet.title}' - "
+            f"can't safely place roster rows above it."
+        )
+
+    extra_rows_needed = len(participants) - 1
+
+    if extra_rows_needed > 0:
+
+        worksheet.insert_rows(_SCAFFOLD_ROW + 1, amount=extra_rows_needed)
+
+        for offset in range(extra_rows_needed):
+            _copy_row_style(
+                worksheet, _SCAFFOLD_ROW, _SCAFFOLD_ROW + 1 + offset
+            )
+
+    sno_column = column_map["sno"]
+    name_column = column_map["full name"]
+    email_column = column_map["email id"]
+    org_column = column_map["organization name"]
+    phase_column = column_map["program phase"]
+
+    ordered = sorted(participants, key=lambda p: p.name)
+
+    for index, participant in enumerate(ordered):
+
+        row_number = _SCAFFOLD_ROW + index
+
+        worksheet.cell(row=row_number, column=sno_column).value = index + 1
+        worksheet.cell(row=row_number, column=name_column).value = (
+            participant.name
+        )
+        worksheet.cell(row=row_number, column=email_column).value = (
+            participant.email
+        )
+        worksheet.cell(row=row_number, column=org_column).value = (
+            participant.company_name
+        )
+        worksheet.cell(row=row_number, column=phase_column).value = (
+            participant.program_phase
+        )
+
+
+def _worksheet_names_by_company_id(session: Session) -> dict:
+
+    return {
+        company.id: company.worksheet_name
+        for company in session.execute(select(Company)).scalars()
+    }
+
+
+def _write_snapshot_roster(
+    workbook, session: Session, snapshot_rows: list
+) -> None:
+    """
+    Groups a cycle's snapshot rows by worksheet and writes each
+    group in, worksheet by worksheet. Shared by
+    generate_from_snapshot() and regenerate_cycle().
+    """
+
+    worksheet_names = _worksheet_names_by_company_id(session)
+
+    by_worksheet: dict[str, list] = {}
+
+    for row in snapshot_rows:
+
+        sheet_name = worksheet_names.get(row.company_id)
+
+        if sheet_name is None or sheet_name not in workbook.sheetnames:
+            continue
+
+        by_worksheet.setdefault(sheet_name, []).append(row)
+
+    for sheet_name, rows in by_worksheet.items():
+        write_roster_rows(workbook[sheet_name], rows)
+
+
+def generate_from_snapshot(
+    session: Session,
+    reporting_cycle_id: int,
+    slim_template_path,
+    output_path,
+    final_attendance_df,
+    review_candidates_df,
+    ignored_df,
+    suggestions_df,
+    technology,
+):
+    """
+    LearningReport.generate()'s roster-snapshot counterpart:
+    identical accumulate-across-runs behavior (the template is
+    only copied the first time output_path doesn't exist yet;
+    later calls open and add to it), and identical attendance-
+    writing behavior (apply_attendance_updates(), completely
+    unchanged). The only difference is where a worksheet's roster
+    rows come from - the cycle's frozen snapshot, written once,
+    rather than rows already baked into the template.
+    """
+
+    capture_snapshot(session, reporting_cycle_id)
+
+    snapshot_rows = session.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id
+        )
+    ).scalars().all()
+
+    output_path = Path(output_path)
+
+    try:
+
+        if output_path.exists():
+
+            Logger.info(
+                f"Existing report found - adding to {output_path.name}"
+            )
+
+        else:
+
+            copy2(slim_template_path, output_path)
+
+        workbook = load_workbook(output_path)
+
+    except PermissionError:
+
+        raise PermissionError(
+            f"Cannot open '{output_path.name}' - it looks like the "
+            f"file is open in Excel (or another program). Please "
+            f"close it and run this again."
+        )
+
+    _write_snapshot_roster(workbook, session, snapshot_rows)
+
+    processed_companies, skipped_companies = (
+        LearningReport.apply_attendance_updates(
+            workbook,
+            final_attendance_df,
+            review_candidates_df,
+            ignored_df,
+            suggestions_df,
+            technology,
+        )
+    )
+
+    try:
+
+        workbook.save(output_path)
+
+    except PermissionError:
+
+        raise PermissionError(
+            f"Cannot save '{output_path.name}' - it looks like the "
+            f"file is open in Excel (or another program). Please "
+            f"close it and run this again."
+        )
+
+    Logger.info(f"Processed companies ({len(processed_companies)}):")
+    for company, sheet_name in processed_companies:
+        Logger.info(f"  - {company} -> {sheet_name}")
+
+    Logger.warning(f"Skipped companies ({len(skipped_companies)}):")
+    for company, reason in skipped_companies:
+        Logger.warning(f"  - {company}: {reason}")
+
+    return processed_companies, skipped_companies
+
+
+def regenerate_cycle(
+    session: Session,
+    reporting_cycle_id: int,
+    slim_template_path,
+    output_path,
+) -> dict:
+    """
+    Rebuilds a cycle's ENTIRE workbook from scratch, using only
+    its frozen ReportingCycleParticipant snapshot and every
+    AttendanceRecord already stored for it - no original
+    Zoom/LMS files needed or read.
+
+    Requires the cycle to already have a snapshot. Deliberately
+    does NOT call capture_snapshot() itself: a cycle with zero
+    snapshot rows is either mid-processing (its first file just
+    hasn't gone through generate_from_snapshot() yet - capturing
+    here would race that) or, more importantly, one of the
+    grandfathered pre-feature cycles (June/July/August 2026) that
+    must never get a retroactive snapshot at all (see
+    ROSTER_SNAPSHOTS.md ground rule 5). Raises rather than
+    silently doing the wrong thing in either case.
+
+    Always overwrites output_path from a fresh copy of
+    slim_template_path - unlike generate_from_snapshot() (and
+    today's generate()), which only replaces the template on a
+    cycle's very first file. Regenerate is the one place a full
+    rebuild is actually intended, so it doesn't try to detect an
+    existing file and add to it.
+
+    Writes attendance directly from AttendanceRecord fields
+    (raw_minutes, status, is_corrected) rather than going through
+    apply_attendance_updates()'s dataframe/lookup machinery - that
+    machinery exists to turn a freshly-parsed file into those same
+    three decisions, which regeneration doesn't need to redo since
+    the decisions are already sitting in the database. Still
+    reuses CompanyReport.apply_cap() and .calculate_totals()
+    unchanged, so the cap rule and the totals formulas are the
+    exact same code the live pipeline uses.
+    """
+
+    snapshot_rows = session.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id
+        )
+    ).scalars().all()
+
+    if not snapshot_rows:
+
+        raise ValueError(
+            f"Reporting cycle {reporting_cycle_id} has no roster snapshot - "
+            f"Regenerate is only available for cycles processed after the "
+            f"roster-snapshot feature shipped (see ROSTER_SNAPSHOTS.md "
+            f"ground rule 5)."
+        )
+
+    output_path = Path(output_path)
+
+    try:
+        copy2(slim_template_path, output_path)
+        workbook = load_workbook(output_path)
+    except PermissionError:
+        raise PermissionError(
+            f"Cannot write '{output_path.name}' - it looks like the "
+            f"file is open in Excel (or another program). Please "
+            f"close it and run this again."
+        )
+
+    _write_snapshot_roster(workbook, session, snapshot_rows)
+
+    email_by_participant_id = {
+        row.participant_id: row.email for row in snapshot_rows
+    }
+    worksheet_by_participant_id = {
+        row.participant_id: _worksheet_names_by_company_id(session).get(
+            row.company_id
+        )
+        for row in snapshot_rows
+    }
+
+    records = session.execute(
+        select(AttendanceRecord, Technology)
+        .join(Technology, AttendanceRecord.technology_id == Technology.id)
+        .where(AttendanceRecord.reporting_cycle_id == reporting_cycle_id)
+    ).all()
+
+    touched_worksheets = set()
+    skipped_records = 0
+
+    # Cached per worksheet so repeated lookups across many records
+    # don't re-scan the same sheet's header/rows every time.
+    column_map_cache: dict[str, dict] = {}
+    participant_rows_cache: dict[str, dict] = {}
+
+    for record, technology in records:
+
+        sheet_name = worksheet_by_participant_id.get(record.participant_id)
+        email = email_by_participant_id.get(record.participant_id)
+
+        if sheet_name is None or email is None or sheet_name not in workbook.sheetnames:
+            # Participant isn't in this cycle's snapshot - a SPOC
+            # (excluded from every snapshot on purpose) or someone
+            # who dropped out before this cycle was captured.
+            skipped_records += 1
+            continue
+
+        worksheet = workbook[sheet_name]
+
+        if sheet_name not in column_map_cache:
+            column_map_cache[sheet_name] = CompanyReport.get_column_mapping(
+                worksheet
+            )
+            participant_rows_cache[sheet_name] = (
+                CompanyReport.get_participant_rows(
+                    worksheet, column_map_cache[sheet_name]
+                )
+            )
+
+        column_map = column_map_cache[sheet_name]
+        participant_rows = participant_rows_cache[sheet_name]
+
+        row_number = participant_rows.get(email.strip().lower())
+
+        if row_number is None:
+            skipped_records += 1
+            continue
+
+        technology_column = CompanyReport.find_technology_column(
+            column_map, technology.name
+        )
+
+        if technology_column is None:
+            skipped_records += 1
+            continue
+
+        cell = worksheet.cell(row=row_number, column=technology_column)
+
+        if record.status in ("Ignored", "Review"):
+            cell.value = record.status
+        else:
+            cell.value = CompanyReport.apply_cap(
+                record.raw_minutes, technology.max_minutes
+            )
+
+        if record.is_corrected:
+            cell.fill = CORRECTED_FILL
+        elif record.status == "Review":
+            cell.fill = REVIEW_FILL
+
+        touched_worksheets.add(sheet_name)
+
+    for sheet_name in touched_worksheets:
+        CompanyReport.calculate_totals(workbook[sheet_name])
+
+    try:
+        workbook.save(output_path)
+    except PermissionError:
+        raise PermissionError(
+            f"Cannot save '{output_path.name}' - it looks like the "
+            f"file is open in Excel (or another program). Please "
+            f"close it and run this again."
+        )
+
+    summary = {
+        "snapshot_participants": len(snapshot_rows),
+        "attendance_records_applied": len(records) - skipped_records,
+        "attendance_records_skipped": skipped_records,
+        "worksheets_touched": len(touched_worksheets),
+    }
+
+    Logger.success(
+        f"Regenerated reporting_cycle_id={reporting_cycle_id}: {summary}"
+    )
+
+    return summary

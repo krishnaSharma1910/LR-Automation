@@ -117,9 +117,76 @@ class LearningReport:
                 f"close it and run this again."
             )
 
+        processed_companies, skipped_companies = (
+            LearningReport.apply_attendance_updates(
+                workbook,
+                final_attendance_df,
+                review_candidates_df,
+                ignored_df,
+                suggestions_df,
+                technology,
+            )
+        )
+
         # --------------------------------------------------
-        # Prepare lookup tables
+        # Save workbook
         # --------------------------------------------------
+
+        try:
+
+            workbook.save(output_path)
+
+        except PermissionError:
+
+            raise PermissionError(
+                f"Cannot save '{output_path.name}' - it looks like the "
+                f"file is open in Excel (or another program). Please "
+                f"close it and run this again."
+            )
+
+        # --------------------------------------------------
+        # Summary report
+        # --------------------------------------------------
+
+        Logger.info(
+            f"Processed companies ({len(processed_companies)}):"
+        )
+
+        for company, sheet_name in processed_companies:
+            Logger.info(f"  - {company} -> {sheet_name}")
+
+        Logger.warning(
+            f"Skipped companies ({len(skipped_companies)}):"
+        )
+
+        for company, reason in skipped_companies:
+            Logger.warning(f"  - {company}: {reason}")
+
+    @staticmethod
+    def apply_attendance_updates(
+        workbook,
+        final_attendance_df,
+        review_candidates_df,
+        ignored_df,
+        suggestions_df,
+        technology,
+    ):
+        """
+        Writes one technology's attendance values into every
+        company worksheet the input file actually covers.
+        Extracted out of generate() so the roster-snapshot
+        generation path (lr/exporters/snapshot_report.py) can
+        reuse the EXACT same per-company update logic against a
+        workbook whose roster rows came from a
+        ReportingCycleParticipant snapshot instead of a
+        pre-baked template - see ROSTER_SNAPSHOTS.md Phase 2.
+        Behavior is unchanged from before this was pulled out;
+        generate() below still calls this the same way it always
+        computed this loop inline.
+
+        Returns (processed_companies, skipped_companies), the
+        same shape generate() has always logged from this loop.
+        """
 
         attendance_lookup = CompanyReport.build_attendance_lookup(
             final_attendance_df
@@ -136,10 +203,6 @@ class LearningReport:
         corrected_lookup = CompanyReport.build_corrected_lookup(
             suggestions_df
         )
-
-        # --------------------------------------------------
-        # Update each company worksheet
-        # --------------------------------------------------
 
         companies = final_attendance_df["company"].unique()
 
@@ -197,39 +260,7 @@ class LearningReport:
 
             processed_companies.append((company, sheet_name))
 
-        # --------------------------------------------------
-        # Save workbook
-        # --------------------------------------------------
-
-        try:
-
-            workbook.save(output_path)
-
-        except PermissionError:
-
-            raise PermissionError(
-                f"Cannot save '{output_path.name}' - it looks like the "
-                f"file is open in Excel (or another program). Please "
-                f"close it and run this again."
-            )
-
-        # --------------------------------------------------
-        # Summary report
-        # --------------------------------------------------
-
-        Logger.info(
-            f"Processed companies ({len(processed_companies)}):"
-        )
-
-        for company, sheet_name in processed_companies:
-            Logger.info(f"  - {company} -> {sheet_name}")
-
-        Logger.warning(
-            f"Skipped companies ({len(skipped_companies)}):"
-        )
-
-        for company, reason in skipped_companies:
-            Logger.warning(f"  - {company}: {reason}")
+        return processed_companies, skipped_companies
 
     @staticmethod
     def patch_participant_cell(
