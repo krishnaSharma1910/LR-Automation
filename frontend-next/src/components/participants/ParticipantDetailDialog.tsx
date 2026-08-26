@@ -1,7 +1,5 @@
 import { useState } from 'react'
-import { toast } from 'sonner'
 
-import { api } from '@/api/client'
 import type {
   AttendanceRecord,
   Page,
@@ -11,6 +9,7 @@ import type {
 import { useAuth } from '@/auth/auth-context'
 import { MinutesCell } from '@/components/MinutesCell'
 import { ActiveBadge, AttendanceStatusBadge } from '@/components/StatusBadge'
+import { DeactivateDialog } from '@/components/participants/DeactivateDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -31,6 +30,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useApi } from '@/hooks/useApi'
+import { useParticipantActivation } from '@/hooks/useParticipantActivation'
 import { formatDateTime } from '@/lib/format'
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -61,7 +61,7 @@ export function ParticipantDetailDialog({
   onChanged: () => void
 }) {
   const { email } = useAuth()
-  const [busy, setBusy] = useState(false)
+  const [confirmingDeactivate, setConfirmingDeactivate] = useState(false)
 
   const id = participant?.id ?? null
 
@@ -72,139 +72,140 @@ export function ParticipantDetailDialog({
     id ? `/participants/${id}/audit-log?page=1&page_size=10` : null,
   )
 
-  async function toggleActive() {
+  const { busy, reactivate, deactivate } = useParticipantActivation(email, () => {
+    onChanged()
+    onClose()
+  })
+
+  function confirmDeactivate(reason: string | null) {
     if (!participant) return
-
-    const action = participant.is_active ? 'deactivate' : 'reactivate'
-    setBusy(true)
-
-    try {
-      // changed_by is recorded in the audit log, so it has to be
-      // the person who actually clicked - not a generic "api".
-      await api(
-        `/participants/${participant.id}/${action}?changed_by=${encodeURIComponent(email ?? 'api')}`,
-        { method: 'POST' },
-      )
-      toast.success(`${participant.name} ${action}d`)
-      onChanged()
-      onClose()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : `Could not ${action}`)
-    } finally {
-      setBusy(false)
-    }
+    setConfirmingDeactivate(false)
+    void deactivate([participant], reason)
   }
 
   return (
-    <Dialog open={participant !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-2xl">
-        {participant && (
-          <>
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                {participant.name}
-                {participant.is_spoc && <Badge variant="secondary">SPOC</Badge>}
-              </DialogTitle>
-              <DialogDescription>{participant.email}</DialogDescription>
-            </DialogHeader>
+    <>
+      <Dialog open={participant !== null} onOpenChange={(open) => !open && onClose()}>
+        <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-2xl">
+          {participant && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  {participant.name}
+                  {participant.is_spoc && <Badge variant="secondary">SPOC</Badge>}
+                </DialogTitle>
+                <DialogDescription>{participant.email}</DialogDescription>
+              </DialogHeader>
 
-            <div className="divide-border divide-y">
-              <Field label="Company">{participant.company_name}</Field>
-              <Field label="Program phase">
-                {participant.program_phase ?? '—'}
-              </Field>
-              <Field label="SPOC">
-                {participant.is_spoc ? 'Yes — excluded from tallies' : 'No'}
-              </Field>
-              <Field label="Status">
-                <ActiveBadge active={participant.is_active} />
-              </Field>
-            </div>
+              <div className="divide-border divide-y">
+                <Field label="Company">{participant.company_name}</Field>
+                <Field label="Program phase">
+                  {participant.program_phase ?? '—'}
+                </Field>
+                <Field label="SPOC">
+                  {participant.is_spoc ? 'Yes — excluded from tallies' : 'No'}
+                </Field>
+                <Field label="Status">
+                  <ActiveBadge active={participant.is_active} />
+                </Field>
+              </div>
 
-            <Separator />
+              <Separator />
 
-            <section>
-              <SectionTitle>Recent attendance</SectionTitle>
-              {attendance.data?.items.length ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Technology</TableHead>
-                      <TableHead>Cycle</TableHead>
-                      <TableHead>Minutes</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {attendance.data.items.map((record) => (
-                      <TableRow key={record.id}>
-                        <TableCell>{record.technology_name}</TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {record.month} {record.year}
-                        </TableCell>
-                        <TableCell>
-                          <MinutesCell record={record} />
-                        </TableCell>
-                        <TableCell>
-                          <AttendanceStatusBadge status={record.status} />
-                        </TableCell>
+              <section>
+                <SectionTitle>Recent attendance</SectionTitle>
+                {attendance.data?.items.length ? (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Technology</TableHead>
+                        <TableHead>Cycle</TableHead>
+                        <TableHead>Minutes</TableHead>
+                        <TableHead>Status</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              ) : (
-                <p className="text-muted-foreground py-3 text-[13px]">
-                  {attendance.loading ? 'Loading…' : 'No attendance yet'}
-                </p>
-              )}
-            </section>
+                    </TableHeader>
+                    <TableBody>
+                      {attendance.data.items.map((record) => (
+                        <TableRow key={record.id}>
+                          <TableCell>{record.technology_name}</TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {record.month} {record.year}
+                          </TableCell>
+                          <TableCell>
+                            <MinutesCell record={record} />
+                          </TableCell>
+                          <TableCell>
+                            <AttendanceStatusBadge status={record.status} />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                ) : (
+                  <p className="text-muted-foreground py-3 text-[13px]">
+                    {attendance.loading ? 'Loading…' : 'No attendance yet'}
+                  </p>
+                )}
+              </section>
 
-            <Separator />
+              <Separator />
 
-            <section>
-              <SectionTitle>Change history</SectionTitle>
-              {audit.data?.items.length ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Field</TableHead>
-                      <TableHead>Change</TableHead>
-                      <TableHead>When</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {audit.data.items.map((entry) => (
-                      <TableRow key={entry.id}>
-                        <TableCell>{entry.field}</TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {entry.old_value ?? '—'} → {entry.new_value ?? '—'}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground whitespace-nowrap">
-                          {formatDateTime(entry.changed_at)}
-                        </TableCell>
+              <section>
+                <SectionTitle>Change history</SectionTitle>
+                {audit.data?.items.length ? (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Field</TableHead>
+                        <TableHead>Change</TableHead>
+                        <TableHead>When</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              ) : (
-                <p className="text-muted-foreground py-3 text-[13px]">
-                  {audit.loading ? 'Loading…' : 'No history'}
-                </p>
-              )}
-            </section>
+                    </TableHeader>
+                    <TableBody>
+                      {audit.data.items.map((entry) => (
+                        <TableRow key={entry.id}>
+                          <TableCell>{entry.field}</TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {entry.old_value ?? '—'} → {entry.new_value ?? '—'}
+                          </TableCell>
+                          <TableCell className="text-muted-foreground whitespace-nowrap">
+                            {formatDateTime(entry.changed_at)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                ) : (
+                  <p className="text-muted-foreground py-3 text-[13px]">
+                    {audit.loading ? 'Loading…' : 'No history'}
+                  </p>
+                )}
+              </section>
 
-            <DialogFooter>
-              <Button
-                variant={participant.is_active ? 'destructive' : 'outline'}
-                onClick={toggleActive}
-                disabled={busy}
-              >
-                {participant.is_active ? 'Deactivate' : 'Reactivate'}
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+              <DialogFooter>
+                <Button
+                  variant={participant.is_active ? 'destructive' : 'outline'}
+                  onClick={() =>
+                    participant.is_active
+                      ? setConfirmingDeactivate(true)
+                      : void reactivate([participant])
+                  }
+                  disabled={busy}
+                >
+                  {participant.is_active ? 'Deactivate' : 'Reactivate'}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <DeactivateDialog
+        participants={confirmingDeactivate && participant ? [participant] : []}
+        busy={busy}
+        onClose={() => setConfirmingDeactivate(false)}
+        onConfirm={confirmDeactivate}
+      />
+    </>
   )
 }
