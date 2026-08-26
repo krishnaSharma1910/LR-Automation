@@ -28,10 +28,10 @@ const API_PREFIXES = [
 
 // https://vite.dev/config/
 export default defineConfig({
-  // The build is mounted at /next while the old frontend still owns
-  // "/". Without this, asset URLs would be absolute from the root and
-  // 404 behind the mount. At cutover (Phase 7) this becomes "/".
-  base: '/next/',
+  // Cutover (Phase 7): the app now owns "/" directly, so assets
+  // resolve from the root rather than behind the temporary /next
+  // mount used while both frontends ran side by side.
+  base: '/',
 
   plugins: [react(), tailwindcss()],
 

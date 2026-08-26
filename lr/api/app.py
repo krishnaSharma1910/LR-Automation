@@ -10,9 +10,9 @@ Purpose:
     behind PostgreSQL/SQLite (whichever DATABASE_URL points at
     - see lr/db/session.py), sitting in front of it rather than
     letting a future frontend touch the database directly. Also
-    serves the frontend (frontend/) as static files from this
-    same app/origin, so there's no separate server and no CORS
-    complexity for local use.
+    serves the frontend (frontend-next/dist/) as static files
+    from this same app/origin, so there's no separate server and
+    no CORS complexity for local use.
 
     Run locally with:
         uvicorn lr.api.app:app --reload
@@ -29,7 +29,6 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from config.settings import ROOT_DIR
@@ -46,16 +45,15 @@ from lr.api.routers import (
     analytics,
 )
 
-FRONTEND_DIR = ROOT_DIR / "frontend"
-
-# The React rebuild, served alongside the current frontend rather
-# than replacing it, so both can run side by side until the new one
-# reaches parity (see REACT_MIGRATION.md). This is a build artefact:
-# it only exists after `npm run build` in frontend-next/, and the
-# mount is skipped when it doesn't. At cutover this takes over "/"
-# and the temporary path goes away.
-NEXT_FRONTEND_DIR = ROOT_DIR / "frontend-next" / "dist"
-NEXT_FRONTEND_PATH = "/next"
+# The React app (frontend-next/), built by `npm run build`. This is
+# a build artefact - it only exists once that has been run - so the
+# mount below is skipped when it hasn't, and the backend still
+# starts on a machine that has never built the frontend.
+#
+# Ran alongside the previous vanilla frontend at a temporary /next
+# path through the React migration (see REACT_MIGRATION.md); that
+# frontend is gone and this now owns "/" outright.
+FRONTEND_DIR = ROOT_DIR / "frontend-next" / "dist"
 
 
 def create_app() -> FastAPI:
@@ -100,23 +98,6 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["health"])
     def health():
         return {"status": "ok"}
-
-    # Must come before the "/" mount below, which is a catch-all -
-    # routes are matched in registration order, so anything mounted
-    # after it would never be reached.
-    if NEXT_FRONTEND_DIR.is_dir():
-
-        # A mount only serves paths *below* it, so the bare "/next"
-        # someone actually types into the address bar would 404.
-        @app.get(NEXT_FRONTEND_PATH, include_in_schema=False)
-        def next_frontend_root():
-            return RedirectResponse(f"{NEXT_FRONTEND_PATH}/")
-
-        app.mount(
-            NEXT_FRONTEND_PATH,
-            StaticFiles(directory=NEXT_FRONTEND_DIR, html=True),
-            name="frontend_next",
-        )
 
     # Registered after every API route above, so a request only
     # falls through to serving frontend files when nothing more

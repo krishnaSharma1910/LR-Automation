@@ -4,8 +4,8 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 6 complete — all eight pages migrated. Phase 7 (cutover) not
-started; the old frontend still serves `/` and remains the one in use.
+**Status:** Migration complete. The React app serves `/` directly; the old
+vanilla frontend is deleted from the working tree (still in git history).
 
 ---
 
@@ -309,14 +309,37 @@ and the alternate footer both work), and the 3/6/12-month trend windows (only
 three cycles exist — with twelve, the windows slice correctly to the most
 recent 3 and 6).
 
-### Phase 7 — Cutover
-- [ ] Full parity pass against the checklist below
-- [ ] Verify in light **and** dark, all three accents
-- [ ] Set Vite `base` back to `"/"`
-- [ ] Point FastAPI's `/` mount at the new build; remove the `/next` mount and
-      the `next_frontend_root` redirect
-- [ ] Delete `frontend/` (it is in git history if needed)
-- [ ] Update README / deploy notes with the build step
+### Phase 7 — Cutover ✅
+- [x] Full parity pass against the checklist below
+- [x] Verified in light **and** dark, all three accents (six combinations,
+      all eight routes each, zero console errors)
+- [x] Vite `base` set back to `"/"`
+- [x] FastAPI's `/` mount points at `frontend-next/dist`; the `/next` mount
+      and its redirect are removed
+- [x] `frontend/` deleted (present in git history before this commit)
+- [x] `frontend-next/README.md` rewritten for the post-cutover world
+
+Additional checks beyond the checklist, because this was the point of no
+return for the live app (not for history — `frontend/` remains recoverable
+with `git checkout <commit before deletion> -- frontend/`):
+
+- **Logout**, clicked for real: clears the token, clears `localStorage`,
+  returns to `/login`.
+- **Session persists across a hard reload** — same route, still signed in.
+- **`prefers-reduced-motion: reduce`** collapses animation duration to ~0, as
+  the stylesheet's blanket override intends.
+- **A 390×844 viewport produces no horizontal scroll** on the dashboard or on
+  Attendance, the widest table in the app.
+- **The "corrected" badge was checked against a real corrected record**
+  (11 exist in the live data), not a stub.
+- **A real authenticated download was repeated at the new `/` mount** after
+  the cutover — not just re-run from `/next` — confirming the blob path
+  survived the mount change: the file landed and matched the source exactly.
+
+The migration's actual outcome, restated: eight pages, zero backend changes,
+57 tests untouched throughout. Every domain rule enumerated below survived
+the rewrite, most of them caught and fixed via real browser testing rather
+than being taken on faith from the type checker.
 
 ---
 
@@ -485,6 +508,7 @@ cannot be a plain `<a href>`. Fetch as a blob and trigger the download.
 
 ## Rollback
 
-Until Phase 7, rollback is free: the old frontend is still mounted at `/` and
-untouched. After Phase 7, `git revert` the cutover commit — `frontend/` remains
-in history.
+The cutover is `git revert`-able: reverting that commit restores `frontend/`
+and the dual `/` + `/next` mount in `lr/api/app.py`, exactly as they were
+through phases 1-6. No backend or database change is bundled into it, so
+there is nothing else to unwind.
