@@ -4,7 +4,7 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 4 complete. Phase 5 not started.
+**Status:** Phase 5 complete. Phase 6 not started.
 
 ---
 
@@ -221,11 +221,51 @@ is refused client-side with zero requests sent. Confirmed afterwards that the
 roster was unchanged — 714 participants, none deactivated, no test row left
 behind.
 
-### Phase 5 — Reconciliation (most complex — budget accordingly)
-- [ ] Pending / approved / rejected views driven by `review_status`
-- [ ] Approve (with the resolved-count + Excel-warning response)
-- [ ] Reject, reset-to-pending
-- [ ] Per-row ⋮ menu, assign-to-participant search modal
+### Phase 5 — Reconciliation ✅
+- [x] Pending / approved / rejected views driven by `review_status`
+- [x] Approve (with the resolved-count + Excel-warning response)
+- [x] Reject (with optional reason), reset-to-pending
+- [x] Per-row ⋮ menu, assign-to-participant search modal
+- [x] Filters held in the URL, so the queue is linkable
+
+How the domain rules are expressed in the UI:
+
+- **Approve reports which half succeeded.** The Excel patch is best effort: a
+  locked file returns a warning while the database is already correct. A clean
+  approve says "Approved — N attendance records updated"; a warned one says
+  "Approved — but the report file was not updated" and names the file. Telling
+  the user only "failed" would be wrong, and telling them only "approved"
+  would hide a stale workbook.
+- **Reset warns before it acts, not after.** Resetting an approved row does not
+  undo the attendance record or the patched cell. The confirm dialog says so up
+  front, and the server's own warning is surfaced afterwards as well.
+- **Reject is a decision, so it asks for a reason** (optional). Six months on,
+  "external speaker" is the difference between a decision and a mystery.
+- **An approved or rejected row offers only Reset** — never approve or reject
+  directly, matching the backend's 409 on those transitions.
+- **A pending row with no candidate has no Approve button.** There is nothing
+  to approve; assigning a participant by hand is the path.
+- **Assign searches the whole roster**, not just suggestions — the reason a row
+  is in the queue is usually that automatic matching failed.
+
+Verified against live data: all three tabs match the API exactly (335 pending,
+3 approved, 2 rejected), the column heading adapts per tab, and both deep links
+resolve correctly — `?classification=Needs Review` → 14, `?has_suggestion=true`
+→ 11.
+
+**Every write was verified without performing it.** Approving is the most
+destructive action in the app — it writes a mapping, backfills attendance rows,
+and patches cells in a workbook on disk — so all three writes were intercepted
+and answered with canned responses, deliberately including the two cases a
+happy-path test would miss: an approve that could not patch the workbook, and a
+reset of an approved row. Request shapes, both toast variants, and both dialogs
+were confirmed. Afterwards the database was checked unchanged (335/3/2, 11
+mappings, 21,006 attendance rows) and no workbook had been modified.
+
+Testing note: the row ⋮ menu appeared broken under automation until the
+headless viewport was widened. Radix opens menus on `pointerdown`, and at the
+default 800×600 the rightmost action column sits outside the viewport, so
+coordinate-based clicks miss it. That was the harness, not the app.
 
 ### Phase 6 — Dashboard + Analytics
 - [ ] Dashboard: stat cards, recent batch runs, needs-review panel

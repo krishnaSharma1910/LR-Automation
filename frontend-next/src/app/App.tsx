@@ -11,6 +11,7 @@ import CompaniesPage from '@/pages/CompaniesPage'
 import LoginPage from '@/pages/LoginPage'
 import ParticipantsPage from '@/pages/ParticipantsPage'
 import { PlaceholderPage } from '@/pages/PlaceholderPage'
+import ReconciliationPage from '@/pages/ReconciliationPage'
 import ReportsPage from '@/pages/ReportsPage'
 import UploadPage from '@/pages/UploadPage'
 import { VIEWS, type ViewId } from './routes'
@@ -24,6 +25,7 @@ const MIGRATED: Partial<Record<ViewId, ComponentType>> = {
   participants: ParticipantsPage,
   companies: CompaniesPage,
   attendance: AttendancePage,
+  reconciliation: ReconciliationPage,
   upload: UploadPage,
   reports: ReportsPage,
 }
