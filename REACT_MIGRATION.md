@@ -4,7 +4,8 @@ Living document. Tick boxes as phases complete. Written to survive
 context loss between sessions — if you are picking this up cold,
 read "Ground rules" and "Domain rules that must not be lost" first.
 
-**Status:** Phase 5 complete. Phase 6 not started.
+**Status:** Phase 6 complete — all eight pages migrated. Phase 7 (cutover) not
+started; the old frontend still serves `/` and remains the one in use.
 
 ---
 
@@ -267,12 +268,46 @@ headless viewport was widened. Radix opens menus on `pointerdown`, and at the
 default 800×600 the rightmost action column sits outside the viewport, so
 coordinate-based clicks miss it. That was the harness, not the app.
 
-### Phase 6 — Dashboard + Analytics
-- [ ] Dashboard: stat cards, recent batch runs, needs-review panel
-- [ ] Analytics: participants-by-company donut, company engagement rings,
-      technology column chart, cycle trend, participation radar, leaderboard
-- [ ] Cycle filters on technology + company charts; range filter on trend
-- [ ] Tooltips on all charts
+### Phase 6 — Dashboard + Analytics ✅
+- [x] Dashboard: stat cards, recent batch runs, needs-review panel
+- [x] Analytics: four stat cards, participants-by-company donut, technology
+      column chart, company engagement bars, cycle trend, participation radar,
+      top-participants leaderboard
+- [x] Cycle filters on technology + company charts; 3/6/12-month range on trend
+- [x] Tooltips on all charts (Recharts + JSX, so values escape automatically)
+- [x] Placeholder page deleted — `PAGES` is now a total `Record<ViewId, ...>`,
+      so adding a view without a component is a type error
+
+Notes:
+
+- **Recharts is code-split.** It is the largest dependency by far and only
+  Analytics uses it. Lazily loading that one route keeps it out of the initial
+  download: 154 kB gzip for the app, plus a 121 kB chunk on first visit to
+  Analytics.
+- **"View all" cannot disagree with its own count.** The dashboard's count and
+  its link are built from one shared query string, which is what the old build
+  got wrong — the card said one thing and the page you landed on showed another.
+- **Exclusions live on the card, not in a footnote.** "691 active participants"
+  and "691 excluding SPOCs" are different claims; the qualifier is part of the
+  stat. Same for the LMS card, which says "self-paced, not a session".
+- **Recharts 3 types tooltip content and formatters loosely.** `tooltipFor` and
+  `numberFormatter` in `chart-utils.ts` do the narrowing once so no chart casts.
+
+Verified against live data. Dashboard matches the API exactly (691 active
+non-SPOC, 25 companies, 14 needing review), and "View all 14" lands on a queue
+showing exactly 14. Analytics stat cards match too, and **LMS appears only as
+its own card, never in the technology chart**.
+
+The stable-column rule was tested on the hardest available case: August has
+only 2 of 9 technologies, and July returns its 8 in a *different* order from
+the canonical list. In both, all nine keep their canonical positions and the
+missing ones hold their slot at zero.
+
+Two paths real data cannot currently reach were verified with doctored
+payloads: small-sample flagging (no company presently qualifies — the faded bar
+and the alternate footer both work), and the 3/6/12-month trend windows (only
+three cycles exist — with twelve, the windows slice correctly to the most
+recent 3 and 6).
 
 ### Phase 7 — Cutover
 - [ ] Full parity pass against the checklist below

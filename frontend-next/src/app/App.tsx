@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react'
+import { Suspense, lazy, type ComponentType } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import { AuthProvider } from '@/auth/AuthProvider'
@@ -8,37 +8,37 @@ import { Toaster } from '@/components/ui/sonner'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import AttendancePage from '@/pages/AttendancePage'
 import CompaniesPage from '@/pages/CompaniesPage'
+import DashboardPage from '@/pages/DashboardPage'
 import LoginPage from '@/pages/LoginPage'
 import ParticipantsPage from '@/pages/ParticipantsPage'
-import { PlaceholderPage } from '@/pages/PlaceholderPage'
 import ReconciliationPage from '@/pages/ReconciliationPage'
 import ReportsPage from '@/pages/ReportsPage'
 import UploadPage from '@/pages/UploadPage'
 import { VIEWS, type ViewId } from './routes'
 
 /**
- * Pages that have been migrated. Anything not listed here still
- * renders a placeholder naming the phase that will build it, so
- * the nav stays complete and nothing looks broken.
+ * Analytics is the only page that uses Recharts, and Recharts is
+ * by far the largest dependency in the app - bundling it into the
+ * initial download would make every other page pay for a chart
+ * library it never renders. Split out, it loads on first visit to
+ * Analytics and is cached from then on.
  */
-const MIGRATED: Partial<Record<ViewId, ComponentType>> = {
+const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage'))
+
+/**
+ * Every view has a real page now, so this is a total record
+ * rather than a partial one - adding a ViewId without a component
+ * is a type error instead of a placeholder nobody notices.
+ */
+const PAGES: Record<ViewId, ComponentType> = {
+  dashboard: DashboardPage,
+  analytics: AnalyticsPage,
   participants: ParticipantsPage,
   companies: CompaniesPage,
   attendance: AttendancePage,
   reconciliation: ReconciliationPage,
   upload: UploadPage,
   reports: ReportsPage,
-}
-
-const PHASE_BY_VIEW: Record<ViewId, string> = {
-  dashboard: 'phase 6',
-  analytics: 'phase 6',
-  participants: 'phase 4',
-  companies: 'phase 4',
-  attendance: 'phase 4',
-  reconciliation: 'phase 5',
-  upload: 'phase 3',
-  reports: 'phase 3',
 }
 
 /**
@@ -74,22 +74,24 @@ export default function App() {
 
             <Route element={<RequireAuth />}>
               {VIEWS.map((view) => {
-                const Migrated = MIGRATED[view.id]
-
+                const Page = PAGES[view.id]
                 return (
                   <Route
                     key={view.id}
                     path={view.path}
                     element={
-                      Migrated ? (
-                        <Migrated />
-                      ) : (
-                        <PlaceholderPage
-                          title={view.title}
-                          phase={PHASE_BY_VIEW[view.id]}
-                          legacyHash={view.id}
-                        />
-                      )
+                      // Only the lazily loaded Analytics page ever
+                      // actually suspends; the rest resolve
+                      // immediately and never show this.
+                      <Suspense
+                        fallback={
+                          <p className="text-muted-foreground py-16 text-center text-[13px]">
+                            Loading…
+                          </p>
+                        }
+                      >
+                        <Page />
+                      </Suspense>
                     }
                   />
                 )

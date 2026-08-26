@@ -41,6 +41,13 @@ export type BatchUploadResult = Schemas['BatchUploadResultOut']
 export type FileProcessResult = Schemas['FileProcessResultOut']
 
 export type AnalyticsOverview = Schemas['AnalyticsOverviewOut']
+export type CycleRef = Schemas['CycleRef']
+export type CompanyShare = Schemas['CompanyShare']
+export type CompanyEngagement = Schemas['CompanyEngagement']
+export type CycleEngagement = Schemas['CycleEngagement']
+export type TechnologyMinutes = Schemas['TechnologyMinutes']
+export type TopParticipant = Schemas['TopParticipant']
+export type StatusCount = Schemas['StatusCount']
 
 /**
  * Every paginated list route returns this envelope. The generator
