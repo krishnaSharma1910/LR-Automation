@@ -1,0 +1,257 @@
+# Per-Cycle Roster Snapshots
+
+Living document. Written to survive context loss between sessions — if you
+are picking this up cold, read "Why", "Facts established", and "Decisions
+made" before touching any code. Tick boxes as phases complete.
+
+**Status:** Planning complete, Phase 0 not started.
+**Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
+`main` is untouched and stays deployable for the entire duration of this work.
+
+---
+
+## Why
+
+Today, participant roster membership for a report comes from
+`data/master/Company_Layout_Template.xlsx` — a hand-maintained file with one
+worksheet per company and one row per participant, baked in. Two things are
+wrong with that, both raised directly by the user:
+
+1. **The app is meant to be the primary way people get edited from now on**,
+   not Excel — that's the whole reason the dashboard exists. But right now,
+   nothing the app does (create a participant, deactivate one, change a
+   company) has any effect on that template. Someone still has to open Excel
+   and edit it by hand, every time, or new participants simply never appear
+   in a report.
+2. **There is no concept of "the roster as it stood in a given month."** The
+   template is one static file, reused for every cycle. If someone leaves in
+   August, and you regenerate July's report later, July's report is *wrong*
+   — it reflects today's roster, not July's. The user's own example: someone
+   present in June and July, gone by August, must still appear if July is
+   ever regenerated, and must never appear in August once they've left.
+
+A comment already in `lr/db/models.py` (near `ParticipantAuditLog`)
+anticipated exactly this and deliberately deferred it:
+
+> "ParticipantAuditLog is an append-only change log, not full temporal
+> versioning (e.g. SCD2). That's sufficient because the deliverable is a
+> frozen monthly snapshot - nothing today needs to regenerate a past month's
+> report using the roster exactly as it stood back then. Revisit this only
+> if that requirement shows up later."
+
+It showed up. This document is that revisit.
+
+## Ground rules
+
+1. **`main` does not change until Phase 5.** All work happens on
+   `feature/roster-snapshots`. `main` stays exactly as it is — the current
+   pipeline, the current frontend — deployable at every point.
+2. **New pipeline logic is proven against a sandboxed database first**, never
+   against production. `DATABASE_URL` already supports pointing at any
+   SQLite file (see `lr/db/session.py`), so a second, fully separate
+   database is nearly free to stand up — no reason to risk a real
+   `AttendanceRecord` or `ReportingCycle` while this is still being built.
+3. **The existing generation pipeline keeps working exactly as it does
+   today, for the entire duration of this work.** Uploading more files for
+   an existing cycle must keep adding to that cycle's file, not silently
+   rebuild it — this is a normal, frequent thing (a company's report can go
+   out mid-month on partial data, then get more data later in the month).
+4. **Once a cycle's roster snapshot is frozen, nothing may change it
+   automatically, ever** — not a participant edit, not a deactivation, not
+   a company change, not time passing. That is the entire point of this
+   feature. The only two ways a frozen cycle's *content* changes at all are
+   (a) reconciliation approving an already-matched person's attendance value
+   (unaffected by this work, see below), and (b) someone explicitly clicking
+   "Regenerate" on that specific cycle.
+5. **Old cycles are grandfathered.** June/July/August 2026 (already
+   generated before this feature exists) are never touched, never get a
+   retroactive snapshot, and stay exactly as they are — the physical files
+   already sitting in `data/output/` are their own historical record. This
+   feature applies to cycles processed from here forward.
+
+## Facts established (verified against the real codebase and real data,
+not assumed — re-verify if anything here seems to have drifted)
+
+- **There are three separate master files**, not one:
+  - `data/master/Participant_Master.xlsx` — flat list (Sno, Company, Name,
+    Email; 746 rows). Feeds `roster_sync.py: sync_participants()`, which
+    diffs it against the `Participant` table (Excel → DB, one direction).
+  - `data/master/Company_Layout_Template.xlsx` — one sheet per company
+    (25 sheets), one row per **non-SPOC** participant, technology columns
+    blank, ending in a `Grand Total` row and a disclaimer row. Copied fresh
+    as the starting point for a cycle's report **only the first time** that
+    cycle's output file doesn't yet exist (`learning_report.py:103`); once
+    it exists, later processing opens and adds to it rather than resetting.
+  - `data/master/Reconciliation_Master.xlsx` — known zoom-email → registered-
+    participant mappings, feeds `ReconciliationMapping` via `roster_sync`.
+- **Row-insertion into the layout template is safe**, because the code that
+  reads it already works by scanning, not fixed offsets:
+  - `CompanyReport.get_participant_rows()` scans column A/email column for
+    whatever rows exist.
+  - `CompanyReport.find_grand_total_row()` finds it **by searching for the
+    label**, not an offset.
+  - `CompanyReport.calculate_totals()` **recomputes the SUM formula ranges
+    from a fresh scan every time it runs** — insert a row above Grand Total
+    and the totals correctly extend to include it on the next call.
+- **`sync_companies()` sources companies from the `COMPANY_SHEET_MAPPING`
+  config**, never from Excel or the DB — so every company that exists in the
+  DB today is guaranteed to already have a mapped sheet name. A genuinely
+  *new* company (no existing sheet at all) cannot occur through today's UI.
+- **`AttendanceRecord` already stores everything needed to fully rebuild a
+  report's attendance values** — `raw_minutes`, `status`, `is_corrected`,
+  keyed by `reporting_cycle_id`. Regeneration does not need the original
+  uploaded Zoom/LMS files; it can rebuild purely from the database.
+- **`ParticipantAuditLog` has zero entries with `field='email'`, ever.** The
+  registered-email-edit feature (`PATCH /participants/{id}` with a new
+  email, or the `participant_admin.py update-email` CLI command) has never
+  actually been used, through any path, in this system's history.
+- **The "two people who changed email" the user recalled were reconciliation
+  mappings, not registered-email edits** — verified by opening the real
+  `Learning_Report_Cohort6_Phase2_August2026.xlsx` directly: Akhila
+  Gundrathi's row (MCO sheet, row 4) and Valarmathi Gopal's row (Cognizant
+  Technology Solutions sheet, row 13) both show the corrected value with the
+  yellow "corrected" fill, exactly as expected. Their *registered* email
+  never changed — a *different* zoom-reported email got linked to their
+  existing, unchanged record. This worked correctly because
+  `patch_participant_cell` looks up a row by the participant's current DB
+  email, and in both cases that value was never edited.
+- **The real, still-theoretical risk**: if a registered email *is* ever
+  edited (now genuinely possible via the app), and that participant already
+  has a row in an existing report keyed by their old email,
+  `patch_participant_cell` (used by reconciliation approve) would fail to
+  find a matching row — safely, as a warning, not a wrong write, but it
+  would fail. This has never happened because the edit-email feature has
+  never been used. It will need to happen correctly once this feature ships.
+- **There is currently no "edit participant" UI anywhere in the frontend.**
+  `PATCH /participants/{id}` exists and is fully implemented on the backend;
+  zero frontend code calls it. Only Create and Deactivate/Reactivate exist
+  today (added this session — see git log). This is almost certainly *why*
+  a past email correction needed manual intervention: there was no other way
+  to do it. Building a real Edit dialog is a prerequisite for "no more
+  manual Excel, ever" to actually be true, not an optional extra.
+
+## Decisions made
+
+- **New table `ReportingCycleParticipant`** — the frozen roster snapshot.
+  One row per participant, per cycle, with **denormalized** fields (name,
+  email, company_id, company_name, program_phase) captured *as they were at
+  snapshot time* — never a live join to the current `Participant` row, so a
+  later correction to that person's record never silently rewrites a past
+  cycle's history.
+- **Captured once**: the first time any file is processed for a cycle (the
+  same moment `generate()` today decides to copy the template because the
+  output doesn't exist yet). Every subsequent touch to that cycle — adding
+  more technology files, or an explicit Regenerate — reuses the existing
+  snapshot rows. It is never recomputed automatically.
+- **`Company_Layout_Template.xlsx` becomes layout-only**: headers, the ten
+  technology columns, the Grand Total row, the disclaimer — zero baked-in
+  participant rows. At generation time, the app writes that cycle's frozen
+  snapshot rows into a fresh copy of this skeleton, then proceeds through
+  the **existing, unmodified** `update_attendance()` / `calculate_totals()`.
+- **The database becomes the sole authority for roster membership**,
+  starting now. `Participant.is_active` and `.company_id` decide who's on
+  the roster for the next cycle to be snapshotted; the layout template's
+  rows (or lack of them) no longer matter for that question at all.
+- **Company changes** (moving between two *existing* companies): affects
+  only cycles that haven't been snapshotted yet. Never retroactive to an
+  already-frozen cycle — same rule as everything else here.
+- **Creating a genuinely new company is out of scope for this work.** It
+  needs a fresh Excel sheet skeleton with correct formatting, a materially
+  different problem than writing a row into a sheet that already exists.
+  Stays a `COMPANY_SHEET_MAPPING` code change for now.
+- **Regenerate is an explicit, deliberate action** (a button on a cycle),
+  never automatic. Reprocessing/uploading more files for an existing cycle
+  must keep behaving exactly as today (open the file, add to it) — that's
+  routine and frequent. Rebuilding the whole workbook from scratch is not
+  something that should ever happen as a side effect of an upload.
+- **Regenerate rebuilds purely from the database**: that cycle's frozen
+  `ReportingCycleParticipant` rows, plus every `AttendanceRecord` already
+  stored for that `reporting_cycle_id`. No original files are needed.
+- **`patch_participant_cell` needs to look up rows by that cycle's *frozen*
+  snapshot email**, not the participant's live email, once
+  `ReportingCycleParticipant` exists — this is what keeps a future
+  registered-email edit from silently breaking a reconciliation patch to an
+  old, already-frozen report.
+- **An "Edit participant" dialog (name / email / company) needs to be
+  built.** It doesn't exist in any form today. Proposed as a small,
+  self-contained piece of work done *first*, ahead of the schema work in
+  Phase 1 — it's low-risk on its own, and it's the concrete thing that
+  exercises "which email should a patch use" in miniature before the bigger
+  snapshot mechanism has to get it right at scale.
+
+## Domain rules that must not be lost
+
+These are easy to get subtly wrong later. Re-derive them from first
+principles only if this section is somehow missing — don't guess.
+
+- **A frozen cycle's roster never changes automatically, for any reason.**
+  The only way its content changes after the fact is a deliberate, explicit
+  action — a reconciliation approval patching one already-matched person's
+  value, or someone clicking Regenerate. Nothing else.
+- **Reconciliation-mapping approval and editing a registered email are two
+  different actions with different consequences.** Approving a mapping
+  links a *different* raw email to an existing, unchanged participant
+  record — it must never be conflated with, or implemented as, an edit to
+  `Participant.email`.
+- **SPOCs are excluded from every snapshot**, matching how
+  `Company_Layout_Template.xlsx`'s rows already exclude them today (verified:
+  Vidhita Khanna, a SPOC, has no row in the current Aon sheet).
+- **Regeneration reuses the existing frozen snapshot — it never recomputes
+  one**, no matter how long after the original freeze it's clicked.
+- **Raw-vs-capped minutes, LMS-not-a-technology, and every other existing
+  reporting rule are untouched by this work.** Regeneration reads
+  `AttendanceRecord.raw_minutes` and re-applies `Technology.max_minutes` at
+  write time, exactly like the current pipeline already does — capping is
+  still never computed anywhere except at that one point.
+
+## Phases
+
+### Phase 0 — Sandbox infrastructure
+- [ ] Second, dedicated SQLite database (`data/db/sandbox_roster.db`), own
+      engine/session, fully separate from production `DATABASE_URL`
+- [ ] Seed script: a realistic slice of real-shaped data (a few companies,
+      participants, technologies) — enough to click through meaningfully
+- [ ] New API routes namespaced separately (e.g. `/beta/...`), using only
+      the sandbox session — no code path from beta into the production engine
+
+### Phase 1 — Edit participant + the schema
+- [ ] Edit-participant dialog (name / email / company) in the dashboard —
+      the first real use of `PATCH /participants/{id}` from the frontend
+- [ ] `ReportingCycleParticipant` table + migration
+- [ ] Snapshot-capture step, firing once per cycle at first-file-processing
+- [ ] Company-change rule: affects only not-yet-frozen cycles
+- [ ] All of the above tested against the Phase 0 sandbox with real
+      inserts/queries, not assumptions
+
+### Phase 2 — Generation rebuilt on the snapshot
+- [ ] `Company_Layout_Template.xlsx` slimmed to layout-only (no rows)
+- [ ] Generation writes a cycle's frozen snapshot into a fresh skeleton copy
+- [ ] Existing `update_attendance()` / `calculate_totals()` confirmed
+      unchanged and still correct against snapshot-written rows
+- [ ] `patch_participant_cell` updated to look up by the cycle's frozen
+      snapshot email, not the participant's live email
+
+### Phase 3 — Regenerate
+- [ ] Explicit "Regenerate" action, rebuilding a cycle's workbook from its
+      frozen snapshot + every stored `AttendanceRecord` for it
+- [ ] No dependency on original uploaded files
+
+### Phase 4 — Beta dashboard page
+- [ ] "Upload (Beta)" page wired only to the sandbox backend from Phase 0
+- [ ] Full click-through: upload, snapshot freezes, a second cycle rolls
+      forward correctly excluding someone deactivated in between, regenerate
+      reproduces a prior cycle unchanged
+
+### Phase 5 — Cutover
+- [ ] Point the real pipeline at the new generation path
+- [ ] Merge `feature/roster-snapshots` into `main`
+- [ ] Retire the old baked-in-rows template approach
+- [ ] Update this document's status to complete
+
+---
+
+## Open items to resolve when work starts
+
+- Phase 1's Edit-participant dialog: confirm reason/audit-log wording
+  conventions to match the existing Deactivate dialog's style before
+  building it.
