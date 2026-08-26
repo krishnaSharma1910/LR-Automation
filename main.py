@@ -8,7 +8,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from config.settings import INPUT_DIR, OUTPUT_DIR, LOG_DIR
+from config.settings import INPUT_DIR, OUTPUT_DIR, LOG_DIR, MASTER_DIR
 from config.participant_schema import CANONICAL_COLUMNS
 
 from lr.core.logger import Logger
@@ -97,7 +97,7 @@ def run_reconciliation_and_report(
     attendance_df,
     technology,
     output_path,
-    cycle_info=None,
+    cycle_info,
     batch_run_file=None,
     db_session=None
 ):
@@ -113,14 +113,36 @@ def run_reconciliation_and_report(
     who needs review) works identically regardless of where
     the attendance came from.
 
-    cycle_info (cohort/phase/month/year) and batch_run_file are
-    optional - when given, attendance and reconciliation
-    resolutions are also persisted to the database (the
-    write-path) alongside the Excel report, tagged to that
-    source file for traceability. Wrapped in its own try/except
-    below so a write-path issue can't take down report
-    generation, which remains the primary, load-bearing
-    deliverable.
+    cycle_info (cohort/phase/month/year) is required, not
+    optional: report generation reads this cycle's roster from
+    its frozen ReportingCycleParticipant snapshot (see
+    ROSTER_SNAPSHOTS.md), so there is no longer a meaningful way
+    to generate a report without a reporting cycle to attach that
+    snapshot to. Both real callers (process_zoom_report,
+    process_lms_report) already always build and pass one.
+
+    Resolving the reporting cycle and its roster snapshot is a
+    LOAD-BEARING step, done early and deliberately outside the
+    try/except below: if the database can't be reached, this
+    fails loudly and no report is generated at all, rather than
+    silently falling back to today's live roster (which would
+    produce a wrong, non-reproducible report and defeat the
+    entire point of a frozen snapshot). This is not a new
+    fragility introduced by this change - load_participants()
+    a few lines down has always made database availability a
+    hard requirement for this function; resolving the cycle/
+    snapshot here simply makes that same requirement apply one
+    step earlier.
+
+    batch_run_file and db_session are still optional. Once the
+    cycle/snapshot above are resolved, everything else -
+    attendance and reconciliation resolutions persisted to the
+    database (the write-path) alongside the Excel report - stays
+    wrapped in its own try/except, so a bug or edge case
+    specifically in that PERIPHERAL bookkeeping (audit trail,
+    reconciliation promotion, unmatched-attendee tracking) can
+    never destroy an Excel report that already generated
+    successfully.
 
     db_session, when given (batch runs pass their own), is
     reused rather than opened fresh - batch_run_file was
@@ -135,6 +157,37 @@ def run_reconciliation_and_report(
 
     if owns_session:
         db_session = get_session()
+
+    # =====================================================
+    # STEP 5.5 : Resolve reporting cycle + roster snapshot
+    # =====================================================
+    #
+    # Deliberately UNPROTECTED (no try/except) - see this
+    # function's docstring. If either of these raises (e.g. the
+    # database is unreachable), the whole run fails here, before
+    # any Excel file is written and before the more expensive
+    # reconciliation steps below even start.
+    #
+    # capture_snapshot() is idempotent: the first file processed
+    # for a cycle captures its roster; every later file for that
+    # SAME cycle (a second technology, a correction re-run) reads
+    # the same rows back unchanged. Nothing here ever recomputes
+    # an already-captured snapshot.
+
+    from lr.db.roster_snapshot import capture_snapshot
+
+    reporting_cycle = write_path.get_or_create_reporting_cycle(
+        db_session,
+        cohort=cycle_info["cohort"],
+        phase=cycle_info["phase"],
+        month=cycle_info["month"],
+        year=cycle_info["year"]
+    )
+
+    roster_snapshot = capture_snapshot(db_session, reporting_cycle.id)
+    snapshot_participant_ids = {
+        row.participant_id for row in roster_snapshot
+    }
 
     # =====================================================
     # STEP 6/7 : Load Participants (database-backed)
@@ -431,13 +484,30 @@ def run_reconciliation_and_report(
         f"{len(corrected_attendance_df)}"
     )
 
-    from lr.exporters.learning_report import LearningReport
+    from lr.exporters.snapshot_report import (
+        ensure_slim_template,
+        generate_from_snapshot,
+    )
 
     Logger.info(f"Report output : {output_path}")
 
-    LearningReport.generate(
-        template_path="data/master/Company_Layout_Template.xlsx",
-        output_path=output_path,
+    # LOAD-BEARING, same as STEP 5.5 above - not wrapped in the
+    # try/except below. Reads this cycle's roster from
+    # roster_snapshot (captured above), never from the live
+    # participant table - see ROSTER_SNAPSHOTS.md. Builds the
+    # slimmed, layout-only template once, lazily, the first time
+    # it's needed; the real Company_Layout_Template.xlsx is never
+    # written to.
+    slim_template_path = ensure_slim_template(
+        MASTER_DIR / "Company_Layout_Template.xlsx",
+        MASTER_DIR / "Company_Layout_Template.slim.xlsx",
+    )
+
+    generate_from_snapshot(
+        db_session,
+        reporting_cycle.id,
+        slim_template_path,
+        output_path,
         final_attendance_df=final_attendance_df,
         review_candidates_df=name_suggestions_df,
         ignored_df=ignored_df,
@@ -448,76 +518,87 @@ def run_reconciliation_and_report(
     # =====================================================
     # STEP 10 : Persist to database (write-path)
     # =====================================================
+    #
+    # reporting_cycle/roster_snapshot were already resolved in
+    # STEP 5.5 (load-bearing, unprotected) - everything below is
+    # PERIPHERAL bookkeeping around an Excel report that has
+    # already been generated successfully, wrapped in its own
+    # try/except so a problem here can never destroy that result.
 
-    if cycle_info is not None:
+    try:
 
-        try:
+        write_path.set_reporting_cycle_output_filename(
+            db_session, reporting_cycle, Path(output_path).name
+        )
 
-            reporting_cycle = write_path.get_or_create_reporting_cycle(
+        technology_lookup = write_path.build_technology_lookup(
+            db_session
+        )
+
+        # Scoped to this cycle's SNAPSHOT, not every currently-
+        # active participant - otherwise an AttendanceRecord could
+        # exist for someone with no ReportingCycleParticipant row
+        # in this cycle (e.g. added to the roster after this
+        # cycle's snapshot froze), a mismatch between the two
+        # tables that would defeat the point of freezing a roster.
+        # SPOCs are already excluded from roster_snapshot itself
+        # (capture_snapshot() excludes them, same as inactive
+        # participants), so they're correctly excluded here too -
+        # consistent with SPOCs never appearing in a report row or
+        # an analytics query either.
+        snapshot_scoped_participant_df = participant_df[
+            participant_df["participant_id"].isin(snapshot_participant_ids)
+        ]
+
+        write_path.write_attendance(
+            db_session,
+            participant_df=snapshot_scoped_participant_df,
+            final_attendance_df=final_attendance_df,
+            review_candidates_df=name_suggestions_df,
+            ignored_df=ignored_df,
+            suggestions_df=suggestions_df,
+            technology_name=technology,
+            technology_lookup=technology_lookup,
+            reporting_cycle=reporting_cycle,
+            batch_run_file=batch_run_file
+        )
+
+        write_path.promote_reconciliation_suggestions(
+            db_session,
+            suggestions_df,
+            approved_by="auto: username match"
+        )
+
+        write_path.write_unmatched_attendees(
+            db_session,
+            ignored_df=ignored_df,
+            name_unmatched_df=name_unmatched_df,
+            name_suggestions_df=name_suggestions_df,
+            technology_name=technology,
+            technology_lookup=technology_lookup,
+            reporting_cycle=reporting_cycle,
+            batch_run_file=batch_run_file
+        )
+
+        if batch_run_file is not None:
+
+            write_path.finish_batch_run_file(
                 db_session,
-                cohort=cycle_info["cohort"],
-                phase=cycle_info["phase"],
-                month=cycle_info["month"],
-                year=cycle_info["year"]
-            )
-
-            write_path.set_reporting_cycle_output_filename(
-                db_session, reporting_cycle, Path(output_path).name
-            )
-
-            technology_lookup = write_path.build_technology_lookup(
-                db_session
-            )
-
-            write_path.write_attendance(
-                db_session,
-                participant_df=participant_df,
-                final_attendance_df=final_attendance_df,
-                review_candidates_df=name_suggestions_df,
-                ignored_df=ignored_df,
-                suggestions_df=suggestions_df,
-                technology_name=technology,
-                technology_lookup=technology_lookup,
+                batch_run_file,
+                status="success",
                 reporting_cycle=reporting_cycle,
-                batch_run_file=batch_run_file
+                technology=technology_lookup.get(
+                    normalize_text(technology)
+                ),
+                detected_label=technology
             )
 
-            write_path.promote_reconciliation_suggestions(
-                db_session,
-                suggestions_df,
-                approved_by="auto: username match"
-            )
+    except Exception as exc:
 
-            write_path.write_unmatched_attendees(
-                db_session,
-                ignored_df=ignored_df,
-                name_unmatched_df=name_unmatched_df,
-                name_suggestions_df=name_suggestions_df,
-                technology_name=technology,
-                technology_lookup=technology_lookup,
-                reporting_cycle=reporting_cycle,
-                batch_run_file=batch_run_file
-            )
-
-            if batch_run_file is not None:
-
-                write_path.finish_batch_run_file(
-                    db_session,
-                    batch_run_file,
-                    status="success",
-                    reporting_cycle=reporting_cycle,
-                    technology=technology_lookup.get(
-                        normalize_text(technology)
-                    ),
-                    detected_label=technology
-                )
-
-        except Exception as exc:
-
-            Logger.error(
-                f"Database write-path failed (Excel report was still "
-                f"generated successfully): {exc}"
-            )
+        Logger.error(
+            f"Database write-path failed (Excel report was still "
+            f"generated successfully): {exc}"
+        )
 
     if owns_session:
         db_session.close()

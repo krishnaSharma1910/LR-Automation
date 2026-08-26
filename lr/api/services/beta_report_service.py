@@ -44,12 +44,13 @@ from config.settings import MASTER_DIR, OUTPUT_DIR
 from lr.core.logger import Logger
 from lr.db import write_path
 from lr.db.models import Company, Participant, ReportingCycle, Technology
+from lr.db.roster_snapshot import capture_snapshot
 from lr.db.sandbox_seed import seed_sandbox
 from lr.exporters.learning_report import LearningReport
 from lr.exporters.snapshot_report import (
+    ensure_slim_template as _ensure_slim_template,
     generate_from_snapshot,
     regenerate_cycle,
-    slim_template,
 )
 
 REAL_TEMPLATE_PATH = MASTER_DIR / "Company_Layout_Template.xlsx"
@@ -74,18 +75,17 @@ class BetaUploadError(Exception):
 
 def ensure_slim_template() -> Path:
     """
-    Builds the beta layout-only template once, lazily. Idempotent
-    and cheap to call on every upload; only does real work the
-    first time (or after someone deletes the cached file).
-    NEVER modifies REAL_TEMPLATE_PATH - slim_template() always
-    copies source to dest before editing (see its own docstring
-    and tests/test_snapshot_report.py's hash-based proof).
+    Builds the beta layout-only template once, lazily - thin
+    wrapper over the shared snapshot_report.ensure_slim_template(),
+    pinned to the beta-only source/dest pair so nothing here can
+    ever be pointed at the real production slim template by
+    mistake. NEVER modifies REAL_TEMPLATE_PATH - slim_template()
+    always copies source to dest before editing (see its own
+    docstring and tests/test_snapshot_report.py's hash-based
+    proof).
     """
 
-    if not BETA_SLIM_TEMPLATE_PATH.exists():
-        slim_template(REAL_TEMPLATE_PATH, BETA_SLIM_TEMPLATE_PATH)
-
-    return BETA_SLIM_TEMPLATE_PATH
+    return _ensure_slim_template(REAL_TEMPLATE_PATH, BETA_SLIM_TEMPLATE_PATH)
 
 
 def reset_sandbox() -> None:
@@ -225,6 +225,12 @@ def upload_attendance(
         db, cohort=cohort, phase=phase, month=month, year=year
     )
 
+    # Resolved BEFORE generation, same as the live pipeline after
+    # cutover: this cycle's snapshot is what decides who's on the
+    # roster from here on, not the live participant table.
+    roster_snapshot = capture_snapshot(db, cycle.id)
+    snapshot_participant_ids = {row.participant_id for row in roster_snapshot}
+
     output_filename = f"beta/BETA_{LearningReport.build_output_filename(cycle)}"
     output_path = OUTPUT_DIR / output_filename
 
@@ -244,25 +250,27 @@ def upload_attendance(
 
     write_path.set_reporting_cycle_output_filename(db, cycle, output_filename)
 
-    # participant_df/ignored_df built to match exactly what main.py
-    # feeds write_attendance(): every active participant (SPOCs
-    # included, so they get an "Ignored" AttendanceRecord too,
-    # matching current production behavior), SPOCs folded into
-    # ignored_df the same way main.py folds spoc_df into ignored_df.
+    # participant_df scoped to this cycle's SNAPSHOT, not every
+    # currently-active participant - otherwise write_attendance()
+    # would create an AttendanceRecord for someone with no
+    # ReportingCycleParticipant row in this cycle (e.g. added to the
+    # roster after this cycle's snapshot froze), a mismatch between
+    # the two tables that would defeat the point of freezing a
+    # roster in the first place. capture_snapshot() already excludes
+    # SPOCs entirely (same as it excludes inactive participants), so
+    # they're never in snapshot_participant_ids and never get an
+    # AttendanceRecord here either - consistent with SPOCs already
+    # being excluded from every Excel row and every analytics query
+    # (analytics_service filters Participant.is_spoc directly, never
+    # relying on an AttendanceRecord existing for them). No separate
+    # ignored_df folding is needed for that reason: there's nothing
+    # left to fold in.
     participant_df = pd.DataFrame(
         [
             {"email": email, "participant_id": participant.id}
             for email, participant in active_participants.items()
+            if participant.id in snapshot_participant_ids
         ]
-    )
-    ignored_df = pd.DataFrame(
-        {
-            "email": [
-                email
-                for email, participant in active_participants.items()
-                if participant.is_spoc
-            ]
-        }
     )
 
     technology_lookup = write_path.build_technology_lookup(db)
@@ -272,7 +280,7 @@ def upload_attendance(
         participant_df=participant_df,
         final_attendance_df=final_attendance_df,
         review_candidates_df=_EMPTY_REVIEW_DF,
-        ignored_df=ignored_df,
+        ignored_df=_EMPTY_EMAIL_DF,
         suggestions_df=_EMPTY_CORRECTED_DF,
         technology_name=technology.name,
         technology_lookup=technology_lookup,

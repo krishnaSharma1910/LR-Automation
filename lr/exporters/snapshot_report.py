@@ -83,8 +83,14 @@ def slim_template(source_path, dest_path) -> None:
     NEVER modifies source_path - copies first, edits the copy.
     Safe to point dest_path anywhere; the real
     Company_Layout_Template.xlsx is only ever a valid source_path
-    here, never a dest_path, until Phase 5 cutover deliberately
-    makes it one.
+    here, never a dest_path - Phase 5 cutover points the live
+    pipeline at a NEW file (Company_Layout_Template.slim.xlsx)
+    produced from it, rather than overwriting the original in
+    place. The original has no version history at all (data/ is
+    entirely gitignored), so destructively editing it would be
+    unrecoverable if anything about this feature turned out to be
+    wrong; keeping it untouched costs nothing and is a free
+    rollback path (point the pipeline back at the original file).
     """
 
     source_path = Path(source_path)
@@ -117,6 +123,24 @@ def slim_template(source_path, dest_path) -> None:
     workbook.save(dest_path)
 
     Logger.success(f"Slimmed layout template written to {dest_path.name}")
+
+
+def ensure_slim_template(source_path, dest_path) -> Path:
+    """
+    Builds dest_path via slim_template() once, lazily, if it
+    doesn't already exist - idempotent and cheap to call before
+    every report generation. Shared by the live pipeline (main.py,
+    against the real template) and the beta sandbox
+    (beta_report_service.py, against a separate beta-only file) so
+    the "build once, reuse" logic isn't duplicated between them.
+    """
+
+    dest_path = Path(dest_path)
+
+    if not dest_path.exists():
+        slim_template(source_path, dest_path)
+
+    return dest_path
 
 
 def _copy_row_style(worksheet, source_row: int, dest_row: int) -> None:

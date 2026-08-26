@@ -16,6 +16,7 @@ from lr.db.models import (
     AttendanceRecord,
     Technology,
     ReportingCycle,
+    ReportingCycleParticipant,
 )
 
 
@@ -247,6 +248,21 @@ def _patch_report_cell(
     instead of still showing the old unmatched/blank state.
     Returns a human-readable warning string on any failure, or
     None on success (including "nothing to patch yet").
+
+    Looks up BOTH the worksheet and the email to search for via
+    this cycle's frozen ReportingCycleParticipant snapshot when
+    one exists, not the participant's current live company/email -
+    a company change or email correction made after this cycle's
+    snapshot froze must never change which worksheet or row an
+    already-generated report for that cycle gets patched into.
+    Falls back to the live values for a cycle with no snapshot at
+    all (the grandfathered pre-feature cycles - see
+    ROSTER_SNAPSHOTS.md). See also
+    lr/db/roster_snapshot.py:resolve_patch_email(), a smaller
+    single-purpose version of this same email lookup used
+    elsewhere; inlined here instead since this function also needs
+    the snapshot row's company_id and fetching it twice would mean
+    a redundant query.
     """
 
     if technology is None or cycle is None or not cycle.output_filename:
@@ -257,17 +273,27 @@ def _patch_report_cell(
     if OUTPUT_DIR.resolve() not in output_path.parents or not output_path.is_file():
         return None
 
-    company = db.get(Company, participant.company_id)
+    snapshot_row = db.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == cycle.id,
+            ReportingCycleParticipant.participant_id == participant.id,
+        )
+    ).scalar_one_or_none()
+
+    company_id = snapshot_row.company_id if snapshot_row else participant.company_id
+    company = db.get(Company, company_id)
 
     if company is None:
         return None
+
+    participant_email = snapshot_row.email if snapshot_row else participant.email
 
     try:
 
         LearningReport.patch_participant_cell(
             output_path=output_path,
             worksheet_name=company.worksheet_name,
-            participant_email=participant.email,
+            participant_email=participant_email,
             technology_name=technology.name,
             minutes=minutes,
             max_minutes=technology.max_minutes,

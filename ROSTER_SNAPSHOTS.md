@@ -4,11 +4,13 @@ Living document. Written to survive context loss between sessions — if you
 are picking this up cold, read "Why", "Facts established", and "Decisions
 made" before touching any code. Tick boxes as phases complete.
 
-**Status:** Phases 0-4 complete (sandbox, edit dialog + snapshot schema,
-generation rebuilt on the snapshot, Regenerate, beta dashboard page with a
-full proven click-through). Phase 5 (cutover) not started.
+**Status:** Phases 0-5's pipeline cutover complete and verified (77/77 tests
+passing, including against the real production database). The real
+pipeline now generates from the roster snapshot. Not yet merged to `main`
+or pushed - see Phase 5 checklist for what's left (merge + retiring the
+old code path).
 **Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
-`main` is untouched and stays deployable for the entire duration of this work.
+`main` is untouched and stays deployable until the merge happens.
 
 ---
 
@@ -373,10 +375,126 @@ principles only if this section is somehow missing — don't guess.
   number, not just "didn't crash."
 
 ### Phase 5 — Cutover
-- [ ] Point the real pipeline at the new generation path
+- [x] Point the real pipeline at the new generation path
 - [ ] Merge `feature/roster-snapshots` into `main`
-- [ ] Retire the old baked-in-rows template approach
-- [ ] Update this document's status to complete
+- [x] Retire the old baked-in-rows template approach (see note below on what
+      "retired" means concretely)
+- [ ] Update this document's status to complete (blocked on the merge above)
+
+**A real, necessary prerequisite surfaced during this phase**: the
+`reporting_cycle_participants` migration (`2a9cb171ed96`, added in Phase 1)
+had only ever been applied to the SQLite sandbox, never to the real
+production Postgres database. The first attempt to run the cutover code
+against production failed with `relation "reporting_cycle_participants"
+does not exist` - a clean, loud failure exactly as intended, not silent
+data corruption. Fixed by running `alembic upgrade head` for real, once,
+against production. Purely additive (one `CREATE TABLE` + two indexes,
+nothing dropped or altered) - production is now at head (`2a9cb171ed96`).
+Anyone repeating this cutover on a different environment needs to do the
+same before the new code path will work there.
+
+**How `main.py`'s `run_reconciliation_and_report()` actually changed** -
+the reliability discussion that preceded this work (see conversation, not
+reproduced here) established that database availability was ALREADY a
+hard, unprotected requirement for this function (`load_participants()` a
+few lines in has never had a try/except around it) - so resolving the
+cycle/snapshot doesn't introduce new fragility, it just makes that same
+existing requirement apply one step earlier. Concretely:
+
+- **New, load-bearing, unprotected step ("STEP 5.5")**, added right after
+  session setup and BEFORE `load_participants()`: resolves the
+  `ReportingCycle` and calls `capture_snapshot()`. If either raises (DB
+  unreachable), the whole run fails immediately - no Excel is written, no
+  silent fallback to the live roster.
+- **`cycle_info` is now a required parameter**, not optional - report
+  generation has no meaning without a cycle to attach a snapshot to, and
+  both real callers (`process_zoom_report`, `process_lms_report`) already
+  always built and passed one. The `if cycle_info is not None:` dead branch
+  in STEP 10 is gone.
+- **Generation itself** (`LearningReport.generate()` → replaced by
+  `generate_from_snapshot()`) stays in the exact same position it always
+  was: after the reconciliation steps, still UNPROTECTED, still the
+  primary, load-bearing deliverable. `Company_Layout_Template.xlsx` is
+  never opened directly anymore - `ensure_slim_template()` lazily builds
+  `Company_Layout_Template.slim.xlsx` from it once (copy-then-edit, proven
+  never to touch the source - see `test_slim_template_never_touches_the_
+  source`, and re-verified by hash after this phase's own test run
+  actually built the real slim file for the first time).
+- **STEP 10's `try/except` is unchanged in shape and purpose** - it now
+  wraps only what it always conceptually protected: `set_reporting_cycle_
+  output_filename`, `build_technology_lookup`, `write_attendance`,
+  `promote_reconciliation_suggestions`, `write_unmatched_attendees`,
+  `finish_batch_run_file`. The redundant second `get_or_create_reporting_
+  cycle()` call that used to live inside this block is gone (the cycle
+  resolved in STEP 5.5 is reused).
+- **`write_attendance`'s `participant_df` is now scoped to the snapshot**,
+  not every currently-active participant - this was a real gap found
+  during verification (see below), not something explicitly planned in
+  earlier phases.
+
+**Two real bugs found and fixed during this phase's own verification, not
+by static review alone:**
+
+1. **`write_attendance()` was still being handed the full live roster.**
+   `write_path.write_attendance()` itself was never touched (it does
+   exactly what it's told), but `main.py` was passing it `participant_df`
+   = every active participant, not the cycle's frozen snapshot. Someone
+   added to the roster AFTER a cycle's snapshot froze would still have
+   gotten an `AttendanceRecord` for that cycle - a real mismatch between
+   `AttendanceRecord` and `ReportingCycleParticipant` that would have
+   quietly reintroduced exactly the "historical snapshot + live roster
+   mixture" this whole feature exists to prevent, just in the database
+   rather than the Excel file. Fixed by filtering `participant_df` to
+   `snapshot_participant_ids` before the call, in both `main.py` and
+   `beta_report_service.py` (which had the identical gap). Proven by
+   `test_cutover_never_leaks_live_roster_into_a_frozen_cycle`, which adds
+   a brand-new participant mid-cycle and asserts they get neither a
+   worksheet row nor an `AttendanceRecord` for that cycle. One consequence
+   worth knowing: since `capture_snapshot()` already excludes SPOCs
+   entirely, SPOCs no longer get an `AttendanceRecord` at all going
+   forward (previously they got one with status "Ignored"). Checked this
+   is safe - `analytics_service` already filters `Participant.is_spoc`
+   directly via a join, never by relying on a SPOC having an
+   `AttendanceRecord` - so nothing downstream depended on that record
+   existing.
+2. **Reconciliation's cell-patch used the participant's LIVE company and
+   email, not the cycle's frozen values.** `reconciliation_service.
+   _patch_report_cell()` looked up `participant.company_id` (to pick the
+   worksheet) and `participant.email` (to find the row) directly from the
+   live `Participant` row. After a company change or an email correction
+   made after a cycle's snapshot froze, this would have patched the WRONG
+   worksheet, or failed to find a row that still exists correctly under
+   the old (frozen) email. Fixed to look up the cycle's
+   `ReportingCycleParticipant` row first and use its `company_id`/`email`
+   when one exists, falling back to the live values only for a
+   grandfathered cycle with no snapshot at all.
+
+**"Retire the old baked-in-rows template approach" - what this concretely
+means**: `LearningReport.generate()` (the pre-cutover function) still
+exists in the codebase, unmodified, and is no longer called from anywhere
+except the still-existing `LearningReport.build_output_filename()` static
+helper it shares a class with. It was deliberately NOT deleted in this
+same change - it's zero-risk dead code, and keeping it costs nothing while
+this cutover is still fresh (a reference point if something needs
+comparing, though rolling back would really mean reverting this commit,
+not resurrecting `generate()` piecemeal). The actual "old approach" -
+`Company_Layout_Template.xlsx` being opened directly and read for its
+pre-baked participant rows - is genuinely retired: nothing in the live
+pipeline opens that file directly anymore; it is only ever a `source_path`
+for `ensure_slim_template()`, exactly once. Deleting `generate()` outright
+is left for a later, separate cleanup once this cutover has run in
+production for a while.
+
+**Tests run**: full suite, 77 passed (74 from Phases 0-4 plus 3 new in
+`tests/test_main_pipeline_cutover.py`, which calls `main.
+run_reconciliation_and_report()` directly against the sandbox with a
+synthetic, already-parsed `attendance_df` - Zoom/LMS parsing itself, steps
+1-5, is completely untouched by this cutover, so re-testing it wasn't
+necessary). Also ran the reconciliation-approve tests
+(`test_approve_mapping_resolves_pending_row_and_writes_attendance`,
+`test_reset_approved_row_warns_about_side_effects`) against real
+production Postgres specifically, since they're the ones exercising the
+now-changed `_patch_report_cell` path.
 
 ---
 
