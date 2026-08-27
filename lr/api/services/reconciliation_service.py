@@ -273,12 +273,23 @@ def _patch_report_cell(
     if OUTPUT_DIR.resolve() not in output_path.parents or not output_path.is_file():
         return None
 
-    snapshot_row = db.execute(
-        select(ReportingCycleParticipant).where(
-            ReportingCycleParticipant.reporting_cycle_id == cycle.id,
-            ReportingCycleParticipant.participant_id == participant.id,
-        )
-    ).scalar_one_or_none()
+    snapshot_row = None
+
+    if cycle.snapshot_status == "frozen":
+
+        # Scoped to the CURRENT version specifically - not just
+        # "any row for this participant in this cycle", since an
+        # invalidated version's rows are still sitting in this same
+        # table (see ROSTER_SNAPSHOTS.md's reset/replace design) and
+        # a participant could in principle appear in more than one
+        # version.
+        snapshot_row = db.execute(
+            select(ReportingCycleParticipant).where(
+                ReportingCycleParticipant.reporting_cycle_id == cycle.id,
+                ReportingCycleParticipant.participant_id == participant.id,
+                ReportingCycleParticipant.snapshot_version == cycle.latest_snapshot_version,
+            )
+        ).scalar_one_or_none()
 
     company_id = snapshot_row.company_id if snapshot_row else participant.company_id
     company = db.get(Company, company_id)

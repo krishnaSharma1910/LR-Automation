@@ -6,10 +6,16 @@ from sqlalchemy.orm import Session
 
 from config.settings import OUTPUT_DIR
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import get_current_user
+from lr.api.auth import CurrentUser, get_current_user, require_role
 from lr.api.schemas.common import Page
-from lr.api.schemas.reporting_cycle import ReportingCycleOut
+from lr.api.schemas.reporting_cycle import (
+    ReportingCycleOut,
+    ReportingCycleSnapshotEventOut,
+    SnapshotReplacementResultOut,
+    SnapshotResetRequest,
+)
 from lr.api.services import reporting_cycle_service
+from lr.db.roster_snapshot import SnapshotLifecycleError
 
 router = APIRouter(
     prefix="/reporting-cycles",
@@ -51,7 +57,7 @@ def download_reporting_cycle(cycle_id: int, db: Session = Depends(get_db)):
     deleted from data/output.
     """
 
-    cycle = reporting_cycle_service.get_reporting_cycle(db, cycle_id)
+    cycle = reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id)
 
     if cycle is None:
         raise HTTPException(status_code=404, detail="Reporting cycle not found")
@@ -82,3 +88,88 @@ def download_reporting_cycle(cycle_id: int, db: Session = Depends(get_db)):
             ".spreadsheetml.sheet"
         ),
     )
+
+
+@router.get(
+    "/{cycle_id}/snapshot-events", response_model=list[ReportingCycleSnapshotEventOut]
+)
+def list_snapshot_events(cycle_id: int, db: Session = Depends(get_db)):
+    """
+    Full capture/reset history for a cycle's roster snapshot,
+    newest first - the audit trail behind the "Snapshot history"
+    view (who captured/reset which version, when, and why).
+    """
+
+    if reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id) is None:
+        raise HTTPException(status_code=404, detail="Reporting cycle not found")
+
+    return reporting_cycle_service.list_cycle_snapshot_events(db, cycle_id)
+
+
+@router.post(
+    "/{cycle_id}/reset-snapshot",
+    status_code=204,
+    dependencies=[Depends(require_role("admin"))],
+)
+def reset_snapshot(
+    cycle_id: int,
+    request: SnapshotResetRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Admin-only: marks the cycle's current frozen snapshot as no
+    longer trusted, recording who and why. Does NOT delete the
+    invalidated snapshot's rows (they remain the historical
+    record) and does NOT capture a replacement - see
+    /capture-replacement-snapshot. The cycle cannot be generated
+    or regenerated again until a replacement is explicitly
+    captured.
+    """
+
+    if reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id) is None:
+        raise HTTPException(status_code=404, detail="Reporting cycle not found")
+
+    try:
+        reporting_cycle_service.reset_cycle_snapshot(
+            db, cycle_id, actor=user.email, reason=request.reason
+        )
+    except SnapshotLifecycleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post(
+    "/{cycle_id}/capture-replacement-snapshot",
+    response_model=SnapshotReplacementResultOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+def capture_replacement_snapshot(
+    cycle_id: int,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Admin-only: captures a brand new snapshot version from the
+    live roster right now, and makes it the cycle's authoritative
+    one again. Only valid for a cycle an admin has just reset
+    (snapshot_status == "invalidated") - never a way to recapture
+    an already-fine "frozen" snapshot, and never how a cycle gets
+    its very first snapshot (that happens automatically).
+    """
+
+    if reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id) is None:
+        raise HTTPException(status_code=404, detail="Reporting cycle not found")
+
+    try:
+        participant_count = reporting_cycle_service.capture_cycle_replacement_snapshot(
+            db, cycle_id, actor=user.email
+        )
+    except SnapshotLifecycleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    cycle = reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id)
+
+    return {
+        "snapshot_version": cycle.latest_snapshot_version,
+        "participant_count": participant_count,
+    }

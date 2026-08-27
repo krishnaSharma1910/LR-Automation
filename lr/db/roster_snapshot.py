@@ -6,85 +6,160 @@ Module:
     roster_snapshot.py
 
 Purpose:
-    Captures a reporting cycle's frozen roster snapshot (see
-    ROSTER_SNAPSHOTS.md) - one ReportingCycleParticipant row per
-    active, non-SPOC participant, taken once and never silently
-    recomputed.
+    Captures, reads, and - when an admin needs to correct a
+    mistake - resets and replaces a reporting cycle's frozen
+    roster snapshot. See ROSTER_SNAPSHOTS.md for the full design
+    rationale and the reset/replace lifecycle design.
 
-    Deliberately NOT wired into the live pipeline yet
-    (write_path.get_or_create_reporting_cycle / main.py). Per
-    ROSTER_SNAPSHOTS.md's ground rules, new pipeline logic is
-    proven against the sandbox first; nothing today reads
-    ReportingCycleParticipant, so wiring capture into the real
-    upload path now would mean writing rows into the production
-    database on every real file upload for a mechanism that
-    isn't finished or consumed yet. That wiring is Phase 2's job,
-    once generation actually reads from this table - see
-    ROSTER_SNAPSHOTS.md's "Decisions made" and Phase 2 checklist.
-    Until then this module is exercised directly, against the
-    sandbox, via tests/test_roster_snapshot.py.
+    Wired into the live pipeline as of Phase 5 cutover (main.py).
+
+    Lifecycle (ReportingCycle.snapshot_status):
+      "none"        - never captured. Covers a grandfathered
+                      pre-feature cycle (June/July/August 2026 -
+                      ground rule 5) and a genuinely new cycle in
+                      the brief instant before its first capture.
+      "frozen"      - has a valid, current, authoritative snapshot
+                      at ReportingCycle.latest_snapshot_version.
+      "invalidated" - an admin explicitly reset a wrong snapshot.
+                      Generation refuses to proceed (no silent
+                      reuse, no silent live-roster fallback) until
+                      an explicit replacement is captured.
+
+    Normal generation code (capture_snapshot, and by extension
+    generate_from_snapshot/regenerate_cycle) NEVER transitions a
+    cycle out of "invalidated" - only capture_replacement_snapshot
+    does, and only because an admin explicitly called it.
 
 Version:
-    v1.0.0
+    v2.0.0
 
 Author:
     Krishna Sharma
 =========================================================
 """
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from lr.core.logger import Logger
 from lr.db.models import (
     Company,
     Participant,
+    ReportingCycle,
     ReportingCycleParticipant,
+    ReportingCycleSnapshotEvent,
 )
+
+# Attributed actor for a capture that happens automatically, as a
+# side effect of normal file processing, with no admin behind it -
+# distinct from a real email, but still a non-null, meaningful
+# value so every ReportingCycleSnapshotEvent row is attributable
+# to something.
+SYSTEM_ACTOR = "system:pipeline"
+
+
+class SnapshotLifecycleError(Exception):
+    """Base class for every snapshot-lifecycle rule violation
+    below - callers that don't need to distinguish the specific
+    reason can catch just this."""
+
+
+class SnapshotInvalidatedError(SnapshotLifecycleError):
+    """Raised when something tries to use or auto-capture a
+    snapshot for a cycle an admin has explicitly invalidated. The
+    fix is capture_replacement_snapshot(), never automatic."""
+
+
+class NoSnapshotToResetError(SnapshotLifecycleError):
+    """Raised by reset_snapshot() for a cycle with no frozen
+    snapshot to reset - either grandfathered (never had one, by
+    design) or already invalidated. Reset is a transition FROM
+    "frozen" only."""
+
+
+class SnapshotAlreadyInvalidatedError(SnapshotLifecycleError):
+    """Raised by reset_snapshot() when the cycle is already
+    invalidated - a second reset attempt (a genuine double-click,
+    or two admins racing) is rejected rather than silently
+    creating a duplicate reset event."""
+
+
+class SnapshotNotInvalidatedError(SnapshotLifecycleError):
+    """Raised by capture_replacement_snapshot() for a cycle that
+    isn't currently invalidated - replacement capture is a
+    transition FROM "invalidated" only, never a way to recapture a
+    perfectly fine "frozen" snapshot or to give a "none" cycle its
+    first one (that happens automatically, see capture_snapshot)."""
+
+
+def _company_roster_rows(session: Session) -> list[tuple[Participant, str]]:
+    """The live roster this instant: every active, non-SPOC
+    participant, joined to their company's display name. Shared by
+    every place a fresh snapshot version gets captured."""
+
+    return session.execute(
+        select(Participant, Company.name)
+        .join(Company, Participant.company_id == Company.id)
+        .where(Participant.is_active == True, Participant.is_spoc == False)  # noqa: E712
+    ).all()
+
+
+def get_current_snapshot_rows(
+    session: Session, reporting_cycle_id: int
+) -> list[ReportingCycleParticipant]:
+    """
+    Reads whatever is CURRENTLY authoritative for this cycle -
+    empty for "none" (grandfathered, or not yet captured) and for
+    "invalidated" (the old rows still exist in the table, but are
+    deliberately not returned here: they are no longer trusted,
+    and returning them would be exactly the silent reuse this
+    feature exists to prevent). Only "frozen" ever returns rows,
+    scoped to latest_snapshot_version specifically - not just "any
+    row for this cycle", since invalidated versions' rows are still
+    sitting in the same table.
+    """
+
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle is None or cycle.snapshot_status != "frozen":
+        return []
+
+    return list(session.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id,
+            ReportingCycleParticipant.snapshot_version == cycle.latest_snapshot_version,
+        )
+    ).scalars().all())
 
 
 def capture_snapshot(
     session: Session, reporting_cycle_id: int
 ) -> list[ReportingCycleParticipant]:
     """
-    Idempotent: if this cycle already has any
-    ReportingCycleParticipant rows, they're returned unchanged -
-    a snapshot is captured once per cycle, ever, no matter how
-    many more times a file is processed for it afterward (see
-    ROSTER_SNAPSHOTS.md ground rule 4). Callers don't need to
-    know whether this is the first call for a cycle or the
-    hundredth; this function decides that itself.
-
-    Snapshot membership is exactly "active, non-SPOC participant,
-    right now" - SPOCs are excluded the same way
-    Company_Layout_Template.xlsx's rows already exclude them
-    today. Fields are copied (not referenced) from Participant/
-    Company at the moment of the call, so a later edit to that
-    participant's name/email/company, or a deactivation, can
-    never retroactively change what this cycle's snapshot says -
-    only a fresh capture_snapshot() call for a DIFFERENT,
-    not-yet-captured cycle ever sees the updated Participant row.
-
-    Commits. Callers are expected to call this with the same
-    session they used to look up/create the ReportingCycle, so
-    the cycle's existence and its snapshot are captured
-    consistently.
+    The AUTOMATIC capture path - called once, by the live pipeline,
+    the first time a file is processed for a genuinely new cycle
+    (see main.py's is_new_cycle gate). Idempotent for a "frozen"
+    cycle (returns the existing current version unchanged, no
+    matter how many more times it's called). Refuses outright for
+    an "invalidated" cycle - see SnapshotInvalidatedError; this
+    function NEVER transitions a cycle out of "invalidated". A
+    "none" cycle gets its first version (v1) captured and frozen.
     """
 
-    existing = session.execute(
-        select(ReportingCycleParticipant).where(
-            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle.snapshot_status == "frozen":
+        return get_current_snapshot_rows(session, reporting_cycle_id)
+
+    if cycle.snapshot_status == "invalidated":
+        raise SnapshotInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot was reset and "
+            f"has not been replaced yet - capture_replacement_snapshot() "
+            f"must be called explicitly before this cycle can be used again."
         )
-    ).scalars().all()
 
-    if existing:
-        return list(existing)
-
-    roster = session.execute(
-        select(Participant, Company.name)
-        .join(Company, Participant.company_id == Company.id)
-        .where(Participant.is_active == True, Participant.is_spoc == False)  # noqa: E712
-    ).all()
+    # snapshot_status == "none" - first-ever capture for this cycle.
+    roster = _company_roster_rows(session)
 
     snapshot_rows = [
         ReportingCycleParticipant(
@@ -95,11 +170,25 @@ def capture_snapshot(
             company_id=participant.company_id,
             company_name=company_name,
             program_phase=participant.program_phase,
+            snapshot_version=1,
         )
         for participant, company_name in roster
     ]
 
     session.add_all(snapshot_rows)
+
+    cycle.snapshot_status = "frozen"
+    cycle.latest_snapshot_version = 1
+
+    session.add(ReportingCycleSnapshotEvent(
+        reporting_cycle_id=reporting_cycle_id,
+        event_type="captured",
+        snapshot_version=1,
+        actor=SYSTEM_ACTOR,
+        reason=None,
+        participant_count=len(snapshot_rows),
+    ))
+
     session.commit()
 
     Logger.success(
@@ -110,6 +199,195 @@ def capture_snapshot(
     return snapshot_rows
 
 
+def reset_snapshot(
+    session: Session, reporting_cycle_id: int, actor: str, reason: str
+) -> None:
+    """
+    The admin-only "this snapshot was captured wrong" escape
+    hatch. Marks the current frozen snapshot invalidated and
+    records why - does NOT delete or modify the
+    ReportingCycleParticipant rows themselves, which stay exactly
+    as they were captured as the historical record of what that
+    version actually contained. Does NOT capture a replacement -
+    that's capture_replacement_snapshot()'s job, called separately
+    and explicitly, so an admin can review/correct the live roster
+    in between if needed.
+
+    Valid only FROM "frozen". Raises NoSnapshotToResetError for a
+    grandfathered/never-captured cycle (nothing to reset) and
+    SnapshotAlreadyInvalidatedError if it's already invalidated
+    (a duplicate attempt, e.g. a double-click or two admins
+    racing - rejected rather than silently recorded twice).
+
+    The status flip uses a conditional UPDATE ... WHERE status =
+    'frozen' rather than a plain read-then-write, so two
+    concurrent reset attempts can't both believe they succeeded:
+    only one UPDATE actually matches and takes effect, and the
+    other sees rowcount 0 and raises instead of double-processing.
+    """
+
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle is None:
+        raise ValueError(f"No reporting cycle with id {reporting_cycle_id}")
+
+    if cycle.snapshot_status == "none":
+        raise NoSnapshotToResetError(
+            f"Reporting cycle {reporting_cycle_id} has no snapshot to reset - "
+            f"it's either a grandfathered pre-feature cycle or has never been "
+            f"captured yet."
+        )
+
+    if cycle.snapshot_status == "invalidated":
+        raise SnapshotAlreadyInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot is already "
+            f"invalidated - awaiting a replacement capture."
+        )
+
+    invalidated_version = cycle.latest_snapshot_version
+
+    result = session.execute(
+        update(ReportingCycle)
+        .where(
+            ReportingCycle.id == reporting_cycle_id,
+            ReportingCycle.snapshot_status == "frozen",
+        )
+        .values(snapshot_status="invalidated")
+    )
+
+    if result.rowcount == 0:
+        raise SnapshotAlreadyInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot was reset by "
+            f"someone else just now."
+        )
+
+    participant_count = session.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id,
+            ReportingCycleParticipant.snapshot_version == invalidated_version,
+        )
+    ).scalars().all()
+
+    session.add(ReportingCycleSnapshotEvent(
+        reporting_cycle_id=reporting_cycle_id,
+        event_type="reset",
+        snapshot_version=invalidated_version,
+        actor=actor,
+        reason=reason,
+        participant_count=len(participant_count),
+    ))
+
+    session.commit()
+
+    Logger.warning(
+        f"Snapshot reset for reporting_cycle_id={reporting_cycle_id} "
+        f"(was v{invalidated_version}, {len(participant_count)} participants) "
+        f"by {actor}: {reason}"
+    )
+
+
+def capture_replacement_snapshot(
+    session: Session, reporting_cycle_id: int, actor: str
+) -> list[ReportingCycleParticipant]:
+    """
+    The admin-only "capture the corrected snapshot now" action -
+    the second, separate half of the reset/replace workflow. Valid
+    only FROM "invalidated". Raises SnapshotNotInvalidatedError
+    otherwise (covers both "frozen" - nothing to replace - and
+    "none" - not this function's job, see capture_snapshot).
+
+    Captures a brand new version (old version + 1) from the live
+    roster at THIS moment - never touches the old version's rows,
+    which stay in the table as the historical record of the
+    invalidated snapshot.
+
+    Same conditional-UPDATE concurrency pattern as reset_snapshot():
+    only one of two concurrent replacement attempts can win the
+    "WHERE status = 'invalidated'" transition; the other gets
+    SnapshotNotInvalidatedError instead of creating a second,
+    competing "current" version.
+    """
+
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle is None:
+        raise ValueError(f"No reporting cycle with id {reporting_cycle_id}")
+
+    if cycle.snapshot_status != "invalidated":
+        raise SnapshotNotInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot is "
+            f"'{cycle.snapshot_status}', not invalidated - there's nothing to "
+            f"replace. Use reset_snapshot() first if it needs correcting."
+        )
+
+    new_version = cycle.latest_snapshot_version + 1
+
+    result = session.execute(
+        update(ReportingCycle)
+        .where(
+            ReportingCycle.id == reporting_cycle_id,
+            ReportingCycle.snapshot_status == "invalidated",
+        )
+        .values(snapshot_status="frozen", latest_snapshot_version=new_version)
+    )
+
+    if result.rowcount == 0:
+        raise SnapshotNotInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot was already "
+            f"replaced by someone else just now."
+        )
+
+    roster = _company_roster_rows(session)
+
+    snapshot_rows = [
+        ReportingCycleParticipant(
+            reporting_cycle_id=reporting_cycle_id,
+            participant_id=participant.id,
+            name=participant.name,
+            email=participant.email,
+            company_id=participant.company_id,
+            company_name=company_name,
+            program_phase=participant.program_phase,
+            snapshot_version=new_version,
+        )
+        for participant, company_name in roster
+    ]
+
+    session.add_all(snapshot_rows)
+
+    session.add(ReportingCycleSnapshotEvent(
+        reporting_cycle_id=reporting_cycle_id,
+        event_type="captured",
+        snapshot_version=new_version,
+        actor=actor,
+        reason=None,
+        participant_count=len(snapshot_rows),
+    ))
+
+    session.commit()
+
+    Logger.success(
+        f"Captured replacement snapshot v{new_version} for "
+        f"reporting_cycle_id={reporting_cycle_id}: {len(snapshot_rows)} "
+        f"participants (by {actor})"
+    )
+
+    return snapshot_rows
+
+
+def list_snapshot_events(
+    session: Session, reporting_cycle_id: int
+) -> list[ReportingCycleSnapshotEvent]:
+    """Full capture/reset history for a cycle, newest first - backs
+    the audit trail the UI shows under "Snapshot history"."""
+
+    return list(session.execute(
+        select(ReportingCycleSnapshotEvent)
+        .where(ReportingCycleSnapshotEvent.reporting_cycle_id == reporting_cycle_id)
+        .order_by(ReportingCycleSnapshotEvent.created_at.desc())
+    ).scalars().all())
+
+
 def resolve_patch_email(
     session: Session, reporting_cycle_id: int, participant: Participant
 ) -> str:
@@ -117,26 +395,26 @@ def resolve_patch_email(
     Which email a single-cell patch (reconciliation approve, see
     lr/exporters/learning_report.py:patch_participant_cell) should
     look a participant up by in a given cycle's workbook: the
-    cycle's OWN frozen snapshot email if one was captured, since
+    cycle's OWN current frozen snapshot email if one exists, since
     that - not the participant's current live email - is what's
     actually sitting in that cycle's Email ID column. Falls back
-    to the live Participant.email for a cycle that predates this
-    feature (no snapshot row exists at all - e.g. the grandfathered
-    June/July/August 2026 cycles), where the live email has always
-    been correct because a real email edit has never happened.
-
-    Not yet called from the live reconciliation approve path
-    (lr/api/services/reconciliation_service.py) - see
-    ROSTER_SNAPSHOTS.md's Open Items. Wiring it in only matters
-    once real cycles actually have snapshots, which starts at
-    Phase 5 cutover.
+    to the live Participant.email for a cycle with no CURRENT
+    snapshot (grandfathered, or invalidated awaiting replacement) -
+    the same safe, already-tolerant behavior patch_participant_cell
+    has always had for a mismatch (a KeyError, caught and turned
+    into a warning, not a wrong write).
     """
 
-    snapshot_row = session.execute(
-        select(ReportingCycleParticipant).where(
-            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id,
-            ReportingCycleParticipant.participant_id == participant.id,
-        )
-    ).scalar_one_or_none()
+    snapshot_row = None
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle is not None and cycle.snapshot_status == "frozen":
+        snapshot_row = session.execute(
+            select(ReportingCycleParticipant).where(
+                ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id,
+                ReportingCycleParticipant.participant_id == participant.id,
+                ReportingCycleParticipant.snapshot_version == cycle.latest_snapshot_version,
+            )
+        ).scalar_one_or_none()
 
     return snapshot_row.email if snapshot_row else participant.email

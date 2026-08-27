@@ -7,7 +7,6 @@ import pandas as pd
 from pathlib import Path
 
 from openpyxl import load_workbook
-from sqlalchemy import select
 
 from config.settings import INPUT_DIR, OUTPUT_DIR, LOG_DIR, MASTER_DIR
 from config.participant_schema import CANONICAL_COLUMNS
@@ -20,7 +19,6 @@ from lr.parsers.lms_parser import LMSParser
 from lr.db.session import get_session
 from lr.db.repository import load_participants, load_reconciliation_mappings
 from lr.db import write_path
-from lr.db.models import ReportingCycleParticipant
 from lr.reports.company_report import normalize_text
 
 from lr.metadata.metadata_parser import MetadataParser
@@ -183,7 +181,11 @@ def run_reconciliation_and_report(
     # (see its own docstring) rather than ever auto-capturing one
     # itself.
 
-    from lr.db.roster_snapshot import capture_snapshot
+    from lr.db.roster_snapshot import (
+        SnapshotInvalidatedError,
+        capture_snapshot,
+        get_current_snapshot_rows,
+    )
 
     reporting_cycle, is_new_cycle = write_path.get_or_create_reporting_cycle(
         db_session,
@@ -193,14 +195,22 @@ def run_reconciliation_and_report(
         year=cycle_info["year"]
     )
 
+    # Fails here, as early as possible - before the more expensive
+    # reconciliation steps below even start - if an admin has reset
+    # this cycle's snapshot and it hasn't been explicitly replaced
+    # yet. No silent reuse of the invalidated rows, no silent
+    # fallback to the live roster. See lr/db/roster_snapshot.py.
+    if reporting_cycle.snapshot_status == "invalidated":
+        raise SnapshotInvalidatedError(
+            f"Reporting cycle {reporting_cycle.id}'s snapshot was reset and "
+            f"has not been replaced yet - an admin needs to capture a "
+            f"replacement snapshot before this cycle can be processed again."
+        )
+
     if is_new_cycle:
         capture_snapshot(db_session, reporting_cycle.id)
 
-    roster_snapshot = db_session.execute(
-        select(ReportingCycleParticipant).where(
-            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle.id
-        )
-    ).scalars().all()
+    roster_snapshot = get_current_snapshot_rows(db_session, reporting_cycle.id)
 
     snapshot_participant_ids = {
         row.participant_id for row in roster_snapshot

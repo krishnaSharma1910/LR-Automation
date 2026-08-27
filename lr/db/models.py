@@ -280,33 +280,78 @@ class ReportingCycle(Base):
         String(255), nullable=True
     )
 
+    # The roster-snapshot lifecycle state for this cycle:
+    #   "none"        - never captured. Covers BOTH a grandfathered
+    #                   pre-feature cycle (June/July/August 2026 -
+    #                   see ROSTER_SNAPSHOTS.md ground rule 5) and a
+    #                   genuinely new cycle in the brief instant
+    #                   before its first capture. Generation falls
+    #                   back to pre-snapshot behavior for this state
+    #                   (existing baked-in rows / full live roster) -
+    #                   see lr/db/roster_snapshot.py.
+    #   "frozen"      - has a valid, current, authoritative snapshot.
+    #                   latest_snapshot_version points at it.
+    #   "invalidated" - an admin explicitly reset a previously-frozen
+    #                   snapshot (see lr/db/roster_snapshot.py:
+    #                   reset_snapshot) because it was captured
+    #                   wrong. Generation refuses to proceed in this
+    #                   state - no silent live-roster fallback, no
+    #                   silent reuse of the invalidated rows. A
+    #                   replacement must be explicitly captured
+    #                   (capture_replacement_snapshot) before this
+    #                   cycle can be generated or regenerated again.
+    snapshot_status: Mapped[str] = mapped_column(
+        String(20), default="none", server_default="none"
+    )
+
+    # Which ReportingCycleParticipant.snapshot_version is the one
+    # referred to by snapshot_status above - "frozen" means this
+    # version is authoritative; "invalidated" means this is the
+    # version that got invalidated (kept, not cleared, so the UI can
+    # still show "previous snapshot: v1, 416 participants"). None
+    # while snapshot_status is "none".
+    latest_snapshot_version: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+
 
 class ReportingCycleParticipant(Base):
     """
     A cycle's frozen roster snapshot - one row per participant
-    who was active and non-SPOC the first time any file was
-    processed for this reporting_cycle_id (see
-    lr/db/roster_snapshot.py:capture_snapshot). See
-    ROSTER_SNAPSHOTS.md for the full design rationale.
+    who was active and non-SPOC at the moment this VERSION was
+    captured (see lr/db/roster_snapshot.py:capture_snapshot /
+    capture_replacement_snapshot). See ROSTER_SNAPSHOTS.md for the
+    full design rationale.
 
     Fields are deliberately denormalized (name/email/company_id/
     company_name/program_phase) rather than a live join to
     Participant - captured as they were AT SNAPSHOT TIME. A
     later edit to that participant's record (name, email,
     company, even deactivation) must never silently rewrite a
-    past cycle's history; only a fresh capture_snapshot() call
-    for a NEW cycle sees the updated Participant row. This table
-    is written once per cycle and, other than an explicit
-    Regenerate, never updated again - there is deliberately no
-    updated_at column, since the row is never expected to change
-    after creation.
+    past cycle's history; only a fresh capture for a NEW cycle (or
+    a new version of THIS cycle, via the explicit reset/replace
+    workflow) ever sees the updated Participant row. There is
+    deliberately no updated_at column - a row, once written, is
+    never modified, only ever superseded by a later version.
+
+    snapshot_version distinguishes which "generation" of the
+    snapshot a row belongs to: normally always 1 (a cycle's
+    snapshot is captured once, ever), but 2+ after an admin resets
+    an incorrectly-captured snapshot and a replacement is
+    explicitly captured (see ReportingCycle.snapshot_status /
+    reset_snapshot / capture_replacement_snapshot). Old versions'
+    rows are NEVER deleted when a new one is captured - they stay
+    as the historical record of what the invalidated snapshot
+    actually contained, which is exactly what
+    ReportingCycleSnapshotEvent.participant_count would otherwise
+    have no way to verify independently.
     """
 
     __tablename__ = "reporting_cycle_participants"
     __table_args__ = (
         UniqueConstraint(
-            "reporting_cycle_id", "participant_id",
-            name="uq_reporting_cycle_participant"
+            "reporting_cycle_id", "participant_id", "snapshot_version",
+            name="uq_reporting_cycle_participant_version"
         ),
     )
 
@@ -334,7 +379,72 @@ class ReportingCycleParticipant(Base):
         String(50), nullable=True
     )
 
+    # See class docstring. Defaults to 1 - the vast majority of
+    # cycles will only ever have one version, ever.
+    snapshot_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1"
+    )
+
     captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class ReportingCycleSnapshotEvent(Base):
+    """
+    Append-only audit trail for the roster-snapshot lifecycle -
+    same role ParticipantAuditLog plays for participant edits, but
+    scoped to cycle-level snapshot capture/reset events instead.
+    Exists because ReportingCycleParticipant rows themselves have
+    nowhere to record WHO captured them and WHY a previous version
+    was invalidated - that context lives here instead.
+
+    Every capture (the routine, automatic first-capture during
+    normal pipeline processing, AND an explicit admin replacement
+    capture) gets a "captured" row; every reset gets a "reset" row.
+    This is deliberately one small table for both event kinds
+    rather than two, since they're the same shape (cycle, version,
+    actor, optional reason, participant count, when) and are always
+    read together to reconstruct one cycle's full history.
+    """
+
+    __tablename__ = "reporting_cycle_snapshot_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    reporting_cycle_id: Mapped[int] = mapped_column(
+        ForeignKey("reporting_cycles.id"), index=True
+    )
+
+    # "captured" / "reset"
+    event_type: Mapped[str] = mapped_column(String(20))
+
+    # For "captured": the version just created. For "reset": the
+    # version that was just invalidated.
+    snapshot_version: Mapped[int] = mapped_column(Integer)
+
+    # The email of the admin who took an explicit action, or the
+    # fixed label "system:pipeline" for an automatic first capture
+    # that happened as a side effect of normal file processing (no
+    # human decided to do it, so there's no admin to attribute it
+    # to) - never null, so every row is attributable to SOMETHING.
+    actor: Mapped[str] = mapped_column(String(255))
+
+    # Required for "reset" (why the snapshot was wrong); always
+    # null for "captured" - an automatic or replacement capture
+    # doesn't have a "reason" the way an admin's deliberate
+    # invalidation does.
+    reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+    # How many participants were in the snapshot this event
+    # concerns - captured redundantly here (not just derived by
+    # counting ReportingCycleParticipant rows at read time) so this
+    # event row is a self-contained historical record even if
+    # something else about the participant rows is ever
+    # investigated or changed.
+    participant_count: Mapped[int] = mapped_column(Integer)
+
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
 

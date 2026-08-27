@@ -61,9 +61,11 @@ from lr.core.logger import Logger
 from lr.db.models import (
     AttendanceRecord,
     Company,
+    ReportingCycle,
     ReportingCycleParticipant,
     Technology,
 )
+from lr.db.roster_snapshot import SnapshotInvalidatedError, get_current_snapshot_rows
 from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
 from lr.reports.company_report import CompanyReport
@@ -294,21 +296,30 @@ def generate_from_snapshot(
     from - the cycle's frozen snapshot, written once, rather than
     rows already baked into the template.
 
-    Reads whatever ReportingCycleParticipant rows already exist
-    for this cycle - does NOT call capture_snapshot() itself (see
-    module docstring for why). An empty snapshot is not treated as
-    an error: it means either a grandfathered cycle that must never
-    get one, or a caller that deliberately hasn't captured one yet
-    - either way, write_roster_rows() ends up a no-op per company
-    and generation proceeds against whatever rows the worksheet
-    already has (its own template's, if any).
+    Reads whatever the CURRENT snapshot is via get_current_snapshot_
+    rows() - does NOT call capture_snapshot() itself (see module
+    docstring for why). Raises SnapshotInvalidatedError immediately,
+    before touching any file, if an admin has reset this cycle's
+    snapshot and a replacement hasn't been captured yet - this is
+    NOT the same as an empty snapshot. An empty snapshot (status
+    "none") is not treated as an error: it means either a
+    grandfathered cycle that must never get one, or a caller that
+    deliberately hasn't captured one yet - either way,
+    write_roster_rows() ends up a no-op per company and generation
+    proceeds against whatever rows the worksheet already has (its
+    own template's, if any).
     """
 
-    snapshot_rows = session.execute(
-        select(ReportingCycleParticipant).where(
-            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle is not None and cycle.snapshot_status == "invalidated":
+        raise SnapshotInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot was reset and "
+            f"has not been replaced yet - capture a replacement before "
+            f"generating this cycle's report again."
         )
-    ).scalars().all()
+
+    snapshot_rows = get_current_snapshot_rows(session, reporting_cycle_id)
 
     output_path = Path(output_path)
 
@@ -382,15 +393,18 @@ def regenerate_cycle(
     AttendanceRecord already stored for it - no original
     Zoom/LMS files needed or read.
 
-    Requires the cycle to already have a snapshot. Deliberately
-    does NOT call capture_snapshot() itself: a cycle with zero
-    snapshot rows is either mid-processing (its first file just
-    hasn't gone through generate_from_snapshot() yet - capturing
-    here would race that) or, more importantly, one of the
-    grandfathered pre-feature cycles (June/July/August 2026) that
-    must never get a retroactive snapshot at all (see
-    ROSTER_SNAPSHOTS.md ground rule 5). Raises rather than
-    silently doing the wrong thing in either case.
+    Requires the cycle to have a CURRENT ("frozen") snapshot.
+    Deliberately does NOT call capture_snapshot() itself: a cycle
+    with no current snapshot is either mid-processing (its first
+    file just hasn't gone through generate_from_snapshot() yet -
+    capturing here would race that), one of the grandfathered
+    pre-feature cycles (June/July/August 2026) that must never get
+    a retroactive snapshot at all (see ROSTER_SNAPSHOTS.md ground
+    rule 5), or explicitly invalidated by an admin awaiting a
+    replacement (see lr/db/roster_snapshot.py's reset/replace
+    design) - Regenerate must not bypass that state by capturing
+    (or reusing a stale) snapshot on its own. Raises rather than
+    silently doing the wrong thing in any of these cases.
 
     Always overwrites output_path from a fresh copy of
     slim_template_path - unlike generate_from_snapshot() (and
@@ -410,11 +424,16 @@ def regenerate_cycle(
     exact same code the live pipeline uses.
     """
 
-    snapshot_rows = session.execute(
-        select(ReportingCycleParticipant).where(
-            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id
+    cycle = session.get(ReportingCycle, reporting_cycle_id)
+
+    if cycle is not None and cycle.snapshot_status == "invalidated":
+        raise SnapshotInvalidatedError(
+            f"Reporting cycle {reporting_cycle_id}'s snapshot was reset and "
+            f"has not been replaced yet - capture a replacement before "
+            f"regenerating this cycle."
         )
-    ).scalars().all()
+
+    snapshot_rows = get_current_snapshot_rows(session, reporting_cycle_id)
 
     if not snapshot_rows:
 

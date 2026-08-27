@@ -572,6 +572,77 @@ static edit. Both are now imported at module level.
 
 ---
 
+## Post-merge-audit addition: snapshot reset/replace (data-integrity feature)
+
+Added after the pre-merge audit above, before the actual merge: an
+explicit, admin-only, auditable way to correct a snapshot that was
+captured wrong - the escape hatch that was genuinely missing (before this,
+the only fix was a raw database edit).
+
+**Lifecycle** (`ReportingCycle.snapshot_status`): `none` (never captured -
+covers both a grandfathered cycle and a brand-new one in the instant
+before its first capture) → `frozen` (valid, in use) → `invalidated` (an
+admin reset it) → back to `frozen` at a new version once a replacement is
+explicitly captured. Reset and replacement-capture are two SEPARATE
+actions, deliberately: reset never auto-recaptures, so an admin can fix
+the live roster first if that's what's actually wrong.
+
+**Schema** (migration `074bc2ce8069`, additive, applied to production):
+`ReportingCycle` gains `snapshot_status` / `latest_snapshot_version`.
+`ReportingCycleParticipant` gains `snapshot_version` (unique constraint
+now includes it, so v1 and v2 rows coexist - old versions are NEVER
+deleted, only superseded). New table `reporting_cycle_snapshot_events` -
+one row per capture or reset, with actor/reason/participant_count - the
+audit trail. SQLite (the sandbox) needed `op.batch_alter_table()` for the
+constraint swap; Postgres doesn't, but batch mode is transparent on both.
+
+**Enforcement is in `lr/db/roster_snapshot.py`, not the UI**: `capture_
+snapshot()` refuses (raises `SnapshotInvalidatedError`) if a cycle is
+invalidated - the automatic pipeline path can never treat "invalidated"
+as "needs capturing." `reset_snapshot()`/`capture_replacement_snapshot()`
+use a conditional atomic `UPDATE ... WHERE status = X` (not a locking
+scheme) so two concurrent attempts can't both succeed - the loser's
+`rowcount == 0` becomes a clean 409, never a silent double-processing or
+two competing "current" snapshots. `generate_from_snapshot()` and
+`regenerate_cycle()` both check status before doing anything and refuse
+outright if invalidated - no silent reuse, no silent live-roster
+fallback. `main.py`'s STEP 5.5 checks it earliest of all, before
+reconciliation even starts.
+
+**Grandfathered cycles stay protected** - `reset_snapshot()` requires
+status `frozen` to begin with, so it's structurally impossible to reset
+(or therefore ever "replace") a cycle that never had a snapshot; verified
+directly against the real June/July/August 2026 cycles, still `status=
+'none'` after all of this shipped.
+
+**API**: `POST /reporting-cycles/{id}/reset-snapshot` (body: `reason`,
+required) and `/capture-replacement-snapshot`, both `require_role
+("admin")`; `GET /snapshot-events` for the history. `ReportingCycleOut`
+gained `snapshot_status`/`snapshot_version`/`snapshot_participant_count`.
+`reporting_cycle_service.get_reporting_cycle()` now returns an augmented
+dict (matching `company_service`'s existing `_company_dict` pattern) to
+carry the computed participant count - callers that need the raw ORM row
+(the download routes) use the new `get_reporting_cycle_orm()` instead.
+
+**UI**: a Snapshot column on the Reports page (badge: frozen count /
+"Replacement required" / "—"), a per-cycle ⋮ menu with Reset Snapshot
+(only shown when frozen), Capture New Snapshot (only when invalidated),
+and Snapshot history. Reset requires a reason. Verified via stubbed-fetch
+CDP probes for both the frozen and invalidated states - real production
+cycles are all grandfathered (`none`), so this was the only safe way to
+exercise the frozen/invalidated UI paths without risking real data.
+
+**Tests**: `tests/test_snapshot_lifecycle.py` (12, sandbox) covers the
+full state machine, the grandfather protection, and two full-pipeline
+tests (invalidated cycle fails loudly with zero side effects; works again
+after an explicit replacement).
+`tests/test_reporting_cycle_snapshot_routes.py` (6, real production, real
+throwaway cycles cleaned up after) covers the HTTP layer - auth, 404s,
+409 conflicts, the full reset→replace flow, and that resetting one cycle
+never touches another. Full suite: 96 passed.
+
+---
+
 ## Running the sandbox tests locally
 
 If the API dev server (`uvicorn lr.api.app:app --reload`) is running,

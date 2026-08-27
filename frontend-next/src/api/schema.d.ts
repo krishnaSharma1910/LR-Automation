@@ -342,6 +342,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reporting-cycles/{cycle_id}/snapshot-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Snapshot Events
+         * @description Full capture/reset history for a cycle's roster snapshot,
+         *     newest first - the audit trail behind the "Snapshot history"
+         *     view (who captured/reset which version, when, and why).
+         */
+        get: operations["list_snapshot_events_reporting_cycles__cycle_id__snapshot_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reporting-cycles/{cycle_id}/reset-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Snapshot
+         * @description Admin-only: marks the cycle's current frozen snapshot as no
+         *     longer trusted, recording who and why. Does NOT delete the
+         *     invalidated snapshot's rows (they remain the historical
+         *     record) and does NOT capture a replacement - see
+         *     /capture-replacement-snapshot. The cycle cannot be generated
+         *     or regenerated again until a replacement is explicitly
+         *     captured.
+         */
+        post: operations["reset_snapshot_reporting_cycles__cycle_id__reset_snapshot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reporting-cycles/{cycle_id}/capture-replacement-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Capture Replacement Snapshot
+         * @description Admin-only: captures a brand new snapshot version from the
+         *     live roster right now, and makes it the cycle's authoritative
+         *     one again. Only valid for a cycle an admin has just reset
+         *     (snapshot_status == "invalidated") - never a way to recapture
+         *     an already-fine "frozen" snapshot, and never how a cycle gets
+         *     its very first snapshot (that happens automatically).
+         */
+        post: operations["capture_replacement_snapshot_reporting_cycles__cycle_id__capture_replacement_snapshot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/reconciliation/mappings": {
         parameters: {
             query?: never;
@@ -1382,6 +1455,44 @@ export interface components {
             year: string;
             /** Output Filename */
             output_filename: string | null;
+            /** Snapshot Status */
+            snapshot_status: string;
+            /** Snapshot Version */
+            snapshot_version: number | null;
+            /** Snapshot Participant Count */
+            snapshot_participant_count: number;
+        };
+        /** ReportingCycleSnapshotEventOut */
+        ReportingCycleSnapshotEventOut: {
+            /** Id */
+            id: number;
+            /** Event Type */
+            event_type: string;
+            /** Snapshot Version */
+            snapshot_version: number;
+            /** Actor */
+            actor: string;
+            /** Reason */
+            reason: string | null;
+            /** Participant Count */
+            participant_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** SnapshotReplacementResultOut */
+        SnapshotReplacementResultOut: {
+            /** Snapshot Version */
+            snapshot_version: number;
+            /** Participant Count */
+            participant_count: number;
+        };
+        /** SnapshotResetRequest */
+        SnapshotResetRequest: {
+            /** Reason */
+            reason: string;
         };
         /** StatusCount */
         StatusCount: {
@@ -2158,6 +2269,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_snapshot_events_reporting_cycles__cycle_id__snapshot_events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportingCycleSnapshotEventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_snapshot_reporting_cycles__cycle_id__reset_snapshot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capture_replacement_snapshot_reporting_cycles__cycle_id__capture_replacement_snapshot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotReplacementResultOut"];
                 };
             };
             /** @description Validation Error */

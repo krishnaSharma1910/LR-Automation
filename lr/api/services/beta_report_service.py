@@ -41,6 +41,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from config.settings import MASTER_DIR, OUTPUT_DIR
+from lr.api.services import reporting_cycle_service
 from lr.core.logger import Logger
 from lr.db import write_path
 from lr.db.models import Company, Participant, ReportingCycle, Technology
@@ -298,7 +299,7 @@ def upload_attendance(
     )
 
     return {
-        "reporting_cycle": cycle,
+        "reporting_cycle": reporting_cycle_service.get_reporting_cycle(db, cycle.id),
         "processed_companies": [name for name, _ in processed],
         "skipped_companies": [
             {"company": name, "reason": reason} for name, reason in skipped

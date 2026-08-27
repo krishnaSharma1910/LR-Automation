@@ -26,6 +26,14 @@ export type Company = Schemas['CompanyOut']
 export type Technology = Schemas['TechnologyOut']
 export type AttendanceRecord = Schemas['AttendanceRecordOut']
 export type ReportingCycle = Schemas['ReportingCycleOut']
+export type ReportingCycleSnapshotEvent = Schemas['ReportingCycleSnapshotEventOut']
+export type SnapshotResetRequest = Schemas['SnapshotResetRequest']
+export type SnapshotReplacementResult = Schemas['SnapshotReplacementResultOut']
+
+/** ReportingCycle.snapshot_status - see lr/db/roster_snapshot.py for the
+ * full lifecycle these three states describe. */
+export const SNAPSHOT_STATUSES = ['none', 'frozen', 'invalidated'] as const
+export type SnapshotStatus = (typeof SNAPSHOT_STATUSES)[number]
 
 export type UnmatchedAttendee = Schemas['UnmatchedAttendeeOut']
 export type UnmatchedAttendeeAction = Schemas['UnmatchedAttendeeActionOut']

@@ -265,7 +265,7 @@ def download_reporting_cycle(
     every beta-generated workbook lives (see beta_report_service).
     """
 
-    cycle = reporting_cycle_service.get_reporting_cycle(db, cycle_id)
+    cycle = reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id)
 
     if cycle is None:
         raise HTTPException(status_code=404, detail="Reporting cycle not found")
