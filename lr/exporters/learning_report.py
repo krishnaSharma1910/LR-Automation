@@ -19,7 +19,6 @@ Author:
 
 import re
 from pathlib import Path
-from shutil import copy2
 
 from openpyxl import load_workbook
 
@@ -67,102 +66,6 @@ class LearningReport:
         )
 
     @staticmethod
-    def generate(
-        template_path,
-        output_path,
-        final_attendance_df,
-        review_candidates_df,
-        ignored_df,
-        suggestions_df,
-        technology
-    ):
-        """
-        Generates the final learning report.
-
-        Each technology's Zoom report is processed in its own
-        run of main.py. To let a single submittable workbook
-        accumulate results across those runs (one technology
-        column per run), the template is only copied on the
-        first run for a given output_path; subsequent runs
-        open and add to the existing output file instead of
-        resetting it back to the blank template.
-        """
-
-        output_path = Path(output_path)
-
-        try:
-
-            if output_path.exists():
-
-                Logger.info(
-                    f"Existing report found - adding to {output_path.name}"
-                )
-
-            else:
-
-                copy2(
-                    template_path,
-                    output_path
-                )
-
-            workbook = load_workbook(
-                output_path
-            )
-
-        except PermissionError:
-
-            raise PermissionError(
-                f"Cannot open '{output_path.name}' - it looks like the "
-                f"file is open in Excel (or another program). Please "
-                f"close it and run this again."
-            )
-
-        processed_companies, skipped_companies = (
-            LearningReport.apply_attendance_updates(
-                workbook,
-                final_attendance_df,
-                review_candidates_df,
-                ignored_df,
-                suggestions_df,
-                technology,
-            )
-        )
-
-        # --------------------------------------------------
-        # Save workbook
-        # --------------------------------------------------
-
-        try:
-
-            workbook.save(output_path)
-
-        except PermissionError:
-
-            raise PermissionError(
-                f"Cannot save '{output_path.name}' - it looks like the "
-                f"file is open in Excel (or another program). Please "
-                f"close it and run this again."
-            )
-
-        # --------------------------------------------------
-        # Summary report
-        # --------------------------------------------------
-
-        Logger.info(
-            f"Processed companies ({len(processed_companies)}):"
-        )
-
-        for company, sheet_name in processed_companies:
-            Logger.info(f"  - {company} -> {sheet_name}")
-
-        Logger.warning(
-            f"Skipped companies ({len(skipped_companies)}):"
-        )
-
-        for company, reason in skipped_companies:
-            Logger.warning(f"  - {company}: {reason}")
-
-    @staticmethod
     def apply_attendance_updates(
         workbook,
         final_attendance_df,
@@ -174,18 +77,18 @@ class LearningReport:
         """
         Writes one technology's attendance values into every
         company worksheet the input file actually covers.
-        Extracted out of generate() so the roster-snapshot
-        generation path (lr/exporters/snapshot_report.py) can
-        reuse the EXACT same per-company update logic against a
-        workbook whose roster rows came from a
-        ReportingCycleParticipant snapshot instead of a
-        pre-baked template - see ROSTER_SNAPSHOTS.md Phase 2.
-        Behavior is unchanged from before this was pulled out;
-        generate() below still calls this the same way it always
-        computed this loop inline.
 
-        Returns (processed_companies, skipped_companies), the
-        same shape generate() has always logged from this loop.
+        Originally the inline body of a now-deleted generate()
+        method (pre-roster-snapshot; superseded by
+        lr/exporters/snapshot_report.py:generate_from_snapshot(),
+        see ROSTER_SNAPSHOTS.md Phase 5) - extracted out unchanged
+        so generate_from_snapshot() could reuse the exact same
+        per-company update logic against a workbook whose roster
+        rows come from a ReportingCycleParticipant snapshot instead
+        of a pre-baked template. This is now the only place this
+        logic lives; nothing computes it inline anymore.
+
+        Returns (processed_companies, skipped_companies).
         """
 
         attendance_lookup = CompanyReport.build_attendance_lookup(
@@ -282,10 +185,10 @@ class LearningReport:
         participant, and the file that's already sitting in
         data/output - the one /reporting-cycles/{id}/download
         actually streams - needs to reflect that too, not just
-        the database. Re-running the full generate() pipeline
-        for one cell would require the original source files and
-        would touch every company's sheet again; this only opens
-        the one sheet and writes the one cell.
+        the database. Re-running the full generation pipeline
+        for one cell would require re-deriving every company's
+        sheet again; this only opens the one sheet and writes the
+        one cell.
 
         Marks the cell CORRECTED_FILL, same as an automatic
         email-reconciliation fix, since a human just confirmed

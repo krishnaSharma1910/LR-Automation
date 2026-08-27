@@ -228,7 +228,7 @@ def test_dropout_between_two_cycles_and_regenerate_reproduces_the_first(tmp_path
 def test_regenerate_without_prior_upload_is_rejected():
     session = get_sandbox_session()
     from lr.db import write_path
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="September", year="2026"
     )
     session.close()

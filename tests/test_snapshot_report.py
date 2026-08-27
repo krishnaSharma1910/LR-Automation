@@ -123,7 +123,7 @@ def test_write_roster_rows_places_participants_correctly(slim_path):
     write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
     snapshot = capture_snapshot(session, cycle.id)
@@ -202,9 +202,13 @@ def test_generate_from_snapshot_accumulates_across_two_technology_files(
 ):
     session = get_sandbox_session()
 
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
+    # generate_from_snapshot() no longer captures a snapshot itself
+    # (see its docstring) - the caller decides when, exactly like
+    # main.py's is_new_cycle gate.
+    capture_snapshot(session, cycle.id)
 
     output_path = tmp_path / "output.xlsx"
 
@@ -281,7 +285,7 @@ def test_generate_from_snapshot_accumulates_across_two_technology_files(
 def test_regenerate_rejects_cycle_with_no_snapshot():
     session = get_sandbox_session()
 
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="August", year="2026"
     )
 
@@ -296,7 +300,7 @@ def test_regenerate_rejects_cycle_with_no_snapshot():
 def test_regenerate_rebuilds_purely_from_database(slim_path, tmp_path):
     session = get_sandbox_session()
 
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
     snapshot = capture_snapshot(session, cycle.id)

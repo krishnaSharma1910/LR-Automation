@@ -126,7 +126,21 @@ def finish_batch_run_file(
 
 def get_or_create_reporting_cycle(
     session, cohort: str, phase: str, month: str, year: str
-) -> ReportingCycle:
+) -> tuple[ReportingCycle, bool]:
+    """
+    Returns (cycle, was_created). was_created matters beyond mere
+    bookkeeping: it is the ONLY reliable way to tell "a genuinely
+    new cycle, safe to capture a roster snapshot for" apart from
+    "an existing cycle that happens to have zero snapshot rows" -
+    which is exactly the situation every cycle that predates the
+    roster-snapshot feature is in (June/July/August 2026 - see
+    ROSTER_SNAPSHOTS.md ground rule 5). "Does this cycle have a
+    snapshot yet" cannot distinguish those two cases; "was this
+    row just inserted, right now, in this call" can. Callers that
+    skip capturing a snapshot when was_created is False are what
+    keeps a grandfathered cycle from ever getting one retroactively
+    just because a later file happens to touch it again.
+    """
 
     cycle = session.execute(
         select(ReportingCycle).where(
@@ -137,16 +151,17 @@ def get_or_create_reporting_cycle(
         )
     ).scalar_one_or_none()
 
-    if cycle is None:
+    if cycle is not None:
+        return cycle, False
 
-        cycle = ReportingCycle(
-            cohort=cohort, phase=phase, month=month, year=year
-        )
+    cycle = ReportingCycle(
+        cohort=cohort, phase=phase, month=month, year=year
+    )
 
-        session.add(cycle)
-        session.commit()
+    session.add(cycle)
+    session.commit()
 
-    return cycle
+    return cycle, True
 
 
 def set_reporting_cycle_output_filename(
@@ -154,7 +169,8 @@ def set_reporting_cycle_output_filename(
 ) -> None:
     """
     Keeps ReportingCycle.output_filename in sync with what
-    LearningReport.generate() actually just wrote, every time a
+    generation actually just wrote (snapshot_report.
+    generate_from_snapshot() as of Phase 5 cutover), every time a
     report is generated or added to.
 
     Before this, output_filename was only ever set once, by the

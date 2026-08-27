@@ -11,14 +11,21 @@ Purpose:
     Company_Layout_Template.xlsx's pre-baked participant rows.
     See ROSTER_SNAPSHOTS.md Phases 2 and 3.
 
-    Deliberately NOT wired into the live main.py/write_path
-    pipeline yet - same reasoning as lr/db/roster_snapshot.py:
-    this is proven against the sandbox first (see
-    tests/test_snapshot_report.py), never against production,
-    until Phase 5 cutover. Nothing here touches
-    data/master/Company_Layout_Template.xlsx or data/output/*
-    directly; callers choose the paths, and every test in this
-    feature points them at throwaway locations.
+    Wired into the live pipeline as of Phase 5 cutover
+    (main.py:run_reconciliation_and_report). Nothing in this
+    module touches data/master/Company_Layout_Template.xlsx or
+    data/output/* directly - callers choose the paths (main.py
+    points at the real, lazily-built slim template; every test
+    here points at throwaway locations instead).
+
+    generate_from_snapshot() deliberately does NOT call
+    capture_snapshot() itself - capturing is the CALLER's
+    decision, made once, at the point a cycle is first resolved
+    (see main.py's is_new_cycle gate). A cycle with zero snapshot
+    rows here is read as "this cycle has none, by design" (a
+    grandfathered pre-feature cycle) rather than "capture one now"
+    - baking that decision into generation itself would have no
+    way to tell those two situations apart.
 
     generate_from_snapshot() reuses
     LearningReport.apply_attendance_updates() completely
@@ -57,7 +64,6 @@ from lr.db.models import (
     ReportingCycleParticipant,
     Technology,
 )
-from lr.db.roster_snapshot import capture_snapshot
 from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
 from lr.reports.company_report import CompanyReport
@@ -275,17 +281,28 @@ def generate_from_snapshot(
     technology,
 ):
     """
-    LearningReport.generate()'s roster-snapshot counterpart:
-    identical accumulate-across-runs behavior (the template is
-    only copied the first time output_path doesn't exist yet;
-    later calls open and add to it), and identical attendance-
-    writing behavior (apply_attendance_updates(), completely
-    unchanged). The only difference is where a worksheet's roster
-    rows come from - the cycle's frozen snapshot, written once,
-    rather than rows already baked into the template.
-    """
+    The roster-snapshot generation path - as of Phase 5 cutover,
+    this is what the live pipeline actually calls (the pre-
+    snapshot LearningReport.generate() it replaced has been
+    deleted; see git history / ROSTER_SNAPSHOTS.md if it's ever
+    needed as a reference). Identical accumulate-across-runs
+    behavior to what that old function had (the template is only
+    copied the first time output_path doesn't exist yet; later
+    calls open and add to it), and identical attendance-writing
+    behavior (apply_attendance_updates(), completely unchanged).
+    The only difference is where a worksheet's roster rows come
+    from - the cycle's frozen snapshot, written once, rather than
+    rows already baked into the template.
 
-    capture_snapshot(session, reporting_cycle_id)
+    Reads whatever ReportingCycleParticipant rows already exist
+    for this cycle - does NOT call capture_snapshot() itself (see
+    module docstring for why). An empty snapshot is not treated as
+    an error: it means either a grandfathered cycle that must never
+    get one, or a caller that deliberately hasn't captured one yet
+    - either way, write_roster_rows() ends up a no-op per company
+    and generation proceeds against whatever rows the worksheet
+    already has (its own template's, if any).
+    """
 
     snapshot_rows = session.execute(
         select(ReportingCycleParticipant).where(

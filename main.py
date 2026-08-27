@@ -7,6 +7,7 @@ import pandas as pd
 from pathlib import Path
 
 from openpyxl import load_workbook
+from sqlalchemy import select
 
 from config.settings import INPUT_DIR, OUTPUT_DIR, LOG_DIR, MASTER_DIR
 from config.participant_schema import CANONICAL_COLUMNS
@@ -19,6 +20,7 @@ from lr.parsers.lms_parser import LMSParser
 from lr.db.session import get_session
 from lr.db.repository import load_participants, load_reconciliation_mappings
 from lr.db import write_path
+from lr.db.models import ReportingCycleParticipant
 from lr.reports.company_report import normalize_text
 
 from lr.metadata.metadata_parser import MetadataParser
@@ -168,15 +170,22 @@ def run_reconciliation_and_report(
     # any Excel file is written and before the more expensive
     # reconciliation steps below even start.
     #
-    # capture_snapshot() is idempotent: the first file processed
-    # for a cycle captures its roster; every later file for that
-    # SAME cycle (a second technology, a correction re-run) reads
-    # the same rows back unchanged. Nothing here ever recomputes
-    # an already-captured snapshot.
+    # A snapshot is captured ONLY when this call just created the
+    # cycle (is_new_cycle) - never for an existing one, even if it
+    # currently has zero snapshot rows. That second case is exactly
+    # what every cycle that predates this feature looks like
+    # (June/July/August 2026 - see ROSTER_SNAPSHOTS.md ground rule
+    # 5): "does this cycle have a snapshot yet" cannot tell a brand
+    # new cycle apart from a grandfathered one being touched again,
+    # but "was this cycle row just created, right now" can. A
+    # grandfathered cycle keeps roster_snapshot empty forever, and
+    # generate_from_snapshot() below is written to cope with that
+    # (see its own docstring) rather than ever auto-capturing one
+    # itself.
 
     from lr.db.roster_snapshot import capture_snapshot
 
-    reporting_cycle = write_path.get_or_create_reporting_cycle(
+    reporting_cycle, is_new_cycle = write_path.get_or_create_reporting_cycle(
         db_session,
         cohort=cycle_info["cohort"],
         phase=cycle_info["phase"],
@@ -184,7 +193,15 @@ def run_reconciliation_and_report(
         year=cycle_info["year"]
     )
 
-    roster_snapshot = capture_snapshot(db_session, reporting_cycle.id)
+    if is_new_cycle:
+        capture_snapshot(db_session, reporting_cycle.id)
+
+    roster_snapshot = db_session.execute(
+        select(ReportingCycleParticipant).where(
+            ReportingCycleParticipant.reporting_cycle_id == reporting_cycle.id
+        )
+    ).scalars().all()
+
     snapshot_participant_ids = {
         row.participant_id for row in roster_snapshot
     }
@@ -546,9 +563,22 @@ def run_reconciliation_and_report(
         # participants), so they're correctly excluded here too -
         # consistent with SPOCs never appearing in a report row or
         # an analytics query either.
-        snapshot_scoped_participant_df = participant_df[
-            participant_df["participant_id"].isin(snapshot_participant_ids)
-        ]
+        #
+        # A cycle that predates this feature (June/July/August
+        # 2026 - is_new_cycle was False and it has NO snapshot at
+        # all, by design) is a different situation, not a "snapshot
+        # empty, so scope to nothing" bug: there is no snapshot for
+        # it, ever, so there is nothing to be strict about relative
+        # to. Falling back to the full live roster there is exactly
+        # PRE-cutover behavior, preserved on purpose - not a
+        # snapshot being silently overridden or replaced, since one
+        # never existed for that cycle to begin with.
+        if roster_snapshot:
+            snapshot_scoped_participant_df = participant_df[
+                participant_df["participant_id"].isin(snapshot_participant_ids)
+            ]
+        else:
+            snapshot_scoped_participant_df = participant_df
 
         write_path.write_attendance(
             db_session,

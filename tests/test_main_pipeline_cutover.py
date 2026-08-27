@@ -30,6 +30,13 @@ Purpose:
     - The STEP 10 write-path failure boundary still isolates a
       peripheral bookkeeping problem from an already-successfully-
       generated Excel report.
+    - A GRANDFATHERED cycle (one that already existed before this
+      feature shipped, with zero snapshot rows - e.g. the real
+      June/July/August 2026 cycles) never gets a snapshot
+      retroactively just because a later file touches it again,
+      and keeps working exactly as it did pre-cutover for that
+      cycle specifically (full live roster, existing baked-in
+      Excel rows) rather than silently writing nothing.
 
 Usage:
     pytest tests/test_main_pipeline_cutover.py -v
@@ -47,9 +54,12 @@ import pytest
 from openpyxl import load_workbook
 
 import main
+from config.settings import MASTER_DIR
+from lr.db import write_path
 from lr.db.models import AttendanceRecord, Participant, ReportingCycleParticipant
 from lr.db.sandbox_seed import seed_sandbox
 from lr.db.sandbox_session import get_sandbox_session
+from lr.exporters import snapshot_report
 from lr.reports.company_report import CompanyReport
 
 EMAIL_COL = "Email"
@@ -222,5 +232,122 @@ def test_step_10_failure_does_not_destroy_a_generated_excel_report(tmp_path, mon
     column_map = CompanyReport.get_column_mapping(workbook["Aon"])
     participant_rows = CompanyReport.get_participant_rows(workbook["Aon"], column_map)
     assert "asha.menon@aon-seed.example" in participant_rows
+
+    session.close()
+
+
+def test_grandfathered_cycle_never_gets_a_retroactive_snapshot(tmp_path):
+    """
+    The exact real production scenario this test exists to catch:
+    June/July/August 2026 already existed in the database (and
+    already had a real Excel file with baked-in participant rows,
+    written by the OLD generate()) before this feature ever
+    shipped. If any of them is ever touched again - another
+    technology file, a correction - the cutover code must NOT
+    treat "zero snapshot rows" as "capture one now": that would
+    silently apply TODAY's roster to a cycle that's supposed to be
+    frozen in history, which is exactly the bug this whole feature
+    exists to prevent, just introduced by the cutover itself.
+
+    Simulates the pre-existing state directly: a ReportingCycle row
+    with no snapshot, plus an output file with rows already baked
+    in (built here the same way the OLD generate() would have left
+    them - straight from the live roster, never via a snapshot) -
+    rather than via run_reconciliation_and_report(), since that's
+    what a REAL grandfathered cycle already looks like on disk
+    before this test even starts.
+    """
+
+    session = get_sandbox_session()
+
+    # August 2026 already exists, pre-feature: a ReportingCycle row
+    # with zero ReportingCycleParticipant rows.
+    grandfathered_cycle, is_new = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="August", year="2026"
+    )
+    assert is_new is True  # first time ANY code creates this row
+    assert (
+        session.query(ReportingCycleParticipant)
+        .filter_by(reporting_cycle_id=grandfathered_cycle.id)
+        .count()
+        == 0
+    )
+
+    # Build the pre-existing output file: rows baked in directly
+    # from the live roster, exactly what the OLD generate() would
+    # have produced - never sourced from a snapshot.
+    slim_path = snapshot_report.ensure_slim_template(
+        MASTER_DIR / "Company_Layout_Template.xlsx", tmp_path / "slim.xlsx"
+    )
+    output_path = tmp_path / "august_output.xlsx"
+
+    class _RosterRow:
+        def __init__(self, participant, company_name):
+            self.name = participant.name
+            self.email = participant.email
+            self.company_name = company_name
+            self.program_phase = participant.program_phase
+
+    aon = session.query(Participant).filter_by(
+        email="asha.menon@aon-seed.example"
+    ).one().company_id
+
+    import shutil
+    from openpyxl import load_workbook as _load_workbook
+    shutil.copy2(slim_path, output_path)
+    pre_existing_workbook = _load_workbook(output_path)
+    aon_roster = [
+        _RosterRow(p, "Aon")
+        for p in session.query(Participant).filter_by(
+            is_active=True, is_spoc=False, company_id=aon
+        ).all()
+    ]
+    snapshot_report.write_roster_rows(pre_existing_workbook["Aon"], aon_roster)
+    pre_existing_workbook.save(output_path)
+
+    # A late correction file arrives for August - the exact
+    # scenario that must not retroactively snapshot anything.
+    succeeded = main.run_reconciliation_and_report(
+        attendance_df=_attendance_df({"asha.menon@aon-seed.example": 45}),
+        technology="Cloud Computing",
+        output_path=output_path,
+        cycle_info={"cohort": "6", "phase": "2", "month": "August", "year": "2026"},
+        db_session=session,
+    )
+
+    assert succeeded is True
+
+    # Still zero snapshot rows - nothing was captured retroactively.
+    assert (
+        session.query(ReportingCycleParticipant)
+        .filter_by(reporting_cycle_id=grandfathered_cycle.id)
+        .count()
+        == 0
+    )
+
+    # The existing baked-in rows still got the new attendance
+    # value written into them - the cycle keeps working, just
+    # without ever gaining a snapshot.
+    workbook = load_workbook(output_path)
+    column_map = CompanyReport.get_column_mapping(workbook["Aon"])
+    participant_rows = CompanyReport.get_participant_rows(workbook["Aon"], column_map)
+    cc_column = CompanyReport.find_technology_column(column_map, "Cloud Computing")
+    assert (
+        workbook["Aon"].cell(
+            row=participant_rows["asha.menon@aon-seed.example"], column=cc_column
+        ).value
+        == 45
+    )
+
+    # AttendanceRecord was still written for this cycle (the
+    # pre-cutover, full-live-roster fallback), not silently dropped.
+    asha = session.query(Participant).filter_by(
+        email="asha.menon@aon-seed.example"
+    ).one()
+    records = session.query(AttendanceRecord).filter_by(
+        reporting_cycle_id=grandfathered_cycle.id, participant_id=asha.id
+    ).all()
+    assert len(records) == 1
+    assert records[0].raw_minutes == 45
 
     session.close()

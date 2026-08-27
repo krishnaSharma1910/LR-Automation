@@ -57,7 +57,7 @@ def test_snapshot_excludes_spocs_and_inactive():
 
     session = get_sandbox_session()
 
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
 
@@ -80,7 +80,7 @@ def test_snapshot_is_captured_once_and_never_recomputed():
 
     session = get_sandbox_session()
 
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
 
@@ -114,7 +114,7 @@ def test_earlier_cycle_snapshot_survives_a_later_dropout_and_company_move():
 
     session = get_sandbox_session()
 
-    june = write_path.get_or_create_reporting_cycle(
+    june, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="June", year="2026"
     )
 
@@ -138,7 +138,7 @@ def test_earlier_cycle_snapshot_survives_a_later_dropout_and_company_move():
 
     session.commit()
 
-    august = write_path.get_or_create_reporting_cycle(
+    august, _ = write_path.get_or_create_reporting_cycle(
         session, cohort="6", phase="2", month="August", year="2026"
     )
     august_snapshot = capture_snapshot(session, august.id)

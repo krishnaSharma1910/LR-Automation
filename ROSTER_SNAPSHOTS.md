@@ -4,11 +4,14 @@ Living document. Written to survive context loss between sessions — if you
 are picking this up cold, read "Why", "Facts established", and "Decisions
 made" before touching any code. Tick boxes as phases complete.
 
-**Status:** Phases 0-5's pipeline cutover complete and verified (77/77 tests
-passing, including against the real production database). The real
-pipeline now generates from the roster snapshot. Not yet merged to `main`
-or pushed - see Phase 5 checklist for what's left (merge + retiring the
-old code path).
+**Status:** Phases 0-5's pipeline cutover complete, audited, and verified
+(78/78 tests passing, including against the real production database). A
+dedicated pre-merge audit (see Phase 5 section below) found and fixed one
+real, serious gap - a grandfathered cycle could have been given a
+retroactive snapshot - before it ever reached production traffic. The old
+`LearningReport.generate()` has been deleted (confirmed zero callers). The
+real pipeline now generates from the roster snapshot. Not yet merged to
+`main` - see Phase 5 checklist for what's left.
 **Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
 `main` is untouched and stays deployable until the merge happens.
 
@@ -470,31 +473,102 @@ by static review alone:**
    grandfathered cycle with no snapshot at all.
 
 **"Retire the old baked-in-rows template approach" - what this concretely
-means**: `LearningReport.generate()` (the pre-cutover function) still
-exists in the codebase, unmodified, and is no longer called from anywhere
-except the still-existing `LearningReport.build_output_filename()` static
-helper it shares a class with. It was deliberately NOT deleted in this
-same change - it's zero-risk dead code, and keeping it costs nothing while
-this cutover is still fresh (a reference point if something needs
-comparing, though rolling back would really mean reverting this commit,
-not resurrecting `generate()` piecemeal). The actual "old approach" -
-`Company_Layout_Template.xlsx` being opened directly and read for its
-pre-baked participant rows - is genuinely retired: nothing in the live
-pipeline opens that file directly anymore; it is only ever a `source_path`
-for `ensure_slim_template()`, exactly once. Deleting `generate()` outright
-is left for a later, separate cleanup once this cutover has run in
-production for a while.
+means**: `Company_Layout_Template.xlsx` being opened directly and read for
+its pre-baked participant rows is retired - nothing in the live pipeline
+opens that file directly anymore; it is only ever a `source_path` for
+`ensure_slim_template()`, exactly once. `LearningReport.generate()` itself
+(the pre-cutover function) was confirmed to have zero remaining callers
+(grepped the whole repo for `LearningReport.generate(` - only comments/
+docstrings referenced it by name, no actual call site) during the
+pre-merge audit below, and was deleted outright rather than left as dead
+code - `apply_attendance_updates()` and `build_output_filename()`, the
+two pieces of it still genuinely used, were already extracted as
+independent staticmethods before this, so deleting it touched nothing
+else. Full suite re-verified green immediately after (78 passed).
 
-**Tests run**: full suite, 77 passed (74 from Phases 0-4 plus 3 new in
-`tests/test_main_pipeline_cutover.py`, which calls `main.
-run_reconciliation_and_report()` directly against the sandbox with a
-synthetic, already-parsed `attendance_df` - Zoom/LMS parsing itself, steps
-1-5, is completely untouched by this cutover, so re-testing it wasn't
-necessary). Also ran the reconciliation-approve tests
+**Tests run**: full suite, 78 passed after the pre-merge audit fixes below
+(74 from Phases 0-4 plus 4 in `tests/test_main_pipeline_cutover.py`, which
+calls `main.run_reconciliation_and_report()` directly against the sandbox
+with a synthetic, already-parsed `attendance_df` - Zoom/LMS parsing
+itself, steps 1-5, is completely untouched by this cutover, so re-testing
+it wasn't necessary). Also ran the reconciliation-approve tests
 (`test_approve_mapping_resolves_pending_row_and_writes_attendance`,
 `test_reset_approved_row_warns_about_side_effects`) against real
 production Postgres specifically, since they're the ones exercising the
 now-changed `_patch_report_cell` path.
+
+## Pre-merge audit (found and fixed a real bug before it shipped)
+
+A dedicated audit pass, done specifically because merging this changes the
+actual live pipeline, checked 8 things. **One of them (#7) surfaced a
+serious, previously-undetected gap** - the tests above were green, but
+they never happened to exercise the one scenario where it mattered.
+
+1. **Any remaining `LearningReport.generate()` calls in production
+   paths?** None (verified by grepping the whole repo). Since deleted -
+   see above.
+2. **Any remaining live `Participant` queries that can affect report
+   membership?** None. Every `select(Participant)` in the codebase was
+   individually checked: identity-matching (`load_participants`, one call
+   site), CRUD, roster sync, or a suggest-only reconciliation candidate
+   (`write_unmatched_attendees` - never written to Excel or promoted
+   automatically). `company_report.py`, `learning_report.py`, and
+   `snapshot_report.py` - the modules that actually decide report/DB
+   membership - reference only `ReportingCycleParticipant`, never
+   `Participant`, confirmed by grep.
+3. **Any accidental fallback from snapshot to live roster?** None
+   structural - traced every `try/except` near the snapshot/generation
+   call chain in `main.py` and found the cycle-resolution and generation
+   calls sit entirely outside any of them. The one INTENTIONAL, narrow
+   exception is documented under #6/#7 below and is not the "accidental"
+   kind this question is about.
+4. **Database migration status on production?** At head (`2a9cb171ed96`),
+   confirmed via `alembic current`.
+5. **Does `regenerate_cycle` respect the frozen snapshot?** Yes - it
+   queries `ReportingCycleParticipant` directly, never `Participant`, and
+   raises rather than capturing one if none exists.
+6. **Do reports generated before the migration still work?** Yes - the
+   three real pre-existing files (June/July/August 2026) were opened
+   directly and confirmed to still load correctly with their original
+   rows intact, file hashes/mtimes unchanged from before this session's
+   work. The download route was never touched.
+7. **Is the snapshot captured once per cycle, not recaptured/replaced
+   during generation? THIS IS WHERE THE REAL BUG WAS.** The as-shipped
+   Phase 5 code called `capture_snapshot()` unconditionally at the top of
+   both `main.py`'s STEP 5.5 and inside `generate_from_snapshot()`
+   itself. `capture_snapshot()`'s own idempotency check ("does this cycle
+   already have snapshot rows") cannot distinguish a genuinely new cycle
+   from an existing, grandfathered one that simply has never had a
+   snapshot **by design** (June/July/August 2026, all three confirmed via
+   direct query to have exactly zero `ReportingCycleParticipant` rows).
+   If ANY of those three cycles had been touched again after this cutover
+   shipped - a routine, expected event (a late correction, an LMS file
+   arriving after the Zoom files) - it would have silently captured a
+   snapshot from TODAY's roster and treated it as that cycle's historical
+   one. **Fixed**: `write_path.get_or_create_reporting_cycle()` now
+   returns `(cycle, was_created)`; `main.py` captures a snapshot only when
+   `was_created` is True; `generate_from_snapshot()` no longer captures
+   anything itself, only reads whatever rows already exist (capturing is
+   now entirely the caller's decision). A grandfathered cycle therefore
+   keeps zero snapshot rows forever, and both `write_attendance()`'s
+   participant scoping and Excel roster-row writing correctly fall back
+   to pre-cutover behavior (full live roster; existing baked-in rows) for
+   that cycle specifically - a deliberate, narrow fallback that only ever
+   applies to a cycle with NO snapshot at all, never one that overrides
+   or replaces an existing snapshot. Proven directly by
+   `test_grandfathered_cycle_never_gets_a_retroactive_snapshot`, which
+   simulates a real pre-existing cycle (DB row + baked-in-rows output
+   file, no snapshot) and confirms a later file touching it still gets
+   zero snapshot rows, still writes attendance correctly into the
+   existing rows, and still gets an `AttendanceRecord`.
+8. **Can the old `LearningReport.generate()` be safely deleted?** Yes -
+   confirmed zero callers, deleted (see above).
+
+**A second, smaller bug was also caught while fixing #7**: the rewritten
+STEP 5.5 used `select(ReportingCycleParticipant)` without either being
+imported in `main.py` - an immediate `NameError` on first real use, caught
+by re-running the test suite right after the fix rather than trusting the
+static edit. Both are now imported at module level.
 
 ---
 

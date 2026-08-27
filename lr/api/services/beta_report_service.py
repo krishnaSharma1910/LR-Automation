@@ -221,13 +221,17 @@ def upload_attendance(
             "No rows matched an active sandbox participant - nothing to process"
         )
 
-    cycle = write_path.get_or_create_reporting_cycle(
+    cycle, _is_new_cycle = write_path.get_or_create_reporting_cycle(
         db, cohort=cohort, phase=phase, month=month, year=year
     )
 
     # Resolved BEFORE generation, same as the live pipeline after
     # cutover: this cycle's snapshot is what decides who's on the
     # roster from here on, not the live participant table.
+    # capture_snapshot() is idempotent and there's no grandfather
+    # concept in the sandbox (every beta cycle post-dates this
+    # feature by construction), so it's always safe to call
+    # unconditionally here, unlike main.py's is_new_cycle gate.
     roster_snapshot = capture_snapshot(db, cycle.id)
     snapshot_participant_ids = {row.participant_id for row in roster_snapshot}
 
