@@ -261,6 +261,11 @@ export default function ReportsPage() {
                               Snapshot history
                             </DropdownMenuItem>
                           )}
+                          {cycle.snapshot_status === 'none' && (
+                            <DropdownMenuItem disabled>
+                              No actions available
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>

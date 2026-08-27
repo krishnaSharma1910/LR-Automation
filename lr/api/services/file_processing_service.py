@@ -36,6 +36,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from config.settings import UPLOAD_DIR
+from lr.api.services import reporting_cycle_service
 from lr.db.session import get_session
 from lr.db.models import BatchRun, BatchRunFile, ReportingCycle
 
@@ -204,15 +205,14 @@ def _reporting_cycles_touched(folder_path: str) -> list[dict]:
             .distinct()
         ).scalars().all()
 
+        # reporting_cycle_service.get_reporting_cycle() - not a
+        # hand-rolled dict - so this carries the same snapshot_
+        # status/snapshot_version/snapshot_participant_count fields
+        # ReportingCycleOut now requires; a plain id/cohort/phase/
+        # month/year/output_filename dict predates those fields and
+        # fails response validation.
         return [
-            {
-                "id": cycle.id,
-                "cohort": cycle.cohort,
-                "phase": cycle.phase,
-                "month": cycle.month,
-                "year": cycle.year,
-                "output_filename": cycle.output_filename,
-            }
+            reporting_cycle_service.get_reporting_cycle(session, cycle.id)
             for cycle in cycles
         ]
 

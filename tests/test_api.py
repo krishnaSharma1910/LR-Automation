@@ -36,8 +36,13 @@ from lr.db.models import (
     UnmatchedAttendee,
     AttendanceRecord,
     ReconciliationMapping,
+    BatchRun,
+    BatchRunFile,
+    ReportingCycle,
 )
-from lr.db import user_admin
+from lr.db import user_admin, write_path
+from lr.api.schemas.reporting_cycle import ReportingCycleOut
+from lr.api.services.file_processing_service import _reporting_cycles_touched
 
 client = TestClient(app)
 
@@ -695,6 +700,64 @@ def test_batch_upload_skips_unsupported_and_continues():
     assert response.status_code == 200
     body = response.json()
     assert body["results"][0]["status"] == "skipped"
+
+
+def test_reporting_cycles_touched_matches_the_response_schema():
+    """
+    Regression test: _reporting_cycles_touched() used to hand-roll
+    a plain id/cohort/phase/month/year/output_filename dict for
+    each cycle a batch run touched - predating ReportingCycleOut
+    gaining snapshot_status/snapshot_version/snapshot_
+    participant_count, so a real successful batch upload raised
+    ResponseValidationError (500) despite the files themselves
+    having processed correctly. No existing batch test caught this
+    because the only prior case exercised (an unsupported file
+    type) never reaches a successful ReportingCycle at all, leaving
+    _reporting_cycles_touched()'s list empty. This builds the
+    minimal real BatchRun/BatchRunFile/ReportingCycle rows needed
+    to exercise it directly, without needing a real Zoom/LMS file.
+    """
+
+    session = get_session()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="PytestBatch", phase="1", month="Pytest", year="2099"
+    )
+
+    batch_run = BatchRun(folder_path="pytest-batch-schema-check", status="completed")
+    session.add(batch_run)
+    session.flush()
+
+    session.add(
+        BatchRunFile(
+            batch_run_id=batch_run.id,
+            file_name="pytest.csv",
+            detected_type="zoom",
+            status="success",
+            reporting_cycle_id=cycle.id,
+        )
+    )
+    session.commit()
+
+    batch_run_id = batch_run.id
+    cycle_id = cycle.id
+
+    try:
+        touched = _reporting_cycles_touched("pytest-batch-schema-check")
+
+        assert len(touched) == 1
+        # Must not raise - this is exactly what FastAPI's response
+        # serialization does, and exactly what raised before the fix.
+        ReportingCycleOut(**touched[0])
+        assert touched[0]["id"] == cycle_id
+        assert touched[0]["snapshot_status"] == "none"
+
+    finally:
+        session.query(BatchRunFile).filter_by(batch_run_id=batch_run_id).delete()
+        session.query(BatchRun).filter_by(id=batch_run_id).delete()
+        session.query(ReportingCycle).filter_by(id=cycle_id).delete()
+        session.commit()
+        session.close()
 
 
 # ---------------------------------------------------------
