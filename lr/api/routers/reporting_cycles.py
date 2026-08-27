@@ -9,6 +9,7 @@ from lr.api.dependencies import get_db, PaginationParams
 from lr.api.auth import CurrentUser, get_current_user, require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.reporting_cycle import (
+    RegenerateResultOut,
     ReportingCycleOut,
     ReportingCycleSnapshotEventOut,
     SnapshotReplacementResultOut,
@@ -173,3 +174,34 @@ def capture_replacement_snapshot(
         "snapshot_version": cycle.latest_snapshot_version,
         "participant_count": participant_count,
     }
+
+
+@router.post(
+    "/{cycle_id}/regenerate",
+    response_model=RegenerateResultOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+def regenerate_reporting_cycle(cycle_id: int, db: Session = Depends(get_db)):
+    """
+    Admin-only: rebuilds this cycle's entire workbook from its
+    CURRENT frozen snapshot and every AttendanceRecord already
+    stored for it - no new file needs to arrive. This is what
+    turns a captured replacement snapshot (see
+    /capture-replacement-snapshot) into an actual corrected Excel
+    deliverable, not just a corrected database record.
+
+    Refuses (409, not a silent fallback) a cycle whose snapshot
+    is invalidated, was never captured (including every
+    grandfathered pre-feature cycle), or has never been generated
+    at all - see reporting_cycle_service.regenerate_cycle_report()
+    and lr/exporters/snapshot_report.py:regenerate_cycle() for
+    exactly why none of those cases can be handled here.
+    """
+
+    if reporting_cycle_service.get_reporting_cycle_orm(db, cycle_id) is None:
+        raise HTTPException(status_code=404, detail="Reporting cycle not found")
+
+    try:
+        return reporting_cycle_service.regenerate_cycle_report(db, cycle_id)
+    except (SnapshotLifecycleError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))

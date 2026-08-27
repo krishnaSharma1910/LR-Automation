@@ -27,6 +27,12 @@ Purpose:
       from nothing but the database - no original files - a SPOC's
       attendance record is skipped rather than crashing, matching
       SPOCs being excluded from every snapshot.
+    - regenerate_cycle() refuses an invalidated snapshot outright,
+      and after a reset/replace correction always rebuilds from
+      the CURRENT authoritative version - never a stale version,
+      never the live roster - across single and repeated
+      replacement (v1->v2->v3) scenarios. See
+      ROSTER_SNAPSHOTS.md's production-regenerate task.
 
 Usage:
     pytest tests/test_snapshot_report.py -v
@@ -45,8 +51,12 @@ from openpyxl import load_workbook
 
 from config.settings import MASTER_DIR
 from lr.db import write_path
-from lr.db.models import AttendanceRecord, Participant, ReportingCycleParticipant, Technology
-from lr.db.roster_snapshot import capture_snapshot
+from lr.db.models import AttendanceRecord, Company, Participant, ReportingCycleParticipant, Technology
+from lr.db.roster_snapshot import (
+    capture_replacement_snapshot,
+    capture_snapshot,
+    reset_snapshot,
+)
 from lr.db.sandbox_seed import seed_sandbox
 from lr.db.sandbox_session import get_sandbox_session
 from lr.exporters import snapshot_report
@@ -361,5 +371,149 @@ def test_regenerate_rebuilds_purely_from_database(slim_path, tmp_path):
 
     total_minutes_col = column_map["total minutes"]
     assert worksheet.cell(row=asha_row, column=total_minutes_col).value.startswith("=SUM(")
+
+    session.close()
+
+
+def test_regenerate_rejects_an_invalidated_snapshot(tmp_path):
+    """
+    Regenerate must refuse a reset-but-not-yet-replaced cycle the
+    same way generate_from_snapshot() does - no file written, no
+    live-roster fallback, no silent recapture. Proves item 5 of
+    the production-regenerate task: this is a clean, predictable
+    failure, not a crash or a wrong-but-successful rebuild.
+    """
+    session = get_sandbox_session()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+    capture_snapshot(session, cycle.id)
+    reset_snapshot(session, cycle.id, actor="pytest", reason="wrong roster")
+
+    output_path = tmp_path / "should_not_exist.xlsx"
+
+    with pytest.raises(snapshot_report.SnapshotInvalidatedError):
+        snapshot_report.regenerate_cycle(
+            session, cycle.id, "irrelevant-path", output_path
+        )
+
+    assert not output_path.exists()
+
+    session.close()
+
+
+def test_regenerate_after_replacement_uses_the_new_version_not_the_live_roster(
+    slim_path, tmp_path
+):
+    """
+    The complete correction flow (ROSTER_SNAPSHOTS.md's production-
+    regenerate task, items 4): v1 frozen -> reset -> v1 invalidated
+    -> capture replacement -> v2 frozen -> regenerate must rebuild
+    from v2, and must NOT fall back to whatever the live roster
+    happens to look like at regenerate time - proven by adding a
+    brand new live participant AFTER v2 is captured and confirming
+    they never appear in the regenerated workbook.
+    """
+    session = get_sandbox_session()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+    v1_rows = capture_snapshot(session, cycle.id)
+    v1_aon_count = len([r for r in v1_rows if r.company_name == "Aon"])
+
+    reset_snapshot(session, cycle.id, actor="pytest", reason="missing a participant")
+    v2_rows = capture_replacement_snapshot(session, cycle.id, actor="pytest")
+    v2_aon_count = len([r for r in v2_rows if r.company_name == "Aon"])
+
+    # capture_replacement_snapshot() captured from the SAME live
+    # roster v1 did (nothing changed in between) - so this proves
+    # nothing yet on its own. The participant added below, AFTER
+    # v2 was captured, is the one that must never show up.
+    assert v2_aon_count == v1_aon_count
+
+    aon = session.query(Company).filter_by(name="Aon").one()
+    session.add(
+        Participant(
+            name="Dev New Joiner",
+            email="dev.newjoiner@aon-seed.example",
+            company_id=aon.id,
+            is_spoc=False,
+            is_active=True,
+            program_phase="Phase 2",
+        )
+    )
+    session.commit()
+
+    output_path = tmp_path / "regenerated_v2.xlsx"
+
+    summary = snapshot_report.regenerate_cycle(
+        session, cycle.id, slim_path, output_path
+    )
+
+    assert summary["snapshot_participants"] == len(v2_rows)
+
+    workbook = load_workbook(output_path)
+    worksheet = workbook["Aon"]
+    column_map = CompanyReport.get_column_mapping(worksheet)
+    participant_rows = CompanyReport.get_participant_rows(worksheet, column_map)
+
+    assert len(participant_rows) == v2_aon_count
+    assert "dev.newjoiner@aon-seed.example" not in participant_rows
+    assert set(participant_rows) == {
+        row.email for row in v2_rows if row.company_name == "Aon"
+    }
+
+    session.close()
+
+
+def test_regenerate_uses_current_authoritative_version_after_repeated_replacement(
+    slim_path, tmp_path
+):
+    """
+    ROSTER_SNAPSHOTS.md's production-regenerate task, item 6: after
+    v1 -> invalidated, v2 -> frozen -> invalidated, v3 -> frozen,
+    regenerate must use v3 specifically (the CURRENT authoritative
+    version), not merely "the highest version number ever created" -
+    and v1/v2's rows must remain in the table as historical record,
+    never deleted.
+    """
+    session = get_sandbox_session()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+    capture_snapshot(session, cycle.id)  # v1
+    reset_snapshot(session, cycle.id, actor="pytest", reason="v1 wrong")
+    capture_replacement_snapshot(session, cycle.id, actor="pytest")  # v2
+    reset_snapshot(session, cycle.id, actor="pytest", reason="v2 also wrong")
+    v3_rows = capture_replacement_snapshot(session, cycle.id, actor="pytest")  # v3
+
+    output_path = tmp_path / "regenerated_v3.xlsx"
+
+    summary = snapshot_report.regenerate_cycle(
+        session, cycle.id, slim_path, output_path
+    )
+
+    assert summary["snapshot_participants"] == len(v3_rows)
+
+    workbook = load_workbook(output_path)
+    worksheet = workbook["Aon"]
+    column_map = CompanyReport.get_column_mapping(worksheet)
+    participant_rows = CompanyReport.get_participant_rows(worksheet, column_map)
+
+    assert set(participant_rows) == {
+        row.email for row in v3_rows if row.company_name == "Aon"
+    }
+
+    # v1 and v2 remain queryable historical rows - never deleted.
+    all_versions = {
+        row.snapshot_version
+        for row in session.query(ReportingCycleParticipant)
+        .filter_by(reporting_cycle_id=cycle.id)
+        .all()
+    }
+    assert all_versions == {1, 2, 3}
 
     session.close()

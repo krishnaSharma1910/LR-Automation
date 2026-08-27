@@ -10,8 +10,11 @@ dedicated pre-merge audit (see Phase 5 section below) found and fixed one
 real, serious gap - a grandfathered cycle could have been given a
 retroactive snapshot - before it ever reached production traffic. The old
 `LearningReport.generate()` has been deleted (confirmed zero callers). The
-real pipeline now generates from the roster snapshot. Not yet merged to
-`main` - see Phase 5 checklist for what's left.
+real pipeline now generates from the roster snapshot. The admin-only
+snapshot reset/replace feature and the production Regenerate wiring that
+closes its correction loop (see the two sections near the end of this
+document) are both complete and tested (104/104 passing). Not yet merged
+to `main` - awaiting review.
 **Branch:** `feature/roster-snapshots` (created off `main` at commit `4eec860`).
 `main` is untouched and stays deployable until the merge happens.
 
@@ -691,3 +694,170 @@ file-locking fact worth not re-discovering under time pressure.
   call (`generate_from_snapshot()`) keeps sitting in the exact same spot
   in that sequence — not a new risk, but worth explicitly re-verifying
   given a beta-only version of this exact mistake already happened once.
+
+Final Pre-Merge Audit Report — commit 71d7241
+Read-only audit. No code changes made; working tree confirmed clean throughout. All verification below was done by re-reading the actual current code and running fresh, direct checks — not by re-citing the earlier session's findings.
+
+PASS
+State machine (items 1–3, 9) — Traced and empirically verified, not just read. I ran a live script through v1 frozen → invalidated → v2 frozen → invalidated → v3 frozen: all three versions' rows persist in the table (7 each), get_current_snapshot_rows returns only v3, and the event log shows the complete, correctly-ordered 5-event history. Exactly one version is ever authoritative at a time.
+
+I also specifically verified the concurrency claim empirically rather than trusting the code comment: with expire_on_commit=False on this app's sessions, I confirmed that SQLAlchemy's ORM-enabled bulk UPDATE still correctly synchronizes an already-loaded ReportingCycle object's in-memory snapshot_status/latest_snapshot_version after the conditional UPDATE ... WHERE status = X runs — so a caller reading the object immediately afterward (as the API routes do) never sees stale state, with no explicit refresh() needed. The conditional-update pattern itself is correct: a losing concurrent request gets rowcount == 0 and a clean 409, never a silent double-transition.
+
+Historical integrity (items 2, 10) — reset_snapshot never touches ReportingCycleParticipant rows, only ReportingCycle.snapshot_status and one new event row, in one transaction. capture_replacement_snapshot inserts new rows and flips status atomically in one transaction; a failure partway through leaves nothing committed (verified by reading the commit placement — one session.commit() at the very end of each function, no intermediate commits). Every event carries cycle/type/version/actor/reason/count/timestamp.
+
+Current-snapshot definition (item 3) — latest_snapshot_version plus snapshot_status together define authoritative-vs-historical; confirmed no code path anywhere reads ReportingCycleParticipant for a cycle without going through get_current_snapshot_rows() or an equivalently version-scoped query (checked all 4 direct query sites individually).
+
+Grandfathered cycles (item 6) — Re-confirmed directly against real production: June/July/August 2026 are still snapshot_status='none', zero ReportingCycleParticipant/ReportingCycleSnapshotEvent rows. reset_snapshot requires status == 'frozen' to begin with, so it's structurally impossible to reset a cycle that never had one — not a behavioral choice that could regress, a precondition.
+
+Generation safety (item 7) — Re-traced capture_snapshot, generate_from_snapshot, regenerate_cycle, main.py STEP 5.5, beta_report_service, and reconciliation_service's patch path fresh. No path reaches an invalidated cycle without raising SnapshotInvalidatedError first; no path falls back to a live Participant query for report membership.
+
+Authorization (item 8) — Reset and replacement routes both carry Depends(require_role("admin")) at the route level, independent of the UI. The history endpoint intentionally only requires authentication, matching this app's existing convention for every other read-only audit-trail endpoint (e.g. /participants/{id}/audit-log). As instructed, documenting the real limitation plainly: this app currently has one role tier — every authenticated user already has "admin" — so require_role("admin") today enforces "must be logged in," not a distinct privilege boundary. That's a pre-existing, scope-appropriate limitation, not something this feature should fix.
+
+Migration (item 11) — Purely additive; production is confirmed at head (074bc2ce8069). No backfill statements exist — the new NOT NULL columns rely only on server_default, and since production had zero ReportingCycleParticipant rows before this shipped, the constraint swap was lossless. Confirmed zero leftover test data in production (3 real ReportingCycle rows, exactly the real cycles).
+
+UI (item 12) — Re-verified via stubbed-response CDP probes (real cycles are all grandfathered, so this was the only safe way to exercise both states without risking real data): frozen shows count + Reset; invalidated shows "Replacement required" + Capture New Snapshot, no Reset option; Reset requires a non-empty reason and names the cycle explicitly; nothing implies an invalidated snapshot is in use.
+
+Tests (item 13) — Ran fresh at 71d7241, not reused from before: 96 passed, 0 failed.
+
+Final search (item 14) — Zero live LearningReport.generate() calls, zero direct deletes of ReportingCycleParticipant in application code (only in test cleanup, on throwaway rows), zero unconditional/unsafe capture_snapshot() calls, and every select(Participant) site individually re-classified as identity/CRUD/suggestion-only.
+
+CONCERNS
+Regenerate has no production path at all. There is no /reporting-cycles/{id}/regenerate route and no Regenerate button on the real Reports page — it exists only on the beta page. This predates this commit and isn't something reset/replace broke, but it directly limits what this feature can accomplish in practice: capture_replacement_snapshot corrects the database immediately, but the already-generated Excel file for that cycle keeps showing the old, invalidated roster until either a new file happens to be processed for that cycle, or Regenerate is separately wired to production. For the exact scenario this feature was built for ("we already sent the report, then found 3 missing participants"), there's currently no way to produce a corrected deliverable without a new file arriving. Worth a decision before or shortly after merge — not a defect in the code just audited, but a real gap in the feature's usefulness as-is.
+NON-BLOCKING NOTES
+A narrow, pre-existing class of race: main.py's STEP 5.5 reads the snapshot once at the start of a pipeline run; if an admin resets that exact cycle in the seconds it takes that run to finish, the in-flight run keeps using the version that was valid when it started rather than re-checking mid-run. It never falls back to the live roster — it uses a snapshot that was genuinely frozen at read time — so this is a narrow staleness window, not a correctness violation, and closing it would require locking a cycle for the duration of file processing, which is more machinery than this warrants.
+beta_report_service's upload/regenerate routes don't catch SnapshotLifecycleError, so an invalidated beta cycle would surface as a raw 500 rather than a clean 409. Confirmed unreachable today: beta cycles live in a physically separate sandbox database with no reset/replace routes exposed against them at all, so there's currently no way to actually put one into "invalidated" state. Worth adding the same exception handling if beta ever gets its own reset routes later.
+MERGE RECOMMENDATION
+READY TO MERGE.
+
+The reset/replace implementation itself is correct, safe, and matches every acceptance criterion — no functional changes are recommended to it before merge. The one item worth resolving is a decision, not a code fix: whether "Regenerate not being wired to production" is acceptable to ship alongside this, or should be addressed first so the feature can actually produce a corrected report, not just a corrected database record.
+
+Before I give you the next implementation task, compact the conversation/context. Preserve all information necessary to continue safely from the current state, especially the roster-snapshot architecture, lifecycle/state machine, grandfathered June/July/August behavior, reset/replacement implementation, commit history, current branch/main state, production migration status, test results, and the findings from the final pre-merge audit. Do not make any code changes during compaction.
+Compacted Context — Roster-Snapshot Feature
+No code changes made. This is a full state summary to preserve continuity.
+
+Repository / Branch State
+Working directory: c:\Users\Krishna Sharma\Desktop\LR Automation
+main: untouched at commit 4eec860 ("Add per-row and bulk activate/deactivate for participants"). Not touched at any point in this entire multi-session engagement.
+Feature branch: feature/roster-snapshots, currently at commit 71d7241 ("Add roster-snapshot reset/replace: admin-only correction for a wrong snapshot"). Pushed to origin/feature/roster-snapshots. Working tree clean.
+Commit history on the branch (chronological): plan doc → Phase 0 (sandbox) → Phase 1 (edit dialog + snapshot schema) → Phase 2 (generation from snapshot) → Phase 3 (regenerate) → Phase 4 (beta dashboard page) → Phase 5 cutover (real pipeline generates from snapshot) → pre-merge audit fix (556a266, grandfathered-cycle retroactive-snapshot bug found and fixed) → reset/replace feature (71d7241).
+Not yet merged to main, and explicitly should not be until the user says so.
+Planning document: ROSTER_SNAPSHOTS.md at repo root is the living design doc — fully up to date through this session, includes Phases 0–5, the pre-merge audit findings, and the reset/replace feature writeup. Read it first if picking this up cold.
+Why This Feature Exists
+Before this work, report generation read roster membership from static, hand-maintained rows baked into data/master/Company_Layout_Template.xlsx. There was no way to have "who was on the roster in June" differ correctly from "who's on the roster now" — editing to reflect a dropout fixed the current month but corrupted history if an old month was ever regenerated, and vice versa. The fix: each reporting cycle gets its own frozen roster snapshot, captured once, that never changes automatically afterward.
+
+Core Architecture
+Database is sole roster authority. ReportingCycleParticipant — denormalized (name/email/company_id/company_name/program_phase) rows captured at snapshot time, never a live join — is what Excel generation and AttendanceRecord writes read from, not the live Participant table.
+
+Snapshot lifecycle (ReportingCycle.snapshot_status, string column):
+
+
+none  →  frozen  →  invalidated  →  frozen (v2)  →  invalidated  →  frozen (v3)  → ...
+none: never captured. Covers (a) a grandfathered pre-feature cycle and (b) a genuinely new cycle in the instant before its first capture. Cannot be distinguished by "zero snapshot rows" alone — see grandfather section below.
+frozen: has a valid, current, authoritative snapshot at ReportingCycle.latest_snapshot_version.
+invalidated: an admin explicitly reset a wrong snapshot. No generation/regeneration may proceed; no auto-recapture; no live-roster fallback.
+Versioning: ReportingCycleParticipant.snapshot_version (default 1). Unique constraint is (reporting_cycle_id, participant_id, snapshot_version). Old versions' rows are never deleted, only superseded — full historical record stays queryable forever. ReportingCycle.latest_snapshot_version points at whichever version is current (frozen) or was most recently invalidated.
+
+Audit trail: new table reporting_cycle_snapshot_events — one row per capture or reset, with event_type (captured/reset), snapshot_version, actor (system:pipeline for automatic captures, admin email for manual actions), reason (required for reset, null for captures), participant_count, created_at.
+
+Grandfathered Cycles (June/July/August 2026)
+These predate the entire feature. Real production state, reconfirmed multiple times including in the final audit: snapshot_status='none', latest_snapshot_version=None, zero ReportingCycleParticipant/ReportingCycleSnapshotEvent rows. This must never change.
+
+The mechanism that protects this: write_path.get_or_create_reporting_cycle() returns (cycle, was_created: bool). Only was_created=True (a cycle literally just inserted) triggers automatic capture_snapshot() in main.py's STEP 5.5. An existing cycle with zero snapshot rows (indistinguishable from "brand new" by row-count alone) is never captured automatically. reset_snapshot() additionally requires snapshot_status == 'frozen' to begin with, so it's structurally impossible to reset (and therefore ever version-replace) a grandfathered cycle. A real bug was found and fixed here during the Phase 5 pre-merge audit (commit 556a266) — the original cutover code called capture_snapshot unconditionally, which would have silently given a grandfathered cycle a retroactive snapshot from today's roster the next time it was touched. Fixed before it ever ran in production.
+
+Key Modules
+lr/db/models.py: ReportingCycle (+ snapshot_status, latest_snapshot_version), ReportingCycleParticipant (+ snapshot_version), new ReportingCycleSnapshotEvent.
+lr/db/roster_snapshot.py — all lifecycle logic:
+capture_snapshot(session, cycle_id): automatic path, idempotent for frozen, raises SnapshotInvalidatedError for invalidated, captures v1 for none.
+get_current_snapshot_rows(session, cycle_id): the only correct way to read "what's authoritative now" — empty for none/invalidated, scoped to latest_snapshot_version for frozen.
+reset_snapshot(session, cycle_id, actor, reason): admin-only, frozen → invalidated, conditional atomic UPDATE ... WHERE status='frozen' for concurrency safety, never touches participant rows, never generates Excel. Raises NoSnapshotToResetError (status none) or SnapshotAlreadyInvalidatedError (already invalidated / lost race).
+capture_replacement_snapshot(session, cycle_id, actor): admin-only, invalidated → frozen at version+1, same conditional-atomic-update pattern. Raises SnapshotNotInvalidatedError otherwise.
+list_snapshot_events, resolve_patch_email (version-aware, used by reconciliation cell-patching).
+Exception hierarchy: SnapshotLifecycleError base, with the four specific subclasses above.
+lr/exporters/snapshot_report.py: generate_from_snapshot() and regenerate_cycle() both check snapshot_status first and raise SnapshotInvalidatedError immediately if invalidated — no file touched at all in that case. Neither auto-captures.
+main.py: STEP 5.5 (new) resolves cycle + checks invalidated status + conditionally captures, all unprotected/load-bearing, before the expensive reconciliation steps. STEP 10 (existing try/except) does peripheral bookkeeping only, scoped write_attendance to snapshot participants when a snapshot exists, falls back to full live roster only for grandfathered (none-status, is_new_cycle=False) cycles — a deliberate, narrow, pre-cutover-preserving fallback, not a bug.
+API: lr/api/routers/reporting_cycles.py — POST /reporting-cycles/{id}/reset-snapshot (reason required, require_role("admin")), POST /capture-replacement-snapshot (admin), GET /snapshot-events (authenticated only, matching existing read-endpoint convention). reporting_cycle_service.py has both dict-returning (get_reporting_cycle, includes computed snapshot_participant_count) and ORM-returning (get_reporting_cycle_orm) accessors — routes needing raw attribute access (download) use the ORM one.
+UI: frontend-next/src/pages/ReportsPage.tsx — Snapshot column (badge: frozen+count / "Replacement required" / "—"), per-cycle ⋮ menu (Reset only if frozen, Capture New Snapshot only if invalidated, Snapshot history if status≠none). New components ResetSnapshotDialog.tsx (required reason, shows participant count) and SnapshotHistoryDialog.tsx.
+Production Database State (confirmed multiple times, most recently in final audit)
+Alembic head: 074bc2ce8069 ("add roster snapshot lifecycle state and events"), applied to real Postgres and confirmed via alembic current.
+Prior migration 2a9cb171ed96 (reporting_cycle_participants table itself) also applied to production during Phase 5 cutover — this was a required prerequisite fix discovered mid-cutover (the table had only ever existed in the SQLite sandbox before).
+Real ReportingCycle rows: exactly 3 (June/July/August 2026), all snapshot_status='none'.
+Zero ReportingCycleParticipant rows, zero ReportingCycleSnapshotEvent rows in production — confirmed no leftover test data from any test run.
+Migration 074bc2ce8069 uses op.batch_alter_table() for the reporting_cycle_participants column-add + constraint-swap, required because SQLite (sandbox) can't do ALTER ... DROP CONSTRAINT natively; batch mode is transparent/correct on Postgres too. Purely additive; no backfill logic needed since production had zero snapshot rows.
+Test Results (fresh run at 71d7241, confirmed in final audit — not reused from an earlier report)
+96 passed, 0 failed. Key files: test_roster_snapshot.py, test_snapshot_report.py, test_main_pipeline_cutover.py (includes the grandfathered-cycle regression test), test_snapshot_lifecycle.py (12 tests, full reset/replace state machine against the sandbox), test_reporting_cycle_snapshot_routes.py (6 tests, HTTP-layer against real production Postgres with real throwaway cycles cleaned up after), plus all pre-existing suites (test_api.py, test_beta_*, etc.) still green.
+
+Final Pre-Merge Audit Verdict (just completed, this turn)
+MERGE RECOMMENDATION: READY TO MERGE. No functional changes recommended to the reset/replace implementation itself.
+
+PASS: full state-machine trace (including empirically verified multi-cycle v1→v2→v3 scenario and SQLAlchemy identity-map/concurrency correctness under expire_on_commit=False), historical integrity, current-snapshot definition, grandfather protection, generation-safety trace across every write path, authorization (route-level require_role("admin"), not UI-hidden), migration safety, UI semantics (verified via stubbed-fetch CDP probes since real cycles are all grandfathered and can't be safely used to exercise frozen/invalidated states), full test suite, final codebase searches (no live LearningReport.generate() calls, no direct ReportingCycleParticipant deletes in app code, every select(Participant) site individually reclassified as safe).
+
+CONCERNS (1): Regenerate has no production route or UI at all — exists only on the beta page. This predates this commit and isn't a defect in the audited code, but it means capture_replacement_snapshot() corrects the database immediately while the already-generated Excel file for that cycle keeps showing the old roster until either a new file is processed for that cycle or Regenerate is separately wired to production. This materially limits the feature's usefulness for its stated purpose (correcting an already-sent report) and is worth a decision before or shortly after merge.
+
+NON-BLOCKING NOTES (2): (a) a narrow mid-run race where an in-flight pipeline run keeps using the snapshot version that was valid when it started if reset happens seconds later — never falls back to live roster, just narrow staleness; (b) beta_report_service's routes don't catch SnapshotLifecycleError (would surface as raw 500 instead of clean 409) but this is confirmed unreachable today since beta cycles live in a separate sandbox database with no reset/replace routes exposed against them.
+
+Authorization limitation explicitly documented per user's request: this app has one role tier — every authenticated user already has "admin" — so require_role("admin") today enforces "must be logged in," not a distinct privilege boundary. Acceptable for this scope, not something this feature should expand.
+
+Environment State
+Dev server (uvicorn lr.api.app:app --reload) was stopped for the final audit's test runs and diagnostic scripts; not currently confirmed running — check/restart if the user needs the live site.
+Sandbox DB (data/db/sandbox_roster.db) gets wiped/reseeded by seed_sandbox() on every sandbox-touching test run — current contents are whatever the last test run left (not meaningful state to preserve).
+Known operational gotcha (documented in ROSTER_SNAPSHOTS.md): the dev server holds a lock on the sandbox SQLite file; any test calling seed_sandbox() will fail with PermissionError if the server is running. Stop it first, run tests, restart after.
+Scratchpad CDP tooling (cdp.mjs and various probe-*.mjs files) still exists in the session scratchpad directory for headless-browser UI verification if needed again.
+
+---
+
+## Production regenerate wiring (closing the reset/replace loop)
+
+The pre-merge audit above flagged one real gap: `regenerate_cycle()` existed
+and worked, but nothing in the real app could reach it - Regenerate was
+beta-only. Without it, `capture_replacement_snapshot()` could correct the
+database but never produce a corrected Excel file for a cycle that had
+already been generated once. This closes that gap by exposing the SAME
+function production already trusted (unchanged) through the real API and
+Reports page.
+
+**No new business logic** - `lr/exporters/snapshot_report.py:regenerate_cycle()`
+was not touched. `reporting_cycle_service.regenerate_cycle_report()` only
+resolves the two real file paths it needs (the same slim template
+`main.py`'s STEP 9 builds/reuses, and `OUTPUT_DIR / cycle.output_filename`)
+and calls straight through - mirroring what `beta_report_service.regenerate()`
+already did for the sandbox.
+
+**API**: `POST /reporting-cycles/{id}/regenerate`, `require_role("admin")`.
+404 if the cycle doesn't exist, 409 (never a raw 500) if the snapshot is
+invalidated, was never captured (every grandfathered cycle included), or
+the cycle has never been generated at all (`output_filename` still null) -
+every one of `regenerate_cycle()`'s own refusals, mapped the same way
+reset/replace's routes already map `SnapshotLifecycleError`.
+
+**UI**: a "Regenerate Report" item in the Reports page's per-cycle ⋮ menu,
+shown only when `snapshot_status === "frozen"` - never for invalidated
+(where "Capture New Snapshot" is the only path forward) and never for a
+grandfathered `none` cycle. Verified via a stubbed-fetch CDP probe (same
+technique as the reset/replace UI, for the same reason - real cycles are
+all grandfathered): frozen shows Regenerate + Reset + history; invalidated
+shows Capture New Snapshot + history, no Regenerate; `none` shows no menu
+items at all.
+
+**Proven against the sandbox** (`tests/test_snapshot_report.py`, 3 new
+tests): after v1 → reset → replace → v2, regenerate rebuilds from v2, and
+a participant added to the live roster AFTER v2 was captured never appears
+in the output - regeneration never touches the live roster, only ever the
+current authoritative snapshot version. After a second reset/replace
+(v2 → invalidated → v3), regenerate uses v3 specifically, not merely "the
+newest version ever created" - and v1/v2's rows remain in the table,
+untouched, as historical record. A reset-but-not-yet-replaced (invalidated)
+cycle raises `SnapshotInvalidatedError` before writing anything.
+
+**Proven at the HTTP layer** (`tests/test_reporting_cycle_regenerate_routes.py`,
+5 new tests, real production database, real throwaway cycles cleaned up
+after): auth required, an unknown cycle 404s, a never-generated cycle
+409s, an invalidated cycle 409s without changing its state, and a frozen
+cycle actually rebuilds its file on disk without its snapshot version or
+status changing.
+
+**No schema change** - this is a pure application-layer addition; nothing
+in the database changed, so no new migration was needed or created.
+
+Full suite after this addition: **104 passed** (96 baseline + 3 snapshot-
+report tests + 5 route tests). Still not merged to `main`.
+The user's next implementation task. No merge to main has happened. No further code changes are pending from this audit — it was read-only as instructed.

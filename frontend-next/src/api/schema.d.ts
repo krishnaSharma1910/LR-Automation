@@ -415,6 +415,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reporting-cycles/{cycle_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Reporting Cycle
+         * @description Admin-only: rebuilds this cycle's entire workbook from its
+         *     CURRENT frozen snapshot and every AttendanceRecord already
+         *     stored for it - no new file needs to arrive. This is what
+         *     turns a captured replacement snapshot (see
+         *     /capture-replacement-snapshot) into an actual corrected Excel
+         *     deliverable, not just a corrected database record.
+         *
+         *     Refuses (409, not a silent fallback) a cycle whose snapshot
+         *     is invalidated, was never captured (including every
+         *     grandfathered pre-feature cycle), or has never been generated
+         *     at all - see reporting_cycle_service.regenerate_cycle_report()
+         *     and lr/exporters/snapshot_report.py:regenerate_cycle() for
+         *     exactly why none of those cases can be handled here.
+         */
+        post: operations["regenerate_reporting_cycle_reporting_cycles__cycle_id__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/reconciliation/mappings": {
         parameters: {
             query?: never;
@@ -1441,6 +1473,17 @@ export interface components {
             /** Reviewed By */
             reviewed_by: string;
         };
+        /** RegenerateResultOut */
+        RegenerateResultOut: {
+            /** Snapshot Participants */
+            snapshot_participants: number;
+            /** Attendance Records Applied */
+            attendance_records_applied: number;
+            /** Attendance Records Skipped */
+            attendance_records_skipped: number;
+            /** Worksheets Touched */
+            worksheets_touched: number;
+        };
         /** ReportingCycleOut */
         ReportingCycleOut: {
             /** Id */
@@ -2364,6 +2407,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SnapshotReplacementResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regenerate_reporting_cycle_reporting_cycles__cycle_id__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegenerateResultOut"];
                 };
             };
             /** @description Validation Error */

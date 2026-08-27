@@ -40,3 +40,10 @@ class SnapshotResetRequest(BaseModel):
 class SnapshotReplacementResultOut(BaseModel):
     snapshot_version: int
     participant_count: int
+
+
+class RegenerateResultOut(BaseModel):
+    snapshot_participants: int
+    attendance_records_applied: int
+    attendance_records_skipped: int
+    worksheets_touched: int

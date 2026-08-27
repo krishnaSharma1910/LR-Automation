@@ -1,12 +1,24 @@
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
+from config.settings import MASTER_DIR, OUTPUT_DIR
 from lr.db.models import ReportingCycle, ReportingCycleParticipant
 from lr.db.roster_snapshot import (
     capture_replacement_snapshot,
     list_snapshot_events,
     reset_snapshot,
 )
+from lr.exporters.snapshot_report import (
+    ensure_slim_template,
+    regenerate_cycle as _regenerate_cycle,
+)
+
+# Same source/dest pair main.py's live pipeline builds/reuses (see
+# main.py STEP 9) - Regenerate must rebuild against the identical
+# layout-only template a fresh file would have generated from,
+# never a separate copy of its own.
+_SLIM_TEMPLATE_SOURCE = MASTER_DIR / "Company_Layout_Template.xlsx"
+_SLIM_TEMPLATE_PATH = MASTER_DIR / "Company_Layout_Template.slim.xlsx"
 
 
 def list_reporting_cycles(db: Session, page: int, page_size: int):
@@ -90,3 +102,38 @@ def capture_cycle_replacement_snapshot(db: Session, cycle_id: int, actor: str) -
 
 def list_cycle_snapshot_events(db: Session, cycle_id: int):
     return list_snapshot_events(db, cycle_id)
+
+
+def regenerate_cycle_report(db: Session, cycle_id: int) -> dict:
+    """
+    Rebuilds this cycle's workbook from its current frozen
+    snapshot and stored AttendanceRecord rows - the production
+    counterpart of beta_report_service.regenerate(), pointed at
+    the real output directory and the same slim template main.py
+    itself builds/reuses. All business logic lives in
+    lr.exporters.snapshot_report.regenerate_cycle(); this only
+    resolves the real file paths it needs.
+
+    Raises ValueError if this cycle has never been generated at
+    all (no output_filename yet - there's no established output
+    path to rebuild), and everything regenerate_cycle() itself
+    raises for an invalidated or never-captured snapshot (see its
+    docstring - a "none" cycle, grandfathered or not, is refused
+    the same way).
+    """
+
+    cycle = db.get(ReportingCycle, cycle_id)
+
+    if cycle is None:
+        raise ValueError(f"Reporting cycle {cycle_id} not found")
+
+    if not cycle.output_filename:
+        raise ValueError(
+            "This cycle has never been generated - Regenerate has nothing "
+            "to rebuild yet."
+        )
+
+    output_path = OUTPUT_DIR / cycle.output_filename
+    slim_path = ensure_slim_template(_SLIM_TEMPLATE_SOURCE, _SLIM_TEMPLATE_PATH)
+
+    return _regenerate_cycle(db, cycle_id, slim_path, output_path)

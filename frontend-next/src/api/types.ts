@@ -29,6 +29,7 @@ export type ReportingCycle = Schemas['ReportingCycleOut']
 export type ReportingCycleSnapshotEvent = Schemas['ReportingCycleSnapshotEventOut']
 export type SnapshotResetRequest = Schemas['SnapshotResetRequest']
 export type SnapshotReplacementResult = Schemas['SnapshotReplacementResultOut']
+export type RegenerateResult = Schemas['RegenerateResultOut']
 
 /** ReportingCycle.snapshot_status - see lr/db/roster_snapshot.py for the
  * full lifecycle these three states describe. */

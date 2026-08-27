@@ -10,7 +10,12 @@ import {
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
-import type { Page, ReportingCycle, SnapshotReplacementResult } from '@/api/types'
+import type {
+  Page,
+  RegenerateResult,
+  ReportingCycle,
+  SnapshotReplacementResult,
+} from '@/api/types'
 import { CycleDownloadButton } from '@/components/DownloadButton'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { PageHeader } from '@/components/PageHeader'
@@ -77,6 +82,7 @@ export default function ReportsPage() {
   const [busy, setBusy] = useState(false)
   const [viewingHistory, setViewingHistory] = useState<ReportingCycle | null>(null)
   const [replacingId, setReplacingId] = useState<number | null>(null)
+  const [regeneratingId, setRegeneratingId] = useState<number | null>(null)
 
   async function confirmReset(reason: string) {
     if (!resetting) return
@@ -116,6 +122,29 @@ export default function ReportsPage() {
       toast.error(err instanceof Error ? err.message : 'Capture failed')
     } finally {
       setReplacingId(null)
+    }
+  }
+
+  async function regenerateReport(cycle: ReportingCycle) {
+    setRegeneratingId(cycle.id)
+
+    try {
+      const result = await api<RegenerateResult>(
+        `/reporting-cycles/${cycle.id}/regenerate`,
+        { method: 'POST' },
+      )
+      toast.success(`${cycle.month} ${cycle.year} report regenerated`, {
+        description:
+          `${result.attendance_records_applied} attendance record` +
+          `${result.attendance_records_applied === 1 ? '' : 's'} applied ` +
+          `across ${result.worksheets_touched} compan` +
+          `${result.worksheets_touched === 1 ? 'y' : 'ies'}.`,
+      })
+      refetch()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Regenerate failed')
+    } finally {
+      setRegeneratingId(null)
     }
   }
 
@@ -189,13 +218,24 @@ export default function ReportsPage() {
                             size="icon"
                             className="size-8"
                             aria-label="More actions"
-                            disabled={replacingId === cycle.id}
+                            disabled={
+                              replacingId === cycle.id ||
+                              regeneratingId === cycle.id
+                            }
                           >
                             <MoreVertical className="size-4" />
                           </Button>
                         </DropdownMenuTrigger>
 
                         <DropdownMenuContent align="end">
+                          {cycle.snapshot_status === 'frozen' && (
+                            <DropdownMenuItem
+                              onSelect={() => void regenerateReport(cycle)}
+                            >
+                              <RefreshCw className="size-4" />
+                              Regenerate Report
+                            </DropdownMenuItem>
+                          )}
                           {cycle.snapshot_status === 'frozen' && (
                             <DropdownMenuItem
                               variant="destructive"
