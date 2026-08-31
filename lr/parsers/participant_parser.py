@@ -145,6 +145,17 @@ class ParticipantParser:
             .str.strip()
         )
 
+        # Nullable - a SPOC row has no phase in the source file, and
+        # that must stay a real None (not the literal string "nan"
+        # astype(str) would otherwise produce) so sync_participants()
+        # can tell "no phase on this row" apart from an actual value.
+        df[CANONICAL_COLUMNS["phase"]] = (
+            df[CANONICAL_COLUMNS["phase"]]
+            .astype(str)
+            .str.strip()
+            .replace({"nan": None, "": None})
+        )
+
         before = len(df)
 
         df = df.drop_duplicates(

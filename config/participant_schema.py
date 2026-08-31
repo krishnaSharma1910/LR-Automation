@@ -18,7 +18,8 @@ Version:
 CANONICAL_COLUMNS = {
     "company": "company",
     "name": "participant_name",
-    "email": "email"
+    "email": "email",
+    "phase": "program_phase"
 }
 
 # Maps source Excel columns to canonical columns
@@ -29,5 +30,7 @@ SOURCE_COLUMN_MAPPING = {
     "Participant Name": "participant_name",
     "Name": "participant_name",
     "Email Address": "email",
-    "Email": "email"
+    "Email": "email",
+    "Program Phase": "program_phase",
+    "Phase": "program_phase"
 }

@@ -91,4 +91,14 @@ COMPANY_SHEET_MAPPING = {
 
     "Sopra Steria India":
         "Sopra Steria India",
+
+    # Added for the WWRT Cohort 6 Aug'26 master refresh - not
+    # previously in the roster.
+    "Genzeon": "Genzeon",
+
+    "IFI Tech Solution": "IFI Tech Solution",
+
+    "Invesco": "Invesco",
+
+    "Samsung India Electronics": "Samsung India Electronics",
 }

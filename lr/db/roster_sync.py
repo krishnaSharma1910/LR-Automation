@@ -242,17 +242,20 @@ def sync_participants(
     participant_audit_log:
 
     - a roster row not yet in the database -> created
-    - a matched row whose company/name/SPOC flag differs from
-      the database -> updated field-by-field
+    - a matched row whose company/name/SPOC flag/phase differs
+      from the database -> updated field-by-field
     - a database participant previously marked inactive who's
       back in the roster -> reactivated
     - an active database participant no longer in the roster
       -> marked is_active=False (never deleted - their
       AttendanceRecords stay intact and attributable)
 
-    program_phase is deliberately left untouched here - it
-    isn't sourced from Participant_Master (see lr/db/models.py),
-    so a roster sync has no basis to change it.
+    program_phase is synced like any other field when the source
+    file provides one; a blank/missing phase on a row (e.g. a
+    SPOC, who has no phase in the source) is left as whatever the
+    participant already had rather than being blanked out - a
+    roster sync should never erase a real answer with "we don't
+    know".
 
     Safe to run repeatedly: running it twice in a row with no
     roster changes produces zero creates/updates/deactivations.
@@ -303,7 +306,8 @@ def sync_participants(
                 name=row["participant_name"],
                 email=email,
                 is_spoc=bool(row["is_spoc"]),
-                is_active=True
+                is_active=True,
+                program_phase=row["program_phase"] or None
             )
 
             session.add(participant)
@@ -347,6 +351,20 @@ def sync_participants(
                 lambda: setattr(participant, "is_spoc", bool(row["is_spoc"]))
             ),
         ]
+
+        # A blank phase on this row (e.g. a SPOC, who has none in
+        # the source) is "we don't know", not "clear it" - only a
+        # real value ever overwrites what's already there.
+        if row["program_phase"]:
+
+            field_changes.append((
+                "program_phase",
+                participant.program_phase,
+                row["program_phase"],
+                lambda: setattr(
+                    participant, "program_phase", row["program_phase"]
+                )
+            ))
 
         for field, old_value, new_value, apply in field_changes:
 

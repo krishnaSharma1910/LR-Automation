@@ -30,6 +30,12 @@ Purpose:
     cycle out of "invalidated" - only capture_replacement_snapshot
     does, and only because an admin explicitly called it.
 
+    Every capture is scoped to the cycle's own phase (see
+    _company_roster_rows/_participant_matches_cycle_phase): a
+    participant who only enrolled in Phase 1 never ends up on a
+    Phase 2 cycle's roster, and vice versa - someone who enrolled
+    in "Phase 1+2" belongs on both.
+
 Version:
     v2.0.0
 
@@ -37,6 +43,8 @@ Author:
     Krishna Sharma
 =========================================================
 """
+
+import re
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -92,16 +100,72 @@ class SnapshotNotInvalidatedError(SnapshotLifecycleError):
     first one (that happens automatically, see capture_snapshot)."""
 
 
-def _company_roster_rows(session: Session) -> list[tuple[Participant, str]]:
-    """The live roster this instant: every active, non-SPOC
-    participant, joined to their company's display name. Shared by
-    every place a fresh snapshot version gets captured."""
+def _participant_matches_cycle_phase(
+    program_phase: str | None, cycle_phase: str
+) -> bool:
+    """
+    True if a participant belongs on the roster for a cycle whose
+    ReportingCycle.phase is cycle_phase (e.g. "1", "2"). A
+    participant's own program_phase can name more than one phase
+    at once ("Phase 1+2" - they enrolled in both), so this checks
+    whether cycle_phase's digit appears anywhere in program_phase
+    rather than requiring an exact string match: "Phase 1" and
+    "Phase 1+2" both belong on a phase-"1" cycle's roster; "Phase
+    2" and "Phase 1+2" both belong on a phase-"2" cycle's roster;
+    "Phase 1" alone does NOT belong on a phase-"2" cycle's roster,
+    and vice versa.
 
-    return session.execute(
+    A participant with no phase recorded at all matches every
+    cycle - a missing phase is a data gap to surface and fix (see
+    the caller's logging), not a reason to silently drop someone
+    from a report they may well belong in.
+    """
+
+    if not program_phase:
+        return True
+
+    return cycle_phase in re.findall(r"\d+", program_phase)
+
+
+def _company_roster_rows(
+    session: Session, cycle_phase: str
+) -> list[tuple[Participant, str]]:
+    """
+    The live roster this instant for a cycle at cycle_phase: every
+    active, non-SPOC participant whose program_phase includes that
+    phase (see _participant_matches_cycle_phase), joined to their
+    company's display name. Shared by every place a fresh snapshot
+    version gets captured - a Cohort 6 Phase 1 cycle only ever
+    gets Phase 1 / Phase 1+2 people, and a Phase 2 cycle only ever
+    gets Phase 2 / Phase 1+2 people, never each other's
+    phase-exclusive participants.
+    """
+
+    rows = session.execute(
         select(Participant, Company.name)
         .join(Company, Participant.company_id == Company.id)
         .where(Participant.is_active == True, Participant.is_spoc == False)  # noqa: E712
     ).all()
+
+    matched = []
+    missing_phase = 0
+
+    for participant, company_name in rows:
+
+        if not participant.program_phase:
+            missing_phase += 1
+
+        if _participant_matches_cycle_phase(participant.program_phase, cycle_phase):
+            matched.append((participant, company_name))
+
+    if missing_phase:
+        Logger.warning(
+            f"Snapshot for phase {cycle_phase!r}: {missing_phase} active "
+            f"participant(s) have no program_phase set and were included "
+            f"anyway - their phase should be filled in."
+        )
+
+    return matched
 
 
 def get_current_snapshot_rows(
@@ -159,7 +223,7 @@ def capture_snapshot(
         )
 
     # snapshot_status == "none" - first-ever capture for this cycle.
-    roster = _company_roster_rows(session)
+    roster = _company_roster_rows(session, cycle.phase)
 
     snapshot_rows = [
         ReportingCycleParticipant(
@@ -337,7 +401,7 @@ def capture_replacement_snapshot(
             f"replaced by someone else just now."
         )
 
-    roster = _company_roster_rows(session)
+    roster = _company_roster_rows(session, cycle.phase)
 
     snapshot_rows = [
         ReportingCycleParticipant(

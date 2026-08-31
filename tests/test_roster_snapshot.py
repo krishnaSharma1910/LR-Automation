@@ -35,7 +35,7 @@ Author:
 import pytest
 
 from lr.db import write_path
-from lr.db.models import Participant
+from lr.db.models import Company, Participant
 from lr.db.roster_snapshot import capture_snapshot
 from lr.db.sandbox_seed import seed_sandbox
 from lr.db.sandbox_session import get_sandbox_session
@@ -165,5 +165,62 @@ def test_earlier_cycle_snapshot_survives_a_later_dropout_and_company_move():
         if row.email == "meera.iyer@cognizant-seed.example"
     )
     assert june_meera_again.company_name == "Cognizant Technology Solutions"
+
+    session.close()
+
+
+def test_snapshot_is_scoped_to_the_cycles_own_phase():
+    """
+    A Phase-1-only enrollee must never appear in a Phase 2 cycle's
+    snapshot, and a Phase-2-only enrollee must never appear in a
+    Phase 1 cycle's snapshot - someone enrolled in "Phase 1+2"
+    belongs on both. See lr/db/roster_snapshot.py's
+    _participant_matches_cycle_phase().
+    """
+
+    session = get_sandbox_session()
+
+    aon_id = session.query(Company).filter_by(name="Aon").one().id
+
+    session.add_all([
+        Participant(
+            name="Phase One Only", email="phase-one-only@aon-seed.example",
+            company_id=aon_id, is_spoc=False, is_active=True,
+            program_phase="Phase 1",
+        ),
+        Participant(
+            name="No Phase Recorded", email="no-phase@aon-seed.example",
+            company_id=aon_id, is_spoc=False, is_active=True,
+            program_phase=None,
+        ),
+    ])
+    session.commit()
+
+    phase1_cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="1", month="June", year="2026"
+    )
+    phase1_emails = {row.email for row in capture_snapshot(session, phase1_cycle.id)}
+
+    phase2_cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+    phase2_emails = {row.email for row in capture_snapshot(session, phase2_cycle.id)}
+
+    # Phase-1-only: on the Phase 1 roster, never the Phase 2 one.
+    assert "phase-one-only@aon-seed.example" in phase1_emails
+    assert "phase-one-only@aon-seed.example" not in phase2_emails
+
+    # Phase 1+2 (Priya Nair, seeded): on both.
+    assert "priya.nair@aon-seed.example" in phase1_emails
+    assert "priya.nair@aon-seed.example" in phase2_emails
+
+    # Phase-2-only (Asha Menon, seeded): on Phase 2 only.
+    assert "asha.menon@aon-seed.example" not in phase1_emails
+    assert "asha.menon@aon-seed.example" in phase2_emails
+
+    # No phase recorded at all: fail open, included on both -
+    # a data gap to fix, not a reason to silently drop someone.
+    assert "no-phase@aon-seed.example" in phase1_emails
+    assert "no-phase@aon-seed.example" in phase2_emails
 
     session.close()

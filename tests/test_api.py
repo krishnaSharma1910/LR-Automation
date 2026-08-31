@@ -308,7 +308,9 @@ def test_deactivate_unknown_participant_404():
 def test_list_companies():
     response = client.get("/companies")
     assert response.status_code == 200
-    assert response.json()["total"] == 25
+    # 29 as of the WWRT Cohort 6 Aug'26 master refresh (Genzeon, IFI
+    # Tech Solution, Invesco, Samsung India Electronics added).
+    assert response.json()["total"] == 29
 
 
 def test_get_company_not_found():
