@@ -211,6 +211,28 @@ def sync_technologies(session) -> dict:
 # Participants
 # =========================================================
 
+def _clean_phase(value) -> str | None:
+    """
+    A real phase value is always a non-empty string. A missing
+    cell in the source file reaches here as SOMETHING falsy-
+    looking but not reliably None - pandas coerces it back to a
+    float NaN on read for this column regardless of how it's
+    normalized upstream (ParticipantParser.load() explicitly
+    leaves this to be handled here, see its own comment), and
+    float('nan') is truthy in Python, so a plain `value or None`
+    check silently lets it through as a real (garbage) value. Any
+    non-string input - NaN included - means "no phase on this
+    row".
+    """
+
+    if not isinstance(value, str):
+        return None
+
+    value = value.strip()
+
+    return value or None
+
+
 def _find_master_file() -> Path:
 
     master_file = next(
@@ -297,6 +319,8 @@ def sync_participants(
 
         seen_emails.add(email)
 
+        phase = _clean_phase(row["program_phase"])
+
         participant = existing_by_email.get(email)
 
         if participant is None:
@@ -307,7 +331,7 @@ def sync_participants(
                 email=email,
                 is_spoc=bool(row["is_spoc"]),
                 is_active=True,
-                program_phase=row["program_phase"] or None
+                program_phase=phase
             )
 
             session.add(participant)
@@ -355,15 +379,13 @@ def sync_participants(
         # A blank phase on this row (e.g. a SPOC, who has none in
         # the source) is "we don't know", not "clear it" - only a
         # real value ever overwrites what's already there.
-        if row["program_phase"]:
+        if phase:
 
             field_changes.append((
                 "program_phase",
                 participant.program_phase,
-                row["program_phase"],
-                lambda: setattr(
-                    participant, "program_phase", row["program_phase"]
-                )
+                phase,
+                lambda: setattr(participant, "program_phase", phase)
             ))
 
         for field, old_value, new_value, apply in field_changes:

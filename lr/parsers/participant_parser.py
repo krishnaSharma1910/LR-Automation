@@ -145,16 +145,15 @@ class ParticipantParser:
             .str.strip()
         )
 
-        # Nullable - a SPOC row has no phase in the source file, and
-        # that must stay a real None (not the literal string "nan"
-        # astype(str) would otherwise produce) so sync_participants()
-        # can tell "no phase on this row" apart from an actual value.
-        df[CANONICAL_COLUMNS["phase"]] = (
-            df[CANONICAL_COLUMNS["phase"]]
-            .astype(str)
-            .str.strip()
-            .replace({"nan": None, "": None})
-        )
+        # Nullable - a SPOC row has no phase in the source file. Not
+        # normalized to a guaranteed None here: pandas re-coerces an
+        # assigned None straight back to a float NaN on a column
+        # like this one (observed directly, not merely a
+        # theoretical edge case), so a missing phase can reach the
+        # caller as float('nan') regardless of what's done in this
+        # function. sync_participants() is the one that must treat
+        # "any non-string value" as "no phase on this row" - see
+        # its own _clean_phase().
 
         before = len(df)
 
