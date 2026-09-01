@@ -7,30 +7,30 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { FilterSelect } from '@/components/FilterSelect'
 import { PageHeader } from '@/components/PageHeader'
 import { Pagination } from '@/components/Pagination'
-import { ActiveBadge } from '@/components/StatusBadge'
+import { CompanyCard } from '@/components/companies/CompanyCard'
 import { CompanyDetailDialog } from '@/components/companies/CompanyDetailDialog'
 import { Card } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { useApi } from '@/hooks/useApi'
 
-const PAGE_SIZE = 20
+const PAGE_SIZE = 30
 
 const ACTIVE_OPTIONS = [
   { value: 'true', label: 'Active' },
   { value: 'false', label: 'Inactive' },
 ]
 
+/**
+ * Every company, as a box - the merged company/participant view.
+ * Click a box to expand it in place and see who's currently active
+ * there (CompanyCard); "Recent attendance" on an expanded box opens
+ * the fuller attendance drill-down (CompanyDetailDialog).
+ */
 export default function CompaniesPage() {
-  const [active, setActive] = useState<string | null>(null)
+  // Defaults to active - "every company with a worksheet" isn't
+  // the useful default view; the currently-active ones are.
+  const [active, setActive] = useState<string | null>('true')
   const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState<Company | null>(null)
+  const [viewingAttendance, setViewingAttendance] = useState<Company | null>(null)
 
   const path = useMemo(
     () => `/companies${query({ page, page_size: PAGE_SIZE, active })}`,
@@ -41,7 +41,7 @@ export default function CompaniesPage() {
 
   return (
     <>
-      <PageHeader description="Every company with a worksheet in the report. Select one to see its recent attendance." />
+      <PageHeader description="Every company, sorted by name — expand one to see who's currently active there." />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <FilterSelect
@@ -57,50 +57,28 @@ export default function CompaniesPage() {
         />
       </div>
 
-      <Card className="overflow-hidden p-0">
-        {loading ? (
-          <LoadingRows />
-        ) : error ? (
-          <ErrorState message={error} onRetry={refetch} />
-        ) : !data?.items.length ? (
-          <EmptyState
-            icon={<Building2 className="size-5" strokeWidth={1.7} />}
-            title="No companies match this filter"
-          />
-        ) : (
-          <>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Company</TableHead>
-                  <TableHead>Worksheet</TableHead>
-                  <TableHead className="text-right">Participants</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
+      {loading ? (
+        <LoadingRows />
+      ) : error ? (
+        <ErrorState message={error} onRetry={refetch} />
+      ) : !data?.items.length ? (
+        <EmptyState
+          icon={<Building2 className="size-5" strokeWidth={1.7} />}
+          title="No companies match this filter"
+        />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {data.items.map((company) => (
+              <CompanyCard
+                key={company.id}
+                company={company}
+                onViewAttendance={setViewingAttendance}
+              />
+            ))}
+          </div>
 
-              <TableBody>
-                {data.items.map((company) => (
-                  <TableRow
-                    key={company.id}
-                    onClick={() => setSelected(company)}
-                    className="hover:bg-muted/50 cursor-pointer"
-                  >
-                    <TableCell className="font-medium">{company.name}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {company.worksheet_name}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {company.participant_count}
-                    </TableCell>
-                    <TableCell>
-                      <ActiveBadge active={company.active} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-
+          <Card className="mt-4 p-0">
             <Pagination
               page={data.page}
               pageSize={data.page_size}
@@ -109,11 +87,14 @@ export default function CompaniesPage() {
               onChange={setPage}
               busy={fetching}
             />
-          </>
-        )}
-      </Card>
+          </Card>
+        </>
+      )}
 
-      <CompanyDetailDialog company={selected} onClose={() => setSelected(null)} />
+      <CompanyDetailDialog
+        company={viewingAttendance}
+        onClose={() => setViewingAttendance(null)}
+      />
     </>
   )
 }

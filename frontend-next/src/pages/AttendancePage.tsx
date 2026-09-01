@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react'
-import { CalendarCheck, X } from 'lucide-react'
+import { CalendarCheck, Search, X } from 'lucide-react'
 
 import { query } from '@/api/client'
-import type { AttendanceRecord, Page } from '@/api/types'
+import type { Page, Participant } from '@/api/types'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { FilterSelect } from '@/components/FilterSelect'
-import { MinutesCell } from '@/components/MinutesCell'
 import { PageHeader } from '@/components/PageHeader'
 import { Pagination } from '@/components/Pagination'
-import { AttendanceStatusBadge } from '@/components/StatusBadge'
+import { ActiveBadge } from '@/components/StatusBadge'
+import { ParticipantAttendanceDialog } from '@/components/attendance/ParticipantAttendanceDialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import {
   Table,
   TableBody,
@@ -20,50 +22,50 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useApi } from '@/hooks/useApi'
-import {
-  STATUS_OPTIONS,
-  useCompanyOptions,
-  useCycleOptions,
-  useTechnologyOptions,
-} from '@/hooks/useLookups'
+import { useDebounced } from '@/hooks/useDebounced'
+import { useCompanyOptions } from '@/hooks/useLookups'
 
 const PAGE_SIZE = 25
 
+const ACTIVE_OPTIONS = [
+  { value: 'true', label: 'Active' },
+  { value: 'false', label: 'Inactive' },
+]
+
 /**
- * A filterable view of the attendance rows themselves.
- *
- * This is the alternative to opening the generated workbook to
- * answer a question - the same records, but queryable by cycle,
- * technology, company and status.
+ * Find someone, then see their attendance - a profile view rather
+ * than a flat record list. The old layout showed one row per
+ * lecture, so anyone who'd attended several sessions was repeated
+ * that many times; this instead lists each PERSON once (searchable
+ * by name/email, same as the Participants page) and opens their
+ * complete history - every cycle, every technology, in one place -
+ * on click (ParticipantAttendanceDialog).
  */
 export default function AttendancePage() {
   const { options: companyOptions } = useCompanyOptions()
-  const technologyOptions = useTechnologyOptions()
-  const cycleOptions = useCycleOptions()
 
-  const [cycleId, setCycleId] = useState<string | null>(null)
-  const [technologyId, setTechnologyId] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
   const [companyId, setCompanyId] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+  const [isActive, setIsActive] = useState<string | null>('true')
   const [page, setPage] = useState(1)
+  const [viewing, setViewing] = useState<Participant | null>(null)
 
-  const hasFilters = Boolean(cycleId || technologyId || companyId || status)
+  const debouncedSearch = useDebounced(search)
+  const hasFilters = Boolean(debouncedSearch || companyId || isActive !== 'true')
 
   const path = useMemo(
     () =>
-      `/attendance${query({
+      `/participants${query({
         page,
         page_size: PAGE_SIZE,
-        reporting_cycle_id: cycleId,
-        technology_id: technologyId,
+        search: debouncedSearch.trim() || null,
         company_id: companyId,
-        status,
+        is_active: isActive,
       })}`,
-    [page, cycleId, technologyId, companyId, status],
+    [page, debouncedSearch, companyId, isActive],
   )
 
-  const { data, error, loading, fetching, refetch } =
-    useApi<Page<AttendanceRecord>>(path)
+  const { data, error, loading, fetching, refetch } = useApi<Page<Participant>>(path)
 
   function set<T>(setter: (value: T) => void) {
     return (value: T) => {
@@ -73,34 +75,28 @@ export default function AttendancePage() {
   }
 
   function clearAll() {
-    setCycleId(null)
-    setTechnologyId(null)
+    setSearch('')
     setCompanyId(null)
-    setStatus(null)
+    setIsActive('true')
     setPage(1)
   }
 
   return (
     <>
-      <PageHeader description="Every attendance record, filterable — the queryable version of the generated workbook." />
+      <PageHeader description="Find a participant, then see every attendance record they have — all in one place." />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <FilterSelect
-          ariaLabel="Filter by cycle"
-          className="w-[260px]"
-          value={cycleId}
-          onChange={set(setCycleId)}
-          options={cycleOptions}
-          allLabel="All cycles"
-        />
-        <FilterSelect
-          ariaLabel="Filter by technology"
-          className="w-[190px]"
-          value={technologyId}
-          onChange={set(setTechnologyId)}
-          options={technologyOptions}
-          allLabel="All technologies"
-        />
+        <div className="relative">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+          <Input
+            value={search}
+            onChange={(event) => set(setSearch)(event.target.value)}
+            placeholder="Search name or email…"
+            className="h-8 w-[240px] pl-8"
+            aria-label="Search participants"
+          />
+        </div>
+
         <FilterSelect
           ariaLabel="Filter by company"
           value={companyId}
@@ -108,12 +104,13 @@ export default function AttendancePage() {
           options={companyOptions}
           allLabel="All companies"
         />
+
         <FilterSelect
           ariaLabel="Filter by status"
-          className="w-[150px]"
-          value={status}
-          onChange={set(setStatus)}
-          options={STATUS_OPTIONS}
+          className="w-[140px]"
+          value={isActive}
+          onChange={set(setIsActive)}
+          options={ACTIVE_OPTIONS}
           allLabel="All statuses"
         />
 
@@ -133,11 +130,11 @@ export default function AttendancePage() {
         ) : !data?.items.length ? (
           <EmptyState
             icon={<CalendarCheck className="size-5" strokeWidth={1.7} />}
-            title="No attendance matches these filters"
+            title="No participants match these filters"
             hint={
               hasFilters
                 ? 'Try widening or clearing the filters.'
-                : 'Records appear once attendance files have been processed.'
+                : 'Participants appear once the roster has been synced.'
             }
           />
         ) : (
@@ -145,38 +142,40 @@ export default function AttendancePage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Participant</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Email</TableHead>
                   <TableHead>Company</TableHead>
-                  <TableHead>Technology</TableHead>
-                  <TableHead>Cycle</TableHead>
-                  <TableHead>Minutes</TableHead>
+                  <TableHead>Phase</TableHead>
                   <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
 
               <TableBody>
-                {data.items.map((record) => (
-                  <TableRow key={record.id}>
-                    <TableCell>
-                      <span className="block font-medium">
-                        {record.participant_name}
-                      </span>
-                      <span className="text-muted-foreground block text-[12px]">
-                        {record.participant_email}
+                {data.items.map((participant) => (
+                  <TableRow
+                    key={participant.id}
+                    onClick={() => setViewing(participant)}
+                    className="hover:bg-muted/50 cursor-pointer"
+                  >
+                    <TableCell className="font-medium">
+                      <span className="flex items-center gap-2">
+                        {participant.name}
+                        {participant.is_spoc && (
+                          <Badge variant="secondary" className="text-[10.5px]">
+                            SPOC
+                          </Badge>
+                        )}
                       </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {record.company_name}
+                      {participant.email}
                     </TableCell>
-                    <TableCell>{record.technology_name}</TableCell>
-                    <TableCell className="text-muted-foreground whitespace-nowrap">
-                      {record.month} {record.year}
-                    </TableCell>
-                    <TableCell>
-                      <MinutesCell record={record} />
+                    <TableCell>{participant.company_name}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {participant.program_phase ?? '—'}
                     </TableCell>
                     <TableCell>
-                      <AttendanceStatusBadge status={record.status} />
+                      <ActiveBadge active={participant.is_active} />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -194,6 +193,11 @@ export default function AttendancePage() {
           </>
         )}
       </Card>
+
+      <ParticipantAttendanceDialog
+        participant={viewing}
+        onClose={() => setViewing(null)}
+      />
     </>
   )
 }
