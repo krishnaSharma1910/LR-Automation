@@ -107,10 +107,9 @@ def list_cycle_snapshot_events(db: Session, cycle_id: int):
 def regenerate_cycle_report(db: Session, cycle_id: int) -> dict:
     """
     Rebuilds this cycle's workbook from its current frozen
-    snapshot and stored AttendanceRecord rows - the production
-    counterpart of beta_report_service.regenerate(), pointed at
-    the real output directory and the same slim template main.py
-    itself builds/reuses. All business logic lives in
+    snapshot and stored AttendanceRecord rows, pointed at the real
+    output directory and the same slim template main.py itself
+    builds/reuses. All business logic lives in
     lr.exporters.snapshot_report.regenerate_cycle(); this only
     resolves the real file paths it needs.
 

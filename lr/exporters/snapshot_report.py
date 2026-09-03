@@ -137,10 +137,7 @@ def ensure_slim_template(source_path, dest_path) -> Path:
     """
     Builds dest_path via slim_template() once, lazily, if it
     doesn't already exist - idempotent and cheap to call before
-    every report generation. Shared by the live pipeline (main.py,
-    against the real template) and the beta sandbox
-    (beta_report_service.py, against a separate beta-only file) so
-    the "build once, reuse" logic isn't duplicated between them.
+    every report generation.
     """
 
     dest_path = Path(dest_path)

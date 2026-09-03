@@ -4,7 +4,6 @@ import {
   CalendarCheck,
   CircleCheckBig,
   FileText,
-  FlaskConical,
   LayoutDashboard,
   ShieldCheck,
   Upload,
@@ -23,7 +22,6 @@ export type ViewId =
   | 'reconciliation'
   | 'upload'
   | 'reports'
-  | 'roster-snapshots-beta'
   | 'users'
 
 export interface ViewDefinition {
@@ -32,7 +30,7 @@ export interface ViewDefinition {
   title: string
   icon: LucideIcon
   /** Which sidebar group the item sits under. */
-  group: 'Overview' | 'Workspace' | 'Beta' | 'Admin'
+  group: 'Overview' | 'Workspace' | 'Admin'
   /**
    * Extra search terms beyond the title, so typing what you are
    * actually thinking about ("approve", "excel", "roster") finds
@@ -121,14 +119,6 @@ export const VIEWS: ViewDefinition[] = [
     keywords: 'download excel export workbook',
   },
   {
-    id: 'roster-snapshots-beta',
-    path: '/roster-snapshots-beta',
-    title: 'Roster Snapshots',
-    icon: FlaskConical,
-    group: 'Beta',
-    keywords: 'sandbox test experimental snapshot regenerate dropout',
-  },
-  {
     id: 'users',
     path: '/users',
     title: 'Accounts',
@@ -139,7 +129,7 @@ export const VIEWS: ViewDefinition[] = [
   },
 ]
 
-export const NAV_GROUPS = ['Overview', 'Workspace', 'Beta', 'Admin'] as const
+export const NAV_GROUPS = ['Overview', 'Workspace', 'Admin'] as const
 
 /** True for every view with no requiresRole; true for a
  * role-gated one only when the viewer actually has that role. */

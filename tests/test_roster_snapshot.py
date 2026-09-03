@@ -8,8 +8,7 @@ Module:
 Purpose:
     Proves lr/db/roster_snapshot.py's capture_snapshot() behaves
     exactly as ROSTER_SNAPSHOTS.md requires, using the
-    roster-snapshot sandbox exclusively (never production - see
-    tests/test_beta_sandbox.py for the isolation proof itself).
+    roster-snapshot sandbox exclusively (never production).
     Covers the three rules the whole feature exists for:
 
     - A snapshot excludes SPOCs and inactive participants.

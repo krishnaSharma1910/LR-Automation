@@ -44,7 +44,6 @@ from lr.api.routers import (
     reconciliation,
     batch,
     analytics,
-    beta,
     users,
 )
 
@@ -108,7 +107,6 @@ def create_app() -> FastAPI:
     app.include_router(reconciliation.router)
     app.include_router(batch.router)
     app.include_router(analytics.router)
-    app.include_router(beta.router)
     app.include_router(users.router)
 
     @app.get("/health", tags=["health"])

@@ -116,6 +116,14 @@ Key modules:
    already-issued session immediately, not just future logins. See
    [DEPLOYMENT.md](DEPLOYMENT.md), also added this round, for hosting the
    frontend on Vercel against this backend from a separate origin.
+8. **Removed the roster-snapshots beta page** — it existed to prove the
+   snapshot mechanism before trusting it in production; that purpose was
+   fulfilled once Phase 5's cutover shipped, and everything since has
+   exercised the real mechanism directly against production. The sandbox
+   testing infrastructure it used (`sandbox_session.py`, `sandbox_seed.py`)
+   stayed - the sandbox-based test suite still depends on it - only the
+   beta-specific router/service/page/tests were deleted. See
+   `ROSTER_SNAPSHOTS.md`'s Phase 4 section for the historical record.
 
 ## Known limitations (accepted, not accidental)
 

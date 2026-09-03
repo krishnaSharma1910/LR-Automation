@@ -23,14 +23,11 @@ export function CycleDownloadButton({
   variant = 'outline',
   size = 'sm',
   label,
-  basePath = '/reporting-cycles',
 }: {
   cycle: ReportingCycle
   variant?: 'outline' | 'secondary' | 'default'
   size?: 'sm' | 'default'
   label?: string
-  /** Lets the roster-snapshot beta page point this at /beta/reporting-cycles instead. */
-  basePath?: string
 }) {
   const [busy, setBusy] = useState(false)
   const available = Boolean(cycle.output_filename)
@@ -40,7 +37,7 @@ export function CycleDownloadButton({
 
     try {
       await apiDownload(
-        `${basePath}/${cycle.id}/download`,
+        `/reporting-cycles/${cycle.id}/download`,
         cycle.output_filename ?? 'report.xlsx',
       )
     } catch (err) {

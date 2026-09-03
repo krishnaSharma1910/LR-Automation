@@ -21,7 +21,6 @@ Author:
 from fastapi import Query
 from sqlalchemy.orm import Session
 
-from lr.db.sandbox_session import get_sandbox_session
 from lr.db.session import get_session
 
 
@@ -34,22 +33,6 @@ def get_db():
     """
 
     session = get_session()
-
-    try:
-        yield session
-    finally:
-        session.close()
-
-
-def get_sandbox_db():
-    """
-    Same shape as get_db(), bound to the roster-snapshot sandbox
-    database instead of production (see
-    lr/db/sandbox_session.py and ROSTER_SNAPSHOTS.md). Used only
-    by /beta/... routes.
-    """
-
-    session = get_sandbox_session()
 
     try:
         yield session

@@ -14,9 +14,16 @@ Purpose:
     DATABASE_URL happens to be set to (production, someone's
     Postgres instance) would decide where sandbox writes land.
     This module hardcodes its own SQLite file instead, so
-    every /beta/... route is structurally incapable of ever
-    reaching the production database, regardless of
-    environment configuration.
+    anything built against it is structurally incapable of ever
+    reaching the production database, regardless of environment
+    configuration. Used directly by the sandbox-based tests
+    (test_roster_snapshot.py, test_snapshot_lifecycle.py,
+    test_snapshot_report.py, ...) - the roster-snapshots beta
+    page that originally motivated this sandbox has since been
+    removed (its purpose - proving the mechanism before trusting
+    it in production - was fulfilled once Phase 5's real cutover
+    shipped), but the sandbox itself is still this project's only
+    way to test snapshot logic without touching production data.
 
     Schema is kept in sync with lr/db/models.py via
     Base.metadata.create_all() (see sandbox_seed.py), not

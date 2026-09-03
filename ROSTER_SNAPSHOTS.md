@@ -342,7 +342,18 @@ principles only if this section is somehow missing — don't guess.
       `test_regenerate_rebuilds_purely_from_database`, along with cap
       application and `CORRECTED_FILL` restoration.
 
-### Phase 4 — Beta dashboard page ✅ done
+### Phase 4 — Beta dashboard page ✅ done, later removed (2026-09)
+**Removed** once its purpose was fulfilled: this page existed to prove the
+snapshot mechanism end to end before trusting it in production. Phase 5
+below did that cutover, and everything since (reset/replace, Regenerate,
+the WWRT data refresh) has exercised the real mechanism directly against
+production for months - the beta page had no remaining purpose as a live
+feature, so `RosterSnapshotsBetaPage.tsx`, `beta.py`, `beta_report_service.py`,
+`beta_report.py`, and their tests were deleted. The sandbox itself
+(`sandbox_session.py`, `sandbox_seed.py`) was NOT removed - it's still
+this project's only way to test snapshot logic without touching
+production, and every sandbox-based test in this doc still depends on it.
+Left below verbatim as the historical record of what Phase 4 was and why.
 - [x] "Roster Snapshots" page under a new **Beta** sidebar group
       (`RosterSnapshotsBetaPage.tsx`, `/#/roster-snapshots-beta`), wired
       only to `/beta/...` routes → `get_sandbox_db` → the Phase 0 sandbox.
