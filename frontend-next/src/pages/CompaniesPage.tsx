@@ -20,10 +20,16 @@ const ACTIVE_OPTIONS = [
 ]
 
 /**
- * Every company, as a box - the merged company/participant view.
- * Click a box to expand it in place and see who's currently active
- * there (CompanyCard); "Recent attendance" on an expanded box opens
+ * Every company, one row each - the merged company/participant view.
+ * Click a row to expand it in place and see who's currently active
+ * there (CompanyCard); "Recent attendance" on an expanded row opens
  * the fuller attendance drill-down (CompanyDetailDialog).
+ *
+ * Deliberately a single column, not a multi-column grid: a CSS grid
+ * stretches every card in a row to match its tallest neighbor, so
+ * expanding one company visually inflated the two next to it into
+ * blank space - not a state bug, but confusing enough to look like
+ * one. A single column can't have that problem.
  */
 export default function CompaniesPage() {
   // Defaults to active - "every company with a worksheet" isn't
@@ -68,7 +74,7 @@ export default function CompaniesPage() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="flex flex-col gap-2">
             {data.items.map((company) => (
               <CompanyCard
                 key={company.id}

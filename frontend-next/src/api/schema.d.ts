@@ -1140,6 +1140,8 @@ export interface components {
             active: boolean;
             /** Participant Count */
             participant_count: number;
+            /** Spoc Count */
+            spoc_count: number;
         };
         /** CompanyShare */
         CompanyShare: {
