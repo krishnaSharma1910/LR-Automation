@@ -1,5 +1,8 @@
 # Quickstart
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the system fits together and
+what's been built, or [ROADMAP.md](ROADMAP.md) for what's planned next.
+
 ## Start the server
 
 ```
