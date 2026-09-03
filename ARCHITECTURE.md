@@ -1,8 +1,9 @@
 # Architecture & Status
 
 Living document — what this system is, how it's put together, and what's
-already been built. See [ROADMAP.md](ROADMAP.md) for what's planned next.
-See [QUICKSTART.md](QUICKSTART.md) to actually run it.
+already been built. See [ROADMAP.md](ROADMAP.md) for what's planned next,
+[DEPLOYMENT.md](DEPLOYMENT.md) for putting it online, and
+[QUICKSTART.md](QUICKSTART.md) to actually run it.
 
 ## What this is
 
@@ -106,12 +107,18 @@ Key modules:
    card-stretching bug); Attendance page rebuilt as a searchable participant
    list with a full per-person history dialog, instead of one row per
    lecture attended.
+7. **Two-tier roles (Super Admin / Admin)** — `User.role`, a `roles_for()`
+   helper making a Super Admin's role set a strict superset of an Admin's
+   (`{"admin", "super_admin"}` vs `{"admin"}`), so every existing
+   `require_role("admin")` route stayed open to a Super Admin unchanged; a
+   Super-Admin-only "Accounts" page/API to create and deactivate logins,
+   replacing the old CLI-only path. Deactivating an account invalidates its
+   already-issued session immediately, not just future logins. See
+   [DEPLOYMENT.md](DEPLOYMENT.md), also added this round, for hosting the
+   frontend on Vercel against this backend from a separate origin.
 
 ## Known limitations (accepted, not accidental)
 
-- **Single-tier auth** — every logged-in user is effectively "admin." Fine
-  for a small internal staff team; not fine once real participants log in
-  (see ROADMAP.md).
 - **No CI/deploy automation** — `npm run build` has to be run by hand and
   the server serves whatever's sitting in `frontend-next/dist/`. Worth
   fixing regardless of any bigger roadmap item.

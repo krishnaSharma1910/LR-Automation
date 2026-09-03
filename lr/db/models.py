@@ -742,6 +742,17 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
 
+    # "admin" or "super_admin" - see lr/db/user_admin.py's ROLES. A
+    # super_admin's CurrentUser.roles (lr/api/auth.py) is a strict
+    # superset of an admin's ({"admin", "super_admin"} vs {"admin"}),
+    # so every existing require_role("admin") route keeps working
+    # unchanged - a super_admin satisfies it the same as an admin
+    # does, and only routes that specifically require "super_admin"
+    # (user management) are actually new gates.
+    role: Mapped[str] = mapped_column(
+        String(20), default="admin", server_default="admin"
+    )
+
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     created_at: Mapped[datetime] = mapped_column(

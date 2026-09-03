@@ -25,6 +25,7 @@ Author:
 =========================================================
 """
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -44,6 +45,7 @@ from lr.api.routers import (
     batch,
     analytics,
     beta,
+    users,
 )
 
 # The React app (frontend-next/), built by `npm run build`. This is
@@ -69,18 +71,29 @@ def create_app() -> FastAPI:
         ),
     )
 
-    # The frontend is served from this same app/origin (see the
-    # StaticFiles mount below), so it doesn't actually need CORS at
-    # all - this just covers local development from a raw file or a
-    # different port. Update this list (or make it env-driven) to
-    # the real deployed origin before this runs anywhere but a
-    # developer's machine - a wildcard origin on an authenticated
-    # API is a real risk, not a testing convenience worth keeping.
+    # Locally, the frontend is served from this same app/origin (see
+    # the StaticFiles mount below), so CORS is only needed for local
+    # development from a raw file or a different port. Deployed with
+    # the frontend on a separate origin (e.g. Vercel) instead, the
+    # real deployed origin(s) must be added via CORS_ALLOWED_ORIGINS
+    # (comma-separated) in the backend's own environment - read at
+    # call time, not import time, so it still picks up .env locally
+    # regardless of this module's own import order. A wildcard
+    # origin on an authenticated API is a real risk, not a testing
+    # convenience worth keeping, so this only ever allows an
+    # explicit, known list.
+    extra_origins = [
+        origin.strip()
+        for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
             "http://127.0.0.1:8000",
             "http://localhost:8000",
+            *extra_origins,
         ],
         allow_methods=["*"],
         allow_headers=["*"],
@@ -96,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(batch.router)
     app.include_router(analytics.router)
     app.include_router(beta.router)
+    app.include_router(users.router)
 
     @app.get("/health", tags=["health"])
     def health():

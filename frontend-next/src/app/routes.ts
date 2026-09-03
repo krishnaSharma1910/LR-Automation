@@ -6,10 +6,13 @@ import {
   FileText,
   FlaskConical,
   LayoutDashboard,
+  ShieldCheck,
   Upload,
   Users,
   type LucideIcon,
 } from 'lucide-react'
+
+import type { Role } from '@/api/types'
 
 export type ViewId =
   | 'dashboard'
@@ -21,6 +24,7 @@ export type ViewId =
   | 'upload'
   | 'reports'
   | 'roster-snapshots-beta'
+  | 'users'
 
 export interface ViewDefinition {
   id: ViewId
@@ -28,13 +32,20 @@ export interface ViewDefinition {
   title: string
   icon: LucideIcon
   /** Which sidebar group the item sits under. */
-  group: 'Overview' | 'Workspace' | 'Beta'
+  group: 'Overview' | 'Workspace' | 'Beta' | 'Admin'
   /**
    * Extra search terms beyond the title, so typing what you are
    * actually thinking about ("approve", "excel", "roster") finds
    * the right page rather than only its exact name.
    */
   keywords: string
+  /** Omit for "every signed-in user" (every current page). Set to
+   * require a specific role - e.g. "super_admin" for account
+   * management - so it's invisible in the sidebar/search AND
+   * unroutable for anyone without it (the backend enforces this
+   * independently either way - see lr/api/auth.py - this is about
+   * not showing a page that would just 403). */
+  requiresRole?: Role
 }
 
 /**
@@ -117,12 +128,32 @@ export const VIEWS: ViewDefinition[] = [
     group: 'Beta',
     keywords: 'sandbox test experimental snapshot regenerate dropout',
   },
+  {
+    id: 'users',
+    path: '/users',
+    title: 'Accounts',
+    icon: ShieldCheck,
+    group: 'Admin',
+    keywords: 'users login admin super admin roles permissions accounts',
+    requiresRole: 'super_admin',
+  },
 ]
 
-export const NAV_GROUPS = ['Overview', 'Workspace', 'Beta'] as const
+export const NAV_GROUPS = ['Overview', 'Workspace', 'Beta', 'Admin'] as const
 
-export function viewsInGroup(group: ViewDefinition['group']): ViewDefinition[] {
-  return VIEWS.filter((view) => view.group === group)
+/** True for every view with no requiresRole; true for a
+ * role-gated one only when the viewer actually has that role. */
+export function isViewVisible(view: ViewDefinition, roles: string[]): boolean {
+  return !view.requiresRole || roles.includes(view.requiresRole)
+}
+
+export function viewsInGroup(
+  group: ViewDefinition['group'],
+  roles: string[],
+): ViewDefinition[] {
+  return VIEWS.filter(
+    (view) => view.group === group && isViewVisible(view, roles),
+  )
 }
 
 export function findViewByPath(pathname: string): ViewDefinition | undefined {

@@ -15,6 +15,27 @@
 
 const TOKEN_KEY = 'lr_token'
 const EMAIL_KEY = 'lr_email'
+const ROLES_KEY = 'lr_roles'
+
+/**
+ * Where the API lives. Empty string (the default, unset) means
+ * "this same origin" - true when the backend serves this app's own
+ * static build, which is the normal local/single-host setup. Set
+ * VITE_API_BASE_URL at build time (a Vercel project env var, most
+ * likely) when the frontend and backend are deployed as two
+ * separate origins - no trailing slash, e.g.
+ * "https://api.example.com". Read once at module load, not per
+ * request: it's a build-time value, never something that changes
+ * while the app is running.
+ */
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+/** Prefixes a path with the configured API origin - use for every
+ * fetch, including the two (login, apiDownload) that don't go
+ * through `api()` itself. */
+export function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`
+}
 
 /**
  * localStorage throws outright in some privacy modes rather
@@ -46,12 +67,22 @@ function clearStored(key: string): void {
   }
 }
 
+function readStoredRoles(): string[] {
+  try {
+    const raw = readStored(ROLES_KEY)
+    return raw ? (JSON.parse(raw) as string[]) : []
+  } catch {
+    return []
+  }
+}
+
 /**
  * Mirrors localStorage so a private-mode browser still holds a
  * working session for the life of the tab.
  */
 let memoryToken: string | null = readStored(TOKEN_KEY)
 let memoryEmail: string | null = readStored(EMAIL_KEY)
+let memoryRoles: string[] = readStoredRoles()
 
 export function getToken(): string | null {
   return memoryToken
@@ -61,18 +92,28 @@ export function getStoredEmail(): string | null {
   return memoryEmail
 }
 
-export function setSession(token: string, email: string): void {
+/** Stored alongside the token so a page reload knows which nav
+ * items/pages to show before the /auth/me round trip resolves. */
+export function getStoredRoles(): string[] {
+  return memoryRoles
+}
+
+export function setSession(token: string, email: string, roles: string[]): void {
   memoryToken = token
   memoryEmail = email
+  memoryRoles = roles
   writeStored(TOKEN_KEY, token)
   writeStored(EMAIL_KEY, email)
+  writeStored(ROLES_KEY, JSON.stringify(roles))
 }
 
 export function clearSession(): void {
   memoryToken = null
   memoryEmail = null
+  memoryRoles = []
   clearStored(TOKEN_KEY)
   clearStored(EMAIL_KEY)
+  clearStored(ROLES_KEY)
 }
 
 /**
@@ -163,7 +204,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     payload = JSON.stringify(body)
   }
 
-  const response = await fetch(path, { ...rest, headers: requestHeaders, body: payload })
+  const response = await fetch(apiUrl(path), { ...rest, headers: requestHeaders, body: payload })
 
   if (response.status === 401) {
     onUnauthorized?.('Your session expired - please sign in again.')
@@ -216,7 +257,7 @@ export async function apiDownload(path: string, filename: string): Promise<void>
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const response = await fetch(path, { headers })
+  const response = await fetch(apiUrl(path), { headers })
 
   if (response.status === 401) {
     onUnauthorized?.('Your session expired - please sign in again.')

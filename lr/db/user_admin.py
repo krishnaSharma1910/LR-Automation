@@ -41,8 +41,14 @@ from lr.api.security import hash_password, verify_password
 ALLOWED_EMAIL_DOMAIN = "nasscomfoundation.org"
 MIN_PASSWORD_LENGTH = 8
 
+# "super_admin" is a strict superset of "admin" (see lr/api/auth.py's
+# get_current_user - a super_admin's roles set includes "admin" too),
+# so there are only ever these two real values, never a bare "super"
+# without also being able to do everything "admin" can.
+ROLES = {"admin", "super_admin"}
 
-def create_user(session, email: str, password: str):
+
+def create_user(session, email: str, password: str, role: str = "admin"):
     """
     Returns (user, error) - error is None on success. Enforces
     the @nasscomfoundation.org restriction here, in code, not
@@ -59,6 +65,9 @@ def create_user(session, email: str, password: str):
     if len(password) < MIN_PASSWORD_LENGTH:
         return None, f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
 
+    if role not in ROLES:
+        return None, f"Role must be one of: {sorted(ROLES)}"
+
     existing = session.execute(
         select(User).where(User.email == email)
     ).scalar_one_or_none()
@@ -69,10 +78,34 @@ def create_user(session, email: str, password: str):
     user = User(
         email=email,
         password_hash=hash_password(password),
+        role=role,
         is_active=True,
     )
 
     session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    return user, None
+
+
+def set_role(session, email: str, new_role: str):
+    """Returns (user, error). Used to promote/demote an existing
+    account - a super_admin correcting who else should be one."""
+
+    email = email.strip().lower()
+
+    if new_role not in ROLES:
+        return None, f"Role must be one of: {sorted(ROLES)}"
+
+    user = session.execute(
+        select(User).where(User.email == email)
+    ).scalar_one_or_none()
+
+    if user is None:
+        return None, f"No account for {email}"
+
+    user.role = new_role
     session.commit()
     session.refresh(user)
 
@@ -148,6 +181,9 @@ def main():
         action="store_true",
         help="Generate a random password instead of prompting",
     )
+    create_parser.add_argument(
+        "--role", choices=sorted(ROLES), default="admin"
+    )
 
     set_password_parser = subparsers.add_parser(
         "set-password", help="Change an existing account's password"
@@ -156,6 +192,12 @@ def main():
     set_password_parser.add_argument(
         "--password", default=None, help="Omit to be prompted"
     )
+
+    set_role_parser = subparsers.add_parser(
+        "set-role", help="Promote/demote an existing account"
+    )
+    set_role_parser.add_argument("--email", required=True)
+    set_role_parser.add_argument("--role", choices=sorted(ROLES), required=True)
 
     args = parser.parse_args()
 
@@ -170,12 +212,12 @@ def main():
         else:
             password = getpass.getpass("Password: ")
 
-        user, error = create_user(session, args.email, password)
+        user, error = create_user(session, args.email, password, role=args.role)
 
         if error:
             Logger.error(error)
         else:
-            Logger.success(f"Created account for {user.email}")
+            Logger.success(f"Created {user.role} account for {user.email}")
             if args.generate_password:
                 Logger.info(f"Generated password: {password}")
 
@@ -189,6 +231,15 @@ def main():
             Logger.error(error)
         else:
             Logger.success(f"Password updated for {user.email}")
+
+    elif args.command == "set-role":
+
+        user, error = set_role(session, args.email, args.role)
+
+        if error:
+            Logger.error(error)
+        else:
+            Logger.success(f"{user.email} is now {user.role}")
 
     session.close()
 

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 
-import { VIEWS } from '@/app/routes'
+import { isViewVisible, VIEWS } from '@/app/routes'
+import { useAuth } from '@/auth/auth-context'
 import {
   Command,
   CommandDialog,
@@ -23,6 +24,7 @@ import {
  */
 export function GlobalSearch() {
   const navigate = useNavigate()
+  const { roles } = useAuth()
   const [open, setOpen] = useState(false)
   const [term, setTerm] = useState('')
 
@@ -91,7 +93,7 @@ export function GlobalSearch() {
           <CommandList>
             <CommandEmpty>No page matches that.</CommandEmpty>
             <CommandGroup heading="Pages">
-              {VIEWS.map((view) => (
+              {VIEWS.filter((view) => isViewVisible(view, roles)).map((view) => (
                 <CommandItem
                   key={view.id}
                   value={view.title}

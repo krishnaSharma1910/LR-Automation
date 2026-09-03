@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom'
 
 import { NAV_GROUPS, viewsInGroup } from '@/app/routes'
+import { useAuth } from '@/auth/auth-context'
 import { useTheme } from '@/theme/theme-context'
 import { cn } from '@/lib/utils'
 import { UserMenu } from './UserMenu'
@@ -16,6 +17,7 @@ import { UserMenu } from './UserMenu'
  */
 export function Sidebar() {
   const { sidebarCollapsed } = useTheme()
+  const { roles } = useAuth()
 
   return (
     <aside
@@ -47,35 +49,40 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-        {NAV_GROUPS.map((group) => (
-          <div key={group} className="space-y-1">
-            {!sidebarCollapsed && (
-              <div className="text-chrome-muted px-3 pb-1 text-[11px] font-medium tracking-wide uppercase">
-                {group}
-              </div>
-            )}
+        {NAV_GROUPS.map((group) => {
+          const views = viewsInGroup(group, roles)
+          if (views.length === 0) return null
 
-            {viewsInGroup(group).map((view) => (
-              <NavLink
-                key={view.id}
-                to={view.path}
-                title={view.title}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-colors duration-150',
-                    sidebarCollapsed && 'justify-center px-0',
-                    isActive
-                      ? 'bg-primary/12 text-primary'
-                      : 'text-chrome-muted hover:bg-sidebar-accent hover:text-sidebar-foreground',
-                  )
-                }
-              >
-                <view.icon className="size-[18px] shrink-0" strokeWidth={1.7} />
-                {!sidebarCollapsed && <span className="truncate">{view.title}</span>}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+          return (
+            <div key={group} className="space-y-1">
+              {!sidebarCollapsed && (
+                <div className="text-chrome-muted px-3 pb-1 text-[11px] font-medium tracking-wide uppercase">
+                  {group}
+                </div>
+              )}
+
+              {views.map((view) => (
+                <NavLink
+                  key={view.id}
+                  to={view.path}
+                  title={view.title}
+                  className={({ isActive }) =>
+                    cn(
+                      'flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-colors duration-150',
+                      sidebarCollapsed && 'justify-center px-0',
+                      isActive
+                        ? 'bg-primary/12 text-primary'
+                        : 'text-chrome-muted hover:bg-sidebar-accent hover:text-sidebar-foreground',
+                    )
+                  }
+                >
+                  <view.icon className="size-[18px] shrink-0" strokeWidth={1.7} />
+                  {!sidebarCollapsed && <span className="truncate">{view.title}</span>}
+                </NavLink>
+              ))}
+            </div>
+          )
+        })}
       </nav>
 
       <UserMenu collapsed={sidebarCollapsed} />

@@ -6,6 +6,10 @@ export interface AuthState {
   email: string | null
   /** Derived from the email local part, e.g. "krishna.sharma" -> "Krishna Sharma". */
   displayName: string
+  /** Empty when signed out. A super_admin's roles include "admin"
+   * too - see lr/api/auth.py's roles_for(). */
+  roles: string[]
+  isSuperAdmin: boolean
   signIn: (email: string, password: string) => Promise<void>
   signOut: (message?: string) => void
 }

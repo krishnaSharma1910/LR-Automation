@@ -2,7 +2,9 @@
 
 Living document for the next phase of this project. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for what exists today. This captures a
-planning discussion (2026-09) so it isn't lost — nothing here is built yet.
+planning discussion (2026-09) so it isn't lost. Two-tier roles (Super
+Admin/Admin) have since been built — marked below — everything else here
+is still just a plan.
 
 ## The pivot
 
@@ -35,20 +37,24 @@ scope, not just "more features," and the sections below reflect that.
 
 ## Three-tier roles
 
-- **Super Admin** — can change the system's own configuration/structure
-  (companies, technologies, who else is an admin). The tier above Admin.
-- **Admin** — day-to-day operations: schedule sessions, manage participants,
-  process attendance, generate reports. This is what every current user
-  already does — today's single tier becomes this tier, unchanged.
-- **Participant** — read-only view of their own world: their profile, their
-  upcoming/past sessions, their attendance. No scheduling, no admin actions.
+- **Super Admin** ✅ *built* — can change the system's own configuration/
+  structure (companies, technologies, who else is an admin). The tier
+  above Admin.
+- **Admin** ✅ *built* — day-to-day operations: schedule sessions, manage
+  participants, process attendance, generate reports. This is what every
+  current user already does — today's single tier became this tier,
+  unchanged.
+- **Participant** — not yet built. Read-only view of their own world: their
+  profile, their upcoming/past sessions, their attendance. No scheduling,
+  no admin actions.
 
-`Admin`/`Participant` distinction didn't exist before; `Super Admin` is new
-above both. `lr/api/auth.py`'s `require_role()` already takes a role name as
-a parameter — extending `get_current_user()` to assign real, distinct roles
-(rather than hardcoding `{"admin"}` for everyone) is the actual code change;
-every route that already calls `require_role("admin")` doesn't need to
-change at all.
+Super Admin and Admin shipped: `User.role`, `lr/api/auth.py`'s
+`roles_for()` (a Super Admin's role set is a strict superset of an Admin's,
+so every existing `require_role("admin")` route stayed open unchanged), and
+a Super-Admin-only "Accounts" page for creating/deactivating logins
+(`lr/api/routers/users.py`). Participant is still new ground — it needs
+self-service accounts and participant-facing views that don't exist yet
+(see "New capabilities" above), not just a third role string.
 
 ## The scheduler: Dataverse + Power Automate, kept out of the UI
 

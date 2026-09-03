@@ -3,8 +3,10 @@ import { toast } from 'sonner'
 
 import {
   api,
+  apiUrl,
   clearSession,
   getStoredEmail,
+  getStoredRoles,
   getToken,
   setSession,
   setUnauthorizedHandler,
@@ -25,11 +27,13 @@ import { AuthContext, displayNameFromEmail, type AuthState } from './auth-contex
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => getToken())
   const [email, setEmail] = useState<string | null>(() => getStoredEmail())
+  const [roles, setRoles] = useState<string[]>(() => getStoredRoles())
 
   const signOut = useCallback((message?: string) => {
     clearSession()
     setToken(null)
     setEmail(null)
+    setRoles([])
     if (message) toast.error(message)
   }, [])
 
@@ -66,8 +70,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api<MeResponse>('/auth/me')
       .then((me) => {
         // Trust the server over what we stored: it is the one that
-        // knows which account the token actually belongs to.
+        // knows which account the token actually belongs to (and
+        // what its roles are - a promotion/demotion since the last
+        // login must show up without waiting for a fresh sign-in).
         setEmail(me.email)
+        setRoles(me.roles)
       })
       .catch(() => {
         // A 401 already ended the session. Anything else is the
@@ -81,7 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // send, and a 401 here means "wrong credentials", which the
     // form shows inline - not "session expired", which would sign
     // the user out of a session they never had.
-    const response = await fetch('/auth/login', {
+    const response = await fetch(apiUrl('/auth/login'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: emailInput, password }),
@@ -95,20 +102,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const body = (await response.json()) as LoginResponse
 
-    setSession(body.access_token, body.email)
+    setSession(body.access_token, body.email, body.roles)
     setToken(body.access_token)
     setEmail(body.email)
+    setRoles(body.roles)
   }, [])
+
+  const isSuperAdmin = roles.includes('super_admin')
 
   const value = useMemo<AuthState>(
     () => ({
       token,
       email,
       displayName: displayNameFromEmail(email),
+      roles,
+      isSuperAdmin,
       signIn,
       signOut,
     }),
-    [token, email, signIn, signOut],
+    [token, email, roles, isSuperAdmin, signIn, signOut],
   )
 
   return <AuthContext value={value}>{children}</AuthContext>

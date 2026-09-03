@@ -15,7 +15,8 @@ import ReconciliationPage from '@/pages/ReconciliationPage'
 import ReportsPage from '@/pages/ReportsPage'
 import RosterSnapshotsBetaPage from '@/pages/RosterSnapshotsBetaPage'
 import UploadPage from '@/pages/UploadPage'
-import { VIEWS, type ViewId } from './routes'
+import UsersPage from '@/pages/UsersPage'
+import { isViewVisible, VIEWS, type ViewId } from './routes'
 
 /**
  * Analytics is the only page that uses Recharts, and Recharts is
@@ -41,6 +42,7 @@ const PAGES: Record<ViewId, ComponentType> = {
   upload: UploadPage,
   reports: ReportsPage,
   'roster-snapshots-beta': RosterSnapshotsBetaPage,
+  users: UsersPage,
 }
 
 /**
@@ -61,6 +63,52 @@ function LoginRoute() {
   return token ? <Navigate to="/dashboard" replace /> : <LoginPage />
 }
 
+/**
+ * Split out from App() so useAuth() (roles, specifically) is
+ * called from inside <AuthProvider> rather than by its own parent -
+ * a view gated by requiresRole (e.g. Users, super_admin-only) isn't
+ * registered as a route at all for anyone without that role, on
+ * top of the backend enforcing it independently either way.
+ */
+function AppRoutes() {
+  const { roles } = useAuth()
+  const visibleViews = VIEWS.filter((view) => isViewVisible(view, roles))
+
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginRoute />} />
+
+      <Route element={<RequireAuth />}>
+        {visibleViews.map((view) => {
+          const Page = PAGES[view.id]
+          return (
+            <Route
+              key={view.id}
+              path={view.path}
+              element={
+                // Only the lazily loaded Analytics page ever
+                // actually suspends; the rest resolve immediately
+                // and never show this.
+                <Suspense
+                  fallback={
+                    <p className="text-muted-foreground py-16 text-center text-[13px]">
+                      Loading…
+                    </p>
+                  }
+                >
+                  <Page />
+                </Suspense>
+              }
+            />
+          )
+        })}
+      </Route>
+
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+  )
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -71,37 +119,7 @@ export default function App() {
             plain static file server that has none. It also keeps
             existing #/reconciliation links working. */}
         <HashRouter>
-          <Routes>
-            <Route path="/login" element={<LoginRoute />} />
-
-            <Route element={<RequireAuth />}>
-              {VIEWS.map((view) => {
-                const Page = PAGES[view.id]
-                return (
-                  <Route
-                    key={view.id}
-                    path={view.path}
-                    element={
-                      // Only the lazily loaded Analytics page ever
-                      // actually suspends; the rest resolve
-                      // immediately and never show this.
-                      <Suspense
-                        fallback={
-                          <p className="text-muted-foreground py-16 text-center text-[13px]">
-                            Loading…
-                          </p>
-                        }
-                      >
-                        <Page />
-                      </Suspense>
-                    }
-                  />
-                )
-              })}
-            </Route>
-
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
-          </Routes>
+          <AppRoutes />
         </HashRouter>
 
         <Toaster position="bottom-right" />

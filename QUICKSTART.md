@@ -1,7 +1,8 @@
 # Quickstart
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how the system fits together and
-what's been built, or [ROADMAP.md](ROADMAP.md) for what's planned next.
+what's been built, [ROADMAP.md](ROADMAP.md) for what's planned next, or
+[DEPLOYMENT.md](DEPLOYMENT.md) to put it online (Vercel + a backend host).
 
 ## Start the server
 
