@@ -22,22 +22,59 @@ something already done.
 
 Vercel's serverless functions don't hold a long-running process or local
 disk between requests, and this backend writes real files (generated
-Excel reports, the roster snapshot cache) - so it needs a host that keeps
-a normal running process: Railway, Render, Fly.io, an Azure App Service, or
-a plain VPS all work. Whichever you pick, it needs:
+Excel reports, the roster snapshot cache) - so it needs a host that keeps a
+normal running process: Railway, Render, Fly.io, an Azure App Service, or a
+plain VPS all work.
 
-- `DATABASE_URL` — the same production Postgres connection string already
-  in use.
-- `JWT_SECRET_KEY` — the same secret already in use (reusing it keeps
-  existing sessions/tokens valid; a new one just logs everyone out once).
-- Start command: `uvicorn lr.api.app:app --host 0.0.0.0 --port $PORT`
-  (or whatever port variable the host provides).
-- `CORS_ALLOWED_ORIGINS` — **come back and set this in Step 3**, once the
-  Vercel URL exists. Leave it unset for now; the backend still works, it
-  just won't yet accept browser requests from the Vercel frontend.
+**Recommendation: Railway.** For a solo build that needs to just work for
+non-technical staff, it's the least operational overhead of the options
+above - connect the repo, it builds and deploys on every push, no Docker
+file or server config to write by hand. (Azure App Service becomes the more
+natural fit later, once the Dataverse/Power Automate integration in
+ROADMAP.md is actually being built and living in the same Microsoft tenant
+starts to matter - not worth the extra setup friction before that's real.)
+Render is a reasonable fallback if you'd rather stay on a free tier and can
+live with its cold-start delay after 15 minutes of inactivity - jarring the
+first time a non-technical person hits a slow load with no explanation,
+which is exactly the audience this app is for, so I'd avoid it if the
+$5-ish/month a small Railway plan costs is a non-issue.
 
-Once deployed, note the backend's public URL (e.g.
-`https://lr-automation-api.up.railway.app`) - Step 2 needs it.
+**One thing to get right regardless of host**: most of these platforms give
+you a *running process* between requests, which is enough for "stays
+logged in, generates a report, serves it back" within one deploy - but a
+fresh deploy typically starts from a clean container, and anything written
+to local disk in the *previous* one (an already-generated Excel file) does
+not carry over unless you explicitly mount a persistent volume. Without
+one, a report generated right before a deploy would need to be regenerated
+after. Railway (and Render) both support attaching a persistent volume to
+the service - mount it at `data/output` (where generated reports live) and
+this stops being a concern, with no code changes needed.
+
+### Railway walkthrough
+
+1. **New Project → Deploy from GitHub repo**, pick this repository.
+2. Railway auto-detects Python from `requirements.txt`. Two files are
+   already in the repo root to make sure it builds and starts correctly:
+   `runtime.txt` (pins the Python version) and `Procfile` (the start
+   command: `uvicorn lr.api.app:app --host 0.0.0.0 --port $PORT`).
+3. **Variables** tab - add:
+   - `DATABASE_URL` — the same production Postgres connection string
+     already in your local `.env`.
+   - `JWT_SECRET_KEY` — the same secret already in your local `.env`
+     (reusing it keeps existing sessions/tokens valid; a new one just logs
+     everyone out once).
+   - `CORS_ALLOWED_ORIGINS` — **come back and set this in Step 3**, once
+     the Vercel URL exists. Leave it unset for now; the backend still
+     works, it just won't yet accept browser requests from the Vercel
+     frontend.
+4. **Settings → Volumes** - add a volume, mount path `/app/data/output`
+   (adjust if Railway's build path differs - check the deploy log for the
+   actual working directory), so generated reports survive redeploys (see
+   above).
+5. Deploy. Railway gives you a public URL
+   (`https://<something>.up.railway.app`) - open `<that-url>/health` and
+   confirm it returns `{"status": "ok"}` before moving on. Note this URL;
+   Step 2 needs it.
 
 ## Step 2 — Deploy the frontend to Vercel
 
