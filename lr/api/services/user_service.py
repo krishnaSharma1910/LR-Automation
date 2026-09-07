@@ -48,3 +48,30 @@ def set_active(
     db.refresh(user)
 
     return user
+
+
+def delete_user(db: Session, user_id: int, current_user_id: int) -> bool:
+    """
+    Permanently removes a login account. Deliberately a real DELETE,
+    not a soft-delete like Participant: a User row is a credential,
+    not attendance/roster history worth preserving - nothing else in
+    the schema references users.id by foreign key (audit trails like
+    ParticipantAuditLog.changed_by store the email as free text, so
+    they stay intact and attributable even after the account behind
+    that email is gone). Same self-protection as set_active - refuses
+    to let a Super Admin delete their own account. Returns False if
+    user_id doesn't exist.
+    """
+
+    if user_id == current_user_id:
+        raise UserWriteError("You can't delete your own account")
+
+    user = db.get(User, user_id)
+
+    if user is None:
+        return False
+
+    db.delete(user)
+    db.commit()
+
+    return True

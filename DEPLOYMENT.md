@@ -1,195 +1,118 @@
 # Deployment
 
-How to actually put this online. Written as a living reference for an
-ongoing discussion (2026-09) — pick up here after a context reset rather
-than re-deriving any of this.
+How this is actually hosted, and how to change it later. Written as a
+living reference — pick up here after a context reset rather than
+re-deriving any of this.
 
-## Current status: nothing is publicly hosted yet
+## Current status: live, on a free-tier bridge stack (2026-09-07)
 
-Worth being completely explicit about, since it's easy to assume otherwise
-once a Vercel project exists: **the frontend, the backend, and the
-database are all currently reachable only from this one computer.**
-Nobody else can open a link and see this app right now. Specifically:
+This is deliberately **not** the long-term platform choice — see
+"The Azure question" below. It's a $0/month setup meant to carry this
+project through the next 2-3 months (before real participants/scheduling
+are live), proven out end-to-end rather than left as an unexecuted plan.
 
-- **Backend**: runs at `http://127.0.0.1:8000` — `127.0.0.1` means "this
-  exact machine." Not reachable from another device, not reachable from
-  the internet, regardless of which `--host` flag it's started with,
-  because this machine has no public IP / port-forwarding set up.
-- **Frontend**: served *by* that same local backend process
-  (`frontend-next/dist/`, via FastAPI's static-file mount) - same
-  reachability as the backend, i.e. none, from outside this machine. A
-  Vercel project may exist (connected to the GitHub repo), but nothing
-  usable has actually deployed there yet - Root Directory and
-  `VITE_API_BASE_URL` haven't been set, and there's no backend yet for it
-  to call even if they were.
-- **Database**: real Postgres, real production data (851 participants,
-  the whole roster, every user account) - but **it's a local PostgreSQL
-  install on this same computer** (`localhost:5432`), not a cloud
-  database. This corrects something I got wrong in an earlier exchange -
-  I asked whether it was already cloud-hosted and the answer at the time
-  was "yes"; checking `DATABASE_URL` directly just now shows `localhost`.
-  It's real, it's been the single source of truth for this entire
-  project, but it only exists on this machine and (as far as I know) has
-  no backup strategy beyond whatever this computer's own backup/disk
-  redundancy provides. If this laptop is lost, wiped, or its disk fails,
-  this data goes with it unless something else backs it up.
+- **Frontend**: Vercel — https://lr-automation-krishnasharma1910s-projects.vercel.app
+- **Backend**: Render (free web service, Oregon) — https://lr-automation-api.onrender.com
+- **Database**: Neon (free tier) — migrated from the old local Postgres
+  install via `pg_dump`/`pg_restore`, verified row-for-row identical
+  (857 participants, 712 active, 21,153 attendance records, 6 users, all
+  matching exactly) before the local database was left alone as a backup.
 
-**Practical consequence**: before anything can be shared with anyone -
-even just "look at the frontend" - the database needs to move to a real
-cloud-hosted instance first. A cloud-hosted backend (Railway, Azure,
-anywhere) cannot reach a database sitting on `localhost` of a machine it
-isn't running on.
+All three were provisioned and configured via each platform's REST API
+directly (Render and Vercel personal access tokens, both stored in the
+gitignored `.env` — see the "Deployment tooling credentials" comment
+there), not by hand through the dashboards. Two real issues came up
+during setup, both fixed and worth knowing about if this ever needs
+redoing:
 
-## The actual order of operations, then
+- **Neon's pooled connection string doesn't work for this app.** The
+  connection string Neon's dashboard shows by default routes through
+  their PgBouncer-style pooler, which rejects the `search_path` session
+  setting this app's queries rely on (unqualified table names like
+  `participants`, not `public.participants`). Fix: use the **direct**
+  connection string instead (same credentials, just drop `-pooler` from
+  the hostname) — this app manages its own connection pooling anyway, so
+  there's no downside to skipping Neon's.
+- **Vercel's Deployment Protection was silently blocking public access.**
+  Even the production URL returned a redirect to a Vercel SSO login wall
+  by default. Disabled via `ssoProtection: null` on the project — if a
+  future redeploy or a new Vercel project ever shows the same redirect
+  loop instead of the app, this is almost certainly why.
 
-1. **Move Postgres to a real cloud host, and migrate the real data there**
-   (new - this wasn't in the plan before the discovery above). Options:
-   a managed Postgres from whichever platform ends up hosting the backend
-   (Railway Postgres, Azure Database for PostgreSQL, etc.), or a
-   dedicated Postgres host (Neon, Supabase) kept separate from the
-   compute. Either way: `pg_dump` the current local database, stand up
-   the cloud instance, `pg_restore` into it, point `DATABASE_URL` at the
-   new instance, confirm `alembic current` matches. Not done yet.
-2. **Deploy the backend** somewhere persistent, pointed at that new cloud
-   database (see "Backend hosting options" below - not yet decided).
-3. **Deploy the frontend to Vercel**, pointed at the deployed backend
-   (`VITE_API_BASE_URL`).
-4. **Close the CORS loop** - backend's `CORS_ALLOWED_ORIGINS` gets the
-   Vercel URL.
+## Free tier limits worth knowing
 
-Steps 2-4 below were written assuming the database was already handled -
-they're still accurate for the backend/frontend/CORS mechanics, but Step 1
-(the database move) now has to happen first, and isn't optional.
+- **Render free tier**: spins the backend down after ~15 minutes of no
+  traffic. The first request after a quiet stretch takes ~30-50 seconds
+  to wake back up — expected, not a bug. Fine for testing/internal use;
+  would matter for anything time-sensitive at real scale.
+- **Neon free tier**: no forced expiration (unlike Render's free Postgres,
+  which auto-deletes after 90 days), but the compute does auto-suspend
+  after inactivity and wake on the next query — first query after a
+  quiet stretch is slightly slower, same idea as Render's cold start.
+- **No persistent disk on Render's free tier** — generated Excel reports
+  written to `data/output/` inside the deployed backend do **not**
+  survive a redeploy. Not an issue today (reports are still generated
+  locally, this deployment is for the dashboard/API), but matters if
+  report generation ever needs to happen from the deployed backend
+  itself.
 
-## Backend hosting options - not yet decided, here's the real tradeoff
+## The Azure question — still open, on purpose
 
-This needs a decision before Step 2 above can happen. Laid out plainly:
+This bridge stack was chosen specifically so that decision didn't have
+to be made under pressure. Recap of where that conversation stands:
 
-**Railway or Render** - least setup friction. Connect the repo, it
-builds and deploys on push, done in minutes. Cheap at this scale
-(~$5-10/mo; Render has a real free tier but cold-starts after 15 min
-idle, which is a bad first impression for non-technical staff). No
-relationship to anything Microsoft - just a generic cloud host.
+Nasscom Foundation's stated long-term plan (`ROADMAP.md`) is Power
+Automate + Dataverse + Teams/Graph integration — all Microsoft-native.
+Hosting the backend on Azure App Service later, once that's real, would
+mean one Microsoft tenant and Managed Identity instead of juggling
+separate credentials across unrelated clouds, and avoids a second,
+harder migration once real participants depend on this. Rough always-on
+cost if that happens: ~$13/mo (App Service B1) + ~$15/mo (Azure Database
+for PostgreSQL Flexible, Burstable B1ms) ≈ **$28-30/month**, before
+checking whether Nasscom Foundation qualifies for Microsoft's nonprofit
+Azure credit grant (commonly ~$2,000/year) — that's still an open,
+unchecked question for whoever manages the org's Microsoft/Power
+Platform licensing.
 
-**Fly.io** - more control, still cheap, but more hands-on configuration
-(its own CLI, Docker-ish setup) - more DevOps knowledge required than
-Railway/Render for a solo builder.
+**Not a decision to make now.** Revisit this once participants/scheduling
+are actually close to real, not before.
 
-**A plain VPS** - most control, most ongoing responsibility (nginx, TLS
-certs, OS patching, deploy scripts by hand). Not recommended here -
-real ongoing maintenance burden for someone without dedicated ops time.
+## How to redeploy or change configuration
 
-**Azure App Service** - more setup work up front than Railway (an App
-Service Plan, a real deployment pipeline, more dashboard surface to
-learn), but the one that matters for *this specific project's* stated
-future: `ROADMAP.md`'s plan is Power Automate + Dataverse + Teams/Graph
-API integration, all Microsoft-native. Backend living in the same
-Microsoft tenant means Managed Identity instead of juggling separate API
-keys across two unrelated clouds, and avoids a second, harder migration
-later once real participants depend on the app. **Open question, not
-yet checked**: Nasscom Foundation is a nonprofit already using Microsoft
-tooling heavily (Teams, Power Platform) - Microsoft's nonprofit program
-often includes real Azure credit grants, which could make this cheaper
-than it looks, or a non-issue either way. Worth confirming with whoever
-manages the org's Microsoft/Power Platform licensing before deciding.
+**Backend (Render)**, service id `srv-daf7n4ht0dsc73cuhvbg`:
+- Env vars (`DATABASE_URL`, `JWT_SECRET_KEY`, `CORS_ALLOWED_ORIGINS`) are
+  set via Render's API, not the dashboard, but are visible/editable in
+  either place.
+- **Env var changes do NOT auto-trigger a new deploy on this platform** —
+  confirmed directly. After changing any env var, a deploy has to be
+  triggered explicitly (`POST /v1/services/{id}/deploys` on Render's API,
+  or "Manual Deploy" in their dashboard) for it to actually take effect.
+- Auto-deploy on push to `main` IS enabled, so a normal `git push`
+  redeploys the backend automatically.
 
-**Where this discussion currently stands**: leaning toward Azure App
-Service given the explicit "build for the long term, not urgent" framing
-- paying the extra setup cost once now beats a forced migration later
-under pressure, once hundreds of real participants and a live Dataverse
-integration depend on this. Not yet decided or executed. Come back to
-this section to continue the conversation.
+**Frontend (Vercel)**, project id `prj_AGglWG3J2jlrUMiLv6IPvv2UYE8s`:
+- Root Directory is `frontend-next`, framework `vite`,
+  `VITE_API_BASE_URL` points at the Render URL above.
+- Auto-deploys on push to `main` via the connected GitHub repo.
+- If the site ever redirects to `vercel.com/sso-api` instead of loading,
+  Deployment Protection got re-enabled somewhere — disable it again via
+  `PATCH /v9/projects/{id}` with `"ssoProtection": null`.
 
-## Step 2 — Deploy the backend somewhere persistent
+**Database (Neon)**:
+- Direct (non-pooled) connection string is what's actually in use — see
+  the pooler issue above. Don't swap in the dashboard's default pooled
+  string without remembering to drop `-pooler` from the hostname again.
+- The old local Postgres install (`localhost:5432`, database
+  `lr_automation`) still exists on this machine untouched, as a de facto
+  backup of everything as of the migration date. Not being actively kept
+  in sync — the Neon instance is now the real system of record.
 
-Whichever host is chosen, it needs:
+## What doesn't need touching for any of this
 
-- `DATABASE_URL` — pointed at the NEW cloud database from Step 1, not
-  the current local one.
-- `JWT_SECRET_KEY` — the same secret already in local `.env` (reusing it
-  keeps existing sessions/tokens valid; a new one just logs everyone out
-  once).
-- Start command: `uvicorn lr.api.app:app --host 0.0.0.0 --port $PORT` (a
-  `Procfile` with exactly this already exists at the repo root; a
-  `runtime.txt` pins the Python version - both written for Railway/Render
-  specifically, would need Azure-equivalent config if that's the
-  direction chosen instead).
-- `CORS_ALLOWED_ORIGINS` — come back and set this in Step 4, once the
-  Vercel URL exists.
-- A persistent volume/disk mounted at `data/output` (where generated
-  Excel reports live) - most of these hosts start a fresh container on
-  redeploy, and anything written to local disk in the previous one does
-  not carry over otherwise.
-
-### Railway walkthrough (if that's the direction)
-
-1. **New Project → Deploy from GitHub repo**, pick this repository.
-2. Railway auto-detects Python from `requirements.txt` and uses the
-   existing `Procfile`/`runtime.txt`.
-3. **Variables** tab - add `DATABASE_URL`, `JWT_SECRET_KEY` as above.
-   Leave `CORS_ALLOWED_ORIGINS` for Step 4.
-4. **Settings → Volumes** - add a volume, mount path `/app/data/output`
-   (adjust if Railway's build path differs - check the deploy log for
-   the actual working directory).
-5. Deploy. Railway gives a public URL
-   (`https://<something>.up.railway.app`) - open `<that-url>/health` and
-   confirm it returns `{"status": "ok"}`. Note this URL for Step 3.
-
-### Azure App Service walkthrough
-
-Not written yet - come back once the hosting decision above is actually
-made, and I'll write the equivalent concrete steps (App Service Plan
-tier, deployment method, Azure Database for PostgreSQL setup for Step 1,
-Blob Storage as the long-term answer to the persistent-disk problem
-instead of a mounted volume).
-
-## Step 3 — Deploy the frontend to Vercel
-
-1. Connect this GitHub repo to a new Vercel project (or finish
-   configuring the one already connected).
-2. **Root Directory**: set to `frontend-next` in the project's settings -
-   this is a monorepo-style layout (the frontend is a subdirectory, not
-   the repo root), and Vercel needs to be told that explicitly. It
-   auto-detects the Vite framework preset from there; no `vercel.json`
-   needed.
-3. **Environment variable**: `VITE_API_BASE_URL` = the backend URL from
-   Step 2, no trailing slash (e.g. `https://lr-automation-api.up.railway.app`).
-   This is read at build time (`frontend-next/src/api/client.ts`), so it
-   must be set before the first deploy, not added after.
-4. Deploy. Note the resulting Vercel URL(s) - the production domain and,
-   if you want preview deployments to also work, the per-branch preview
-   domain pattern.
-
-## Step 4 — Close the loop: allow the frontend's origin on the backend
-
-Set `CORS_ALLOWED_ORIGINS` on the **backend's** host (from Step 2) to the
-Vercel URL(s) from Step 3, comma-separated if there's more than one, e.g.:
-
-```
-CORS_ALLOWED_ORIGINS=https://your-app.vercel.app,https://your-app-git-main-yourteam.vercel.app
-```
-
-Restart/redeploy the backend for the new env var to take effect. Until
-this step is done, the deployed frontend will load but every API call will
-fail with a CORS error in the browser console - that's expected and
-exactly what this step fixes.
-
-## Verifying it worked
-
-- Open the Vercel URL, log in with a real account.
-- Open the browser's network tab and confirm requests are going to the
-  backend URL from Step 2, not the Vercel domain itself.
-- If login fails with a CORS error specifically (visible in the browser
-  console, not a normal error toast), Step 4 hasn't taken effect yet -
-  double check the exact origin string matches (including `https://`, no
-  trailing slash) and that the backend actually restarted.
-
-## What doesn't need touching for this
-
-- Local development is unaffected - `VITE_API_BASE_URL` unset means "this
-  same origin," exactly today's behavior, so `npm run build` +
-  `uvicorn lr.api.app:app --reload` keeps working exactly as before,
-  against the local database, exactly as it does today.
-- Migrations and everything else in `ARCHITECTURE.md` stays the same
-  regardless of where the pieces end up hosted - moving the database's
+- Local development is unaffected — `VITE_API_BASE_URL` unset means
+  "same origin," exactly as before, so `npm run build` +
+  `uvicorn lr.api.app:app --reload` still works against the local
+  database exactly as it always has.
+- Migrations and everything else in `ARCHITECTURE.md` stay the same
+  regardless of where the pieces are hosted — moving the database's
   *location* doesn't change its schema or how Alembic manages it.

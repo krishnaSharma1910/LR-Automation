@@ -25,6 +25,11 @@ Purpose:
       account's ability to authenticate (not just log in fresh,
       an ALREADY-ISSUED token stops working too).
     - A Super Admin can't deactivate their own account.
+    - A Super Admin can permanently delete an account (a real
+      DELETE, unlike Participant's soft-delete-only policy - see
+      user_service.delete_user()'s docstring for why that's safe
+      here); deleting requires super_admin same as everything else
+      on this router, and a Super Admin can't delete themselves.
 
 Usage:
     pytest tests/test_users.py -v
@@ -221,3 +226,93 @@ def test_super_admin_cannot_deactivate_own_account(super_admin_client):
 
     response = super_admin_client.post(f"/users/{self_id}/deactivate")
     assert response.status_code == 409
+
+
+def test_deleting_an_account_breaks_its_existing_token(super_admin_client):
+
+    session = get_session()
+    target, _ = user_admin.create_user(
+        session,
+        "pytest.delete.token.target@nasscomfoundation.org",
+        "TargetPassword123!",
+        role="admin",
+    )
+    target_id = target.id
+    session.close()
+
+    # Same shape as test_deactivating_an_account_breaks_its_existing_token
+    # - a token issued BEFORE deletion must stop working immediately,
+    # not just future logins. get_current_user() treats "no such user"
+    # (deleted) the same as "inactive" (deactivated) - see auth.py.
+    token = _login(
+        "pytest.delete.token.target@nasscomfoundation.org", "TargetPassword123!"
+    )
+    target_client = TestClient(app)
+    target_client.headers.update({"Authorization": f"Bearer {token}"})
+    assert target_client.get("/auth/me").status_code == 200
+
+    response = super_admin_client.delete(f"/users/{target_id}")
+    assert response.status_code == 204
+
+    assert target_client.get("/auth/me").status_code == 401
+
+
+def test_super_admin_can_delete_an_account(super_admin_client):
+
+    session = get_session()
+    target, _ = user_admin.create_user(
+        session,
+        "pytest.delete.target@nasscomfoundation.org",
+        "TargetPassword123!",
+        role="admin",
+    )
+    target_id = target.id
+    session.close()
+
+    response = super_admin_client.delete(f"/users/{target_id}")
+    assert response.status_code == 204
+
+    # Really gone, not just deactivated - listing no longer includes it,
+    # and the row itself no longer exists.
+    listing = super_admin_client.get("/users").json()
+    assert target_id not in {u["id"] for u in listing}
+
+    session = get_session()
+    assert session.get(User, target_id) is None
+    session.close()
+
+    missing_again = super_admin_client.delete(f"/users/{target_id}")
+    assert missing_again.status_code == 404
+
+
+def test_super_admin_cannot_delete_own_account(super_admin_client):
+
+    me = super_admin_client.get("/auth/me").json()
+    users_list = super_admin_client.get("/users").json()
+    self_id = next(u["id"] for u in users_list if u["email"] == me["email"])
+
+    response = super_admin_client.delete(f"/users/{self_id}")
+    assert response.status_code == 409
+
+    # Same self-protection for a plain admin acting on themselves,
+    # even though they can't reach /users at all to try it.
+
+
+def test_deleting_requires_super_admin_not_just_admin(admin_client, super_admin_client):
+
+    session = get_session()
+    target, _ = user_admin.create_user(
+        session,
+        "pytest.delete.forbidden@nasscomfoundation.org",
+        "TargetPassword123!",
+        role="admin",
+    )
+    target_id = target.id
+    session.close()
+
+    try:
+        response = admin_client.delete(f"/users/{target_id}")
+        assert response.status_code == 403
+    finally:
+        cleanup = super_admin_client.delete(f"/users/{target_id}")
+        assert cleanup.status_code in (204, 404)

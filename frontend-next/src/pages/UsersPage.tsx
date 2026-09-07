@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MoreVertical, Plus, ShieldCheck, UserCheck, UserX } from 'lucide-react'
+import { MoreVertical, Plus, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
@@ -9,6 +9,7 @@ import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { PageHeader } from '@/components/PageHeader'
 import { ActiveBadge } from '@/components/StatusBadge'
 import { CreateUserDialog } from '@/components/users/CreateUserDialog'
+import { DeleteUserDialog } from '@/components/users/DeleteUserDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -41,6 +42,7 @@ export default function UsersPage() {
   const { data, error, loading, refetch } = useApi<User[]>('/users')
   const [creating, setCreating] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [deleting, setDeleting] = useState<User | null>(null)
 
   async function toggleActive(user: User) {
     setBusyId(user.id)
@@ -145,6 +147,13 @@ export default function UsersPage() {
                               Reactivate
                             </DropdownMenuItem>
                           )}
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => setDeleting(user)}
+                          >
+                            <Trash2 className="size-4" />
+                            Delete
+                          </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </TableCell>
@@ -160,6 +169,12 @@ export default function UsersPage() {
         open={creating}
         onOpenChange={setCreating}
         onCreated={refetch}
+      />
+
+      <DeleteUserDialog
+        user={deleting}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        onDeleted={refetch}
       />
     </>
   )
