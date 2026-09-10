@@ -9,7 +9,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { api } from '@/api/client'
+import { api, LONG_REQUEST_TIMEOUT_MS } from '@/api/client'
+import { reportingCyclesChanged } from '@/api/invalidate'
 import type {
   Page,
   RegenerateResult,
@@ -97,6 +98,7 @@ export default function ReportsPage() {
         description: 'A replacement snapshot must be captured before this cycle can be generated again.',
       })
       setResetting(null)
+      reportingCyclesChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Reset failed')
@@ -117,6 +119,7 @@ export default function ReportsPage() {
         `Replacement snapshot captured — v${result.snapshot_version}, ` +
           `${result.participant_count} participants`,
       )
+      reportingCyclesChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Capture failed')
@@ -129,9 +132,11 @@ export default function ReportsPage() {
     setRegeneratingId(cycle.id)
 
     try {
+      // Rewrites the whole cycle workbook inline - minutes, not
+      // seconds, so it gets the long budget rather than the default.
       const result = await api<RegenerateResult>(
         `/reporting-cycles/${cycle.id}/regenerate`,
-        { method: 'POST' },
+        { method: 'POST', timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       )
       toast.success(`${cycle.month} ${cycle.year} report regenerated`, {
         description:
@@ -140,6 +145,7 @@ export default function ReportsPage() {
           `across ${result.worksheets_touched} compan` +
           `${result.worksheets_touched === 1 ? 'y' : 'ies'}.`,
       })
+      reportingCyclesChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Regenerate failed')

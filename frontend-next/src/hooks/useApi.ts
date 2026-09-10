@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 
 import { ApiError, api } from '@/api/client'
+import { keyFromPath, staleTimeFor } from '@/api/query-keys'
 
 export interface ApiResult<T> {
   data: T | null
@@ -12,85 +14,72 @@ export interface ApiResult<T> {
   refetch: () => void
 }
 
+const NOOP = () => {}
+
 /**
- * Fetches `path` and re-fetches whenever it changes.
+ * Fetches `path`, from cache when it can and from the network
+ * when it must.
  *
- * Two things this handles that a bare useEffect does not:
+ * The contract callers see has not changed - `data`, `error`,
+ * `loading`, `fetching`, `refetch`, and `null` to skip. What
+ * changed is underneath: results are cached per path, so coming
+ * back to a page renders instantly from the cache and refreshes
+ * quietly behind you instead of blanking out and re-fetching from
+ * scratch. Two components asking for the same path at the same
+ * moment now make one request between them, not two.
  *
- * - **Stale responses.** Change a filter twice quickly and the
- *   two requests can land out of order, leaving the table showing
- *   results for a filter that is no longer selected. Every fetch
- *   takes a sequence number and only the newest one is allowed to
- *   write state.
- * - **Refetching without flicker.** `loading` is only true when
- *   there is nothing to show yet; a refresh keeps the previous
- *   data on screen and reports through `fetching` instead, so the
- *   page does not blank out on every filter change.
+ * Three behaviours worth naming, because they look accidental:
  *
- * Passing `null` skips the request entirely - for a call that
- * depends on something not chosen yet.
+ * - **`loading` is not `isPending`.** It is deliberately
+ *   `isFetching && data === undefined` - a direct transcription
+ *   of the old `fetching && data === null`. `isPending` is also
+ *   true for a disabled (skipped) query, which would report a
+ *   dialog that has never opened as perpetually loading.
+ * - **Refetching without flicker** is `keepPreviousData`: change
+ *   a filter and the previous rows stay on screen while the new
+ *   ones load, rather than the table emptying for a moment.
+ * - **The old sequence-number guard is gone**, and is not needed.
+ *   It existed so a slow response for filter A could not overwrite
+ *   a fast one for filter B. Each path is now its own cache entry,
+ *   so a late response writes only to its own key and cannot
+ *   land on top of a newer one.
  */
 export function useApi<T>(path: string | null): ApiResult<T> {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [fetching, setFetching] = useState(false)
+  const enabled = path !== null
 
-  // Bumped per request; a response whose number is not the latest
-  // is discarded rather than written to state.
-  const sequence = useRef(0)
-  const mounted = useRef(true)
+  const queryResult = useQuery<T, Error>({
+    queryKey: keyFromPath(path ?? ''),
+    queryFn: () => api<T>(path as string),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: enabled ? staleTimeFor(path) : undefined,
+  })
 
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
+  const { refetch: runRefetch } = queryResult
+  const refetch = useCallback(() => {
+    void runRefetch()
+  }, [runRefetch])
 
-  const [reloadToken, setReloadToken] = useState(0)
-  const refetch = useCallback(() => setReloadToken((n) => n + 1), [])
-
-  useEffect(() => {
-    // Nothing to fetch. The "no path" state is derived on the way
-    // out rather than written here - clearing three pieces of
-    // state synchronously inside an effect just triggers a second
-    // render to reach a value we can compute directly.
-    if (path === null) return
-
-    const current = ++sequence.current
-
-    // The linter flags this as a synchronous setState in an
-    // effect. It is deliberate and cannot be derived: "a request
-    // is in flight" is a fact about the outside world that only
-    // becomes true at the moment the request starts, which is
-    // here. The extra render is the cost of showing a spinner.
-    setFetching(true)
-
-    api<T>(path)
-      .then((result) => {
-        if (!mounted.current || current !== sequence.current) return
-        setData(result)
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        if (!mounted.current || current !== sequence.current) return
-
-        // A 401 has already signed the user out and swapped in the
-        // login screen. Surfacing "Not authenticated" on the way
-        // out would be noise on top of a message they have.
-        if (err instanceof ApiError && err.status === 401) return
-
-        setError(err instanceof Error ? err.message : 'Something went wrong')
-      })
-      .finally(() => {
-        if (!mounted.current || current !== sequence.current) return
-        setFetching(false)
-      })
-  }, [path, reloadToken])
-
-  if (path === null) {
-    return { data: null, error: null, loading: false, fetching: false, refetch }
+  // A skipped call reports nothing at all. The early return
+  // matters: placeholder data is kept even for a disabled query,
+  // so without it a dialog that closed would keep rendering the
+  // rows it showed while it was open.
+  if (!enabled) {
+    return { data: null, error: null, loading: false, fetching: false, refetch: NOOP }
   }
 
-  return { data, error, loading: fetching && data === null, fetching, refetch }
+  // A 401 has already signed the user out and swapped in the login
+  // screen. Surfacing "Not authenticated" on the way out would be
+  // noise on top of a message they have. Filtered here rather than
+  // thrown away at the query level so the retry policy still sees
+  // the real error.
+  const suppressed = queryResult.error instanceof ApiError && queryResult.error.status === 401
+
+  return {
+    data: queryResult.data ?? null,
+    error: queryResult.error && !suppressed ? queryResult.error.message : null,
+    loading: queryResult.isFetching && queryResult.data === undefined,
+    fetching: queryResult.isFetching,
+    refetch,
+  }
 }

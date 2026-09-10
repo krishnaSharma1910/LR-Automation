@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import { ApiError, api, query } from '@/api/client'
+import { keyFromPath, staleTimeFor } from '@/api/query-keys'
 import type { Page } from '@/api/types'
 
 /**
@@ -9,6 +10,10 @@ import type { Page } from '@/api/types'
  * empty list. See PaginationParams in lr/api/dependencies.py.
  */
 export const MAX_PAGE_SIZE = 100
+
+/** Stable identity so callers' useMemo/useEffect deps don't see a
+ * new array on every render while there is nothing to show. */
+const EMPTY: readonly never[] = Object.freeze([])
 
 /**
  * Fetches every page of a list endpoint, not just the first.
@@ -22,55 +27,54 @@ export const MAX_PAGE_SIZE = 100
  * Only for small, bounded reference lists - companies,
  * technologies, reporting cycles. Never for participants or
  * attendance, which are thousands of rows and must stay paged.
+ *
+ * All the pages together are one cache entry, not one per page.
+ * They are only ever wanted as a complete set - a half-loaded
+ * dropdown is the exact failure described above - so caching them
+ * together keeps it all-or-nothing, and lets the whole list share
+ * a single staleness budget and be invalidated as one thing.
  */
 export function useAllPages<T>(basePath: string | null): {
   items: T[]
   error: string | null
   loading: boolean
 } {
-  const [items, setItems] = useState<T[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(basePath !== null)
+  const enabled = basePath !== null
 
-  const sequence = useRef(0)
+  const queryResult = useQuery<T[], Error>({
+    // The marker goes last, not first, so this entry still sits
+    // under its resource's prefix - invalidating ['companies']
+    // has to reach the full list as well as the paged views. It
+    // has to be there at all because the whole-list result is a
+    // T[] while a paged /companies fetch is a Page<T>, and those
+    // two must never share one cache entry.
+    queryKey: [...keyFromPath(basePath ?? ''), 'all'],
+    queryFn: async () => {
+      const url = (page: number) =>
+        `${basePath}${query({ page, page_size: MAX_PAGE_SIZE })}`
 
-  useEffect(() => {
-    if (basePath === null) return
+      const first = await api<Page<T>>(url(1))
+      if (first.total_pages <= 1) return first.items
 
-    const current = ++sequence.current
-    setLoading(true)
+      const rest = await Promise.all(
+        Array.from({ length: first.total_pages - 1 }, (_, i) => api<Page<T>>(url(i + 2))),
+      )
 
-    const url = (page: number) =>
-      `${basePath}${query({ page, page_size: MAX_PAGE_SIZE })}`
+      return [...first.items, ...rest.flatMap((page) => page.items)]
+    },
+    enabled,
+    staleTime: enabled ? staleTimeFor(basePath) : undefined,
+  })
 
-    api<Page<T>>(url(1))
-      .then(async (first) => {
-        if (first.total_pages <= 1) return first.items
+  if (!enabled) {
+    return { items: EMPTY as unknown as T[], error: null, loading: false }
+  }
 
-        const rest = await Promise.all(
-          Array.from({ length: first.total_pages - 1 }, (_, i) =>
-            api<Page<T>>(url(i + 2)),
-          ),
-        )
+  const suppressed = queryResult.error instanceof ApiError && queryResult.error.status === 401
 
-        return [...first.items, ...rest.flatMap((page) => page.items)]
-      })
-      .then((all) => {
-        if (current !== sequence.current) return
-        setItems(all)
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        if (current !== sequence.current) return
-        if (err instanceof ApiError && err.status === 401) return
-        setItems([])
-        setError(err instanceof Error ? err.message : 'Could not load options')
-      })
-      .finally(() => {
-        if (current !== sequence.current) return
-        setLoading(false)
-      })
-  }, [basePath])
-
-  return { items, error, loading }
+  return {
+    items: queryResult.data ?? (EMPTY as unknown as T[]),
+    error: queryResult.error && !suppressed ? queryResult.error.message : null,
+    loading: queryResult.isFetching && queryResult.data === undefined,
+  }
 }

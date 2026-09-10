@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 
 import { api, query } from '@/api/client'
+import { participantsChanged } from '@/api/invalidate'
 import type { Participant } from '@/api/types'
 import { settleAll } from '@/lib/settle'
 
@@ -44,6 +45,7 @@ export function useParticipantActivation(
       )
 
       setBusy(false)
+      participantsChanged()
       onSettled()
       reportOutcome('reactivated', participants, succeeded, failed)
     },
@@ -66,6 +68,7 @@ export function useParticipantActivation(
       )
 
       setBusy(false)
+      participantsChanged()
       onSettled()
       reportOutcome('deactivated', participants, succeeded, failed)
     },

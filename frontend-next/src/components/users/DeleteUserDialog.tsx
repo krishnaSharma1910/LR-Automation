@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
+import { usersChanged } from '@/api/invalidate'
 import type { User } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +35,7 @@ export function DeleteUserDialog({
     try {
       await api<void>(`/users/${user.id}`, { method: 'DELETE' })
       toast.success(`${user.email} deleted`)
+      usersChanged()
       onOpenChange(false)
       onDeleted()
     } catch (err) {

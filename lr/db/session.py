@@ -44,13 +44,25 @@ DEFAULT_SQLITE_URL = f"sqlite:///{(DB_DIR / 'lr_automation.db').as_posix()}"
 
 DATABASE_URL = os.environ.get("DATABASE_URL", DEFAULT_SQLITE_URL)
 
-_connect_args = (
-    {"check_same_thread": False}
-    if DATABASE_URL.startswith("sqlite")
-    else {}
-)
+_IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
-engine = create_engine(DATABASE_URL, connect_args=_connect_args)
+_connect_args = {"check_same_thread": False} if _IS_SQLITE else {}
+
+# Postgres only, and deliberately so. Neon's free-tier compute
+# auto-suspends after a few minutes idle, so a pooled connection can
+# be dead by the time the next request borrows it: pool_pre_ping runs
+# a cheap SELECT 1 first and transparently reconnects, turning what
+# would be a raw psycopg2 OperationalError on the first request after
+# any idle gap into a request that just works. pool_recycle retires
+# connections before they get that stale in the first place.
+#
+# A local SQLite file has neither problem - it never goes stale and
+# there's no network to drop - so applying these there would only add
+# a pointless query per checkout and needless reconnects to the
+# zero-install dev path.
+_pool_args = {} if _IS_SQLITE else {"pool_pre_ping": True, "pool_recycle": 300}
+
+engine = create_engine(DATABASE_URL, connect_args=_connect_args, **_pool_args)
 
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 

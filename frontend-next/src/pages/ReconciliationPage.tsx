@@ -4,6 +4,7 @@ import { CircleCheckBig, MoreVertical, UserPlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api, query } from '@/api/client'
+import { reconciliationChanged } from '@/api/invalidate'
 import type {
   Page,
   Participant,
@@ -161,6 +162,7 @@ export default function ReconciliationPage() {
         )
       }
 
+      reconciliationChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not approve')
@@ -179,6 +181,7 @@ export default function ReconciliationPage() {
       )
       toast.success('Marked as not a match')
       setRejecting(null)
+      reconciliationChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not reject')
@@ -208,6 +211,7 @@ export default function ReconciliationPage() {
       }
 
       setResetting(null)
+      reconciliationChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not reset')

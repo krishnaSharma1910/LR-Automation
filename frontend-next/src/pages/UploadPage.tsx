@@ -8,7 +8,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { api } from '@/api/client'
+import { api, LONG_REQUEST_TIMEOUT_MS } from '@/api/client'
+import { batchUploadCompleted } from '@/api/invalidate'
 import type { BatchUploadResult } from '@/api/types'
 import { CycleDownloadButton } from '@/components/DownloadButton'
 import { PageHeader } from '@/components/PageHeader'
@@ -76,12 +77,21 @@ export default function UploadPage() {
     files.forEach((file) => form.append('files', file))
 
     try {
+      // The backend parses every file inline before responding, so
+      // this is minutes, not seconds, for a real batch. Aborting
+      // client-side wouldn't stop it either - the server would carry
+      // on and a retry would process the same files twice.
       const response = await api<BatchUploadResult>(
         '/batch/files/process-batch',
-        { method: 'POST', body: form },
+        { method: 'POST', body: form, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       )
 
       setResult(response)
+
+      // A batch can create participants, write attendance, open
+      // reconciliation rows and move every count in the app at
+      // once - so nothing cached survives it.
+      batchUploadCompleted()
 
       if (response.needs_attention > 0) {
         toast.warning(

@@ -55,6 +55,17 @@ redoing:
   locally, this deployment is for the dashboard/API), but matters if
   report generation ever needs to happen from the deployed backend
   itself.
+- **Batch upload and Regenerate block the whole backend while they
+  run.** Both parse/rewrite files inline in the request rather than
+  handing off to a background job, and the free tier runs a single
+  instance — so for the minutes one of those takes, nothing else is
+  served. The frontend gives these two calls a 10-minute timeout
+  instead of the usual 60 seconds (`LONG_REQUEST_TIMEOUT_MS` in
+  `frontend-next/src/api/client.ts`), because aborting client-side
+  does not stop the server: it carries on, and a retry would process
+  the same files twice. The real fix is a background job with a
+  status endpoint the UI polls — deliberately not built yet, since it
+  is a feature rather than a tuning change.
 
 ## The Azure question — still open, on purpose
 

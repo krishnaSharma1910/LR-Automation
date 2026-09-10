@@ -30,6 +30,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from config.settings import ROOT_DIR
@@ -46,6 +47,7 @@ from lr.api.routers import (
     analytics,
     users,
 )
+from lr.api.services import analytics_service
 
 # The React app (frontend-next/), built by `npm run build`. This is
 # a build artefact - it only exists once that has been run - so the
@@ -97,6 +99,33 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # JSON compresses extremely well - repeated field names in a
+    # list of rows are close to the best case for gzip - so this is
+    # a large saving for a small amount of CPU, and it matters most
+    # for exactly the payloads that are slowest today: a full page
+    # of participants and the analytics aggregate. minimum_size
+    # skips the tiny responses where the compression header would
+    # cost more than it saves.
+    app.add_middleware(GZipMiddleware, minimum_size=500)
+
+    # The analytics overview is cached (it's the most expensive read
+    # in the app and its inputs change rarely), so something has to
+    # decide when that cache is wrong. Doing it here, once, rather
+    # than at each write path means a new mutating endpoint can
+    # never forget to - it just works, and the cost of being
+    # over-eager is a single recomputation the next time anyone
+    # opens Analytics.
+    @app.middleware("http")
+    async def clear_derived_caches_after_writes(request, call_next):
+        response = await call_next(request)
+
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (
+            response.status_code < 400
+        ):
+            analytics_service.invalidate_overview()
+
+        return response
 
     app.include_router(auth.router)
     app.include_router(participants.router)

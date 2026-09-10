@@ -1,16 +1,21 @@
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from lr.db.models import Technology, TechnologyAlias
+from lr.db.models import Technology
 
 
 def list_technologies(db: Session):
 
+    # selectinload fetches every technology's aliases in one extra
+    # query instead of one per technology - this endpoint isn't
+    # paginated, so without it the cost grew with the table.
     technologies = db.execute(
-        select(Technology).order_by(Technology.name)
+        select(Technology)
+        .options(selectinload(Technology.aliases))
+        .order_by(Technology.name)
     ).scalars().all()
 
-    return [_technology_dict(db, t) for t in technologies]
+    return [_technology_dict(t) for t in technologies]
 
 
 def get_technology(db: Session, technology_id: int):
@@ -20,20 +25,14 @@ def get_technology(db: Session, technology_id: int):
     if technology is None:
         return None
 
-    return _technology_dict(db, technology)
+    return _technology_dict(technology)
 
 
-def _technology_dict(db: Session, technology: Technology) -> dict:
-
-    aliases = db.execute(
-        select(TechnologyAlias.alias_name).where(
-            TechnologyAlias.technology_id == technology.id
-        )
-    ).scalars().all()
+def _technology_dict(technology: Technology) -> dict:
 
     return {
         "id": technology.id,
         "name": technology.name,
         "max_minutes": technology.max_minutes,
-        "aliases": list(aliases),
+        "aliases": [alias.alias_name for alias in technology.aliases],
     }

@@ -3,6 +3,7 @@ import { MoreVertical, Plus, ShieldCheck, Trash2, UserCheck, UserX } from 'lucid
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
+import { usersChanged } from '@/api/invalidate'
 import type { User } from '@/api/types'
 import { useAuth } from '@/auth/auth-context'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
@@ -54,6 +55,7 @@ export default function UsersPage() {
       toast.success(
         `${user.email} ${user.is_active ? 'deactivated' : 'reactivated'}`,
       )
+      usersChanged()
       refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not update account')

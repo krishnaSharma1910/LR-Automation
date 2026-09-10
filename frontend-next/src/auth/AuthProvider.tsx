@@ -9,8 +9,11 @@ import {
   getStoredRoles,
   getToken,
   setSession,
+  setSlowRequestHandler,
   setUnauthorizedHandler,
+  withRequestTimeout,
 } from '@/api/client'
+import { queryClient } from '@/api/query-client'
 import type { LoginResponse, MeResponse } from '@/api/types'
 import { AuthContext, displayNameFromEmail, type AuthState } from './auth-context'
 
@@ -31,6 +34,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback((message?: string) => {
     clearSession()
+
+    // Cancel before clearing, not after: a request already in
+    // flight would otherwise resolve into the empty cache and
+    // repopulate it with the outgoing account's rows, which the
+    // next person to sign in on this browser would then see.
+    void queryClient.cancelQueries()
+    queryClient.clear()
+
     setToken(null)
     setEmail(null)
     setRoles([])
@@ -44,6 +55,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setUnauthorizedHandler((message) => signOut(message))
   }, [signOut])
+
+  // A cold Render instance takes 30-50s to wake up, which otherwise
+  // just looks like the app hanging with no feedback. This is purely
+  // informational - it never touches the session, so a slow request
+  // that eventually 401s still goes through the handler above and
+  // signs out with its own real message, not this one.
+  useEffect(() => {
+    let toastId: string | number | undefined
+
+    setSlowRequestHandler((isSlow) => {
+      if (isSlow) {
+        toastId = toast.loading(
+          'Waking up the server - this can take up to a minute after being idle…',
+        )
+      } else if (toastId !== undefined) {
+        toast.dismiss(toastId)
+        toastId = undefined
+      }
+    })
+
+    return () => setSlowRequestHandler(null)
+  }, [])
 
   // Two tabs share one localStorage, so signing out in one must
   // not leave the other holding a token it still believes in. The
@@ -84,23 +117,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signIn = useCallback(async (emailInput: string, password: string) => {
+    // Signing in as someone else in the same tab, without signing
+    // out first, would otherwise inherit the previous account's
+    // cached rows.
+    queryClient.clear()
+
     // Deliberately not routed through `api`: there is no token to
     // send, and a 401 here means "wrong credentials", which the
     // form shows inline - not "session expired", which would sign
-    // the user out of a session they never had.
-    const response = await fetch(apiUrl('/auth/login'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: emailInput, password }),
+    // the user out of a session they never had. It still runs
+    // inside withRequestTimeout, so a cold-start login gets the
+    // same "waking up" notice and a real timeout instead of
+    // hanging - a login is usually the first request after an idle
+    // gap, which makes it the most likely one to hit a cold start.
+    const body = await withRequestTimeout(async (signal) => {
+      const response = await fetch(apiUrl('/auth/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: emailInput, password }),
+        signal,
+      })
+
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}))
+        const detail = failure?.detail
+        throw new Error(typeof detail === 'string' ? detail : 'Login failed')
+      }
+
+      return (await response.json()) as LoginResponse
     })
-
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}))
-      const detail = body?.detail
-      throw new Error(typeof detail === 'string' ? detail : 'Login failed')
-    }
-
-    const body = (await response.json()) as LoginResponse
 
     setSession(body.access_token, body.email, body.roles)
     setToken(body.access_token)

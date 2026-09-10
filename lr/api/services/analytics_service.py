@@ -32,6 +32,8 @@ Author:
 =========================================================
 """
 
+import threading
+import time
 from collections import defaultdict
 
 from sqlalchemy import select
@@ -76,7 +78,63 @@ MIN_PARTICIPANTS_FOR_RANKING = 3
 TOP_ENGAGED_COMPANIES = 8
 
 
+# Everything below is derived - it reads the same rows every other
+# page reads and computes summaries from them, so an identical call
+# a second apart does identical work for an identical answer. That
+# work is the most expensive read in the app (it loads every active
+# participant and all their attendance and aggregates in Python),
+# and the page it backs is opened far more often than the data
+# behind it actually changes.
+#
+# So the result is held. Any successful write to the API clears it
+# (see lr/api/app.py's invalidate-on-write middleware) - one place,
+# rather than a call at each of the eight or so write paths that
+# could move these numbers, where the one that got missed would
+# quietly serve a wrong total. The TTL is a second line of defence
+# for anything that changes the data without going through this
+# API at all, like the CLI pipeline writing directly to the
+# database.
+_CACHE_TTL_SECONDS = 300
+
+_cache_lock = threading.Lock()
+_cached_overview: dict | None = None
+_cached_at: float = 0.0
+
+
+def invalidate_overview() -> None:
+    """Drops the cached overview so the next request recomputes."""
+
+    global _cached_overview
+
+    with _cache_lock:
+        _cached_overview = None
+
+
 def get_overview(db: Session) -> dict:
+
+    global _cached_overview, _cached_at
+
+    with _cache_lock:
+        if (
+            _cached_overview is not None
+            and time.monotonic() - _cached_at < _CACHE_TTL_SECONDS
+        ):
+            return _cached_overview
+
+    # Deliberately computed outside the lock. Holding it would make
+    # every concurrent request queue behind this one; the worst case
+    # here is instead that two requests arriving together both
+    # compute, which wastes a little work but stays correct.
+    overview = _compute_overview(db)
+
+    with _cache_lock:
+        _cached_overview = overview
+        _cached_at = time.monotonic()
+
+    return overview
+
+
+def _compute_overview(db: Session) -> dict:
 
     participants = db.execute(
         select(Participant).where(

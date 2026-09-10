@@ -1,4 +1,4 @@
-from sqlalchemy import select, func
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from config.settings import MASTER_DIR, OUTPUT_DIR
@@ -34,7 +34,9 @@ def list_reporting_cycles(db: Session, page: int, page_size: int):
         .limit(page_size)
     ).scalars().all()
 
-    items = [_cycle_dict(db, cycle) for cycle in cycles]
+    counts = _snapshot_counts(db, cycles)
+
+    items = [_cycle_dict(cycle, counts.get(cycle.id, 0)) for cycle in cycles]
 
     return items, total
 
@@ -46,7 +48,7 @@ def get_reporting_cycle(db: Session, cycle_id: int):
     if cycle is None:
         return None
 
-    return _cycle_dict(db, cycle)
+    return _cycle_dict(cycle, _snapshot_counts(db, [cycle]).get(cycle.id, 0))
 
 
 def get_reporting_cycle_orm(db: Session, cycle_id: int) -> ReportingCycle | None:
@@ -59,23 +61,50 @@ def get_reporting_cycle_orm(db: Session, cycle_id: int) -> ReportingCycle | None
     return db.get(ReportingCycle, cycle_id)
 
 
-def _cycle_dict(db: Session, cycle: ReportingCycle) -> dict:
+def _snapshot_counts(
+    db: Session, cycles: list[ReportingCycle]
+) -> dict[int, int]:
+    """
+    Roster size for every frozen cycle in ONE query rather than one
+    per cycle.
 
-    # Scoped to the CURRENT version specifically (matching
-    # get_current_snapshot_rows()'s own logic) - an invalidated
-    # cycle's old rows are still in the table but must not be
-    # counted as if they were the authoritative roster.
-    participant_count = 0
+    Each cycle is counted against its OWN latest_snapshot_version,
+    not a shared one, so this can't be a plain IN over cycle ids -
+    it's an (id, version) pair per cycle, OR'd together. Same
+    scoping as get_current_snapshot_rows(): an invalidated cycle's
+    older rows are still in the table and must not be counted as
+    if they were the authoritative roster.
+    """
 
-    if cycle.snapshot_status == "frozen":
-        participant_count = db.execute(
-            select(func.count())
-            .select_from(ReportingCycleParticipant)
-            .where(
-                ReportingCycleParticipant.reporting_cycle_id == cycle.id,
-                ReportingCycleParticipant.snapshot_version == cycle.latest_snapshot_version,
+    frozen = [cycle for cycle in cycles if cycle.snapshot_status == "frozen"]
+
+    if not frozen:
+        return {}
+
+    rows = db.execute(
+        select(
+            ReportingCycleParticipant.reporting_cycle_id,
+            func.count().label("participants"),
+        )
+        .where(
+            or_(
+                *[
+                    and_(
+                        ReportingCycleParticipant.reporting_cycle_id == cycle.id,
+                        ReportingCycleParticipant.snapshot_version
+                        == cycle.latest_snapshot_version,
+                    )
+                    for cycle in frozen
+                ]
             )
-        ).scalar_one()
+        )
+        .group_by(ReportingCycleParticipant.reporting_cycle_id)
+    ).all()
+
+    return {row.reporting_cycle_id: int(row.participants) for row in rows}
+
+
+def _cycle_dict(cycle: ReportingCycle, participant_count: int = 0) -> dict:
 
     return {
         "id": cycle.id,

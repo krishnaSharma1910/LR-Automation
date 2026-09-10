@@ -1,30 +1,38 @@
 import { Suspense, lazy, type ComponentType } from 'react'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 
+import { queryClient } from '@/api/query-client'
 import { AuthProvider } from '@/auth/AuthProvider'
 import { useAuth } from '@/auth/auth-context'
 import { AppShell } from '@/components/layout/AppShell'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeProvider } from '@/theme/ThemeProvider'
-import AttendancePage from '@/pages/AttendancePage'
-import CompaniesPage from '@/pages/CompaniesPage'
 import DashboardPage from '@/pages/DashboardPage'
 import LoginPage from '@/pages/LoginPage'
-import ParticipantsPage from '@/pages/ParticipantsPage'
-import ReconciliationPage from '@/pages/ReconciliationPage'
-import ReportsPage from '@/pages/ReportsPage'
-import UploadPage from '@/pages/UploadPage'
-import UsersPage from '@/pages/UsersPage'
 import { isViewVisible, VIEWS, type ViewId } from './routes'
 
 /**
- * Analytics is the only page that uses Recharts, and Recharts is
- * by far the largest dependency in the app - bundling it into the
- * initial download would make every other page pay for a chart
- * library it never renders. Split out, it loads on first visit to
- * Analytics and is cached from then on.
+ * Two pages stay eagerly imported because every session needs them
+ * immediately: LoginPage, which unauthenticated visitors land on,
+ * and DashboardPage, which is both the post-login redirect and the
+ * catch-all route - splitting it would put a chunk fetch and a
+ * "Loading…" flash in front of every single sign-in.
+ *
+ * The rest are only reached once the user picks a nav item, so a
+ * first visit downloads the shell plus the one page it's actually
+ * showing rather than all nine. AnalyticsPage benefits most - it
+ * owns Recharts, by far the largest dependency here, which no
+ * other page renders.
  */
 const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage'))
+const ParticipantsPage = lazy(() => import('@/pages/ParticipantsPage'))
+const CompaniesPage = lazy(() => import('@/pages/CompaniesPage'))
+const AttendancePage = lazy(() => import('@/pages/AttendancePage'))
+const ReconciliationPage = lazy(() => import('@/pages/ReconciliationPage'))
+const UploadPage = lazy(() => import('@/pages/UploadPage'))
+const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
+const UsersPage = lazy(() => import('@/pages/UsersPage'))
 
 /**
  * Every view has a real page now, so this is a total record
@@ -84,9 +92,10 @@ function AppRoutes() {
               key={view.id}
               path={view.path}
               element={
-                // Only the lazily loaded Analytics page ever
-                // actually suspends; the rest resolve immediately
-                // and never show this.
+                // Shows briefly on the first visit to a lazily
+                // loaded page each session - never for Dashboard,
+                // which is eager precisely because it's the one
+                // every session lands on.
                 <Suspense
                   fallback={
                     <p className="text-muted-foreground py-16 text-center text-[13px]">
@@ -110,18 +119,22 @@ function AppRoutes() {
 export default function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        {/* Hash routing, matching the current app. A browser
-            router would need a server-side SPA fallback for deep
-            links, and the app is mounted under /next behind a
-            plain static file server that has none. It also keeps
-            existing #/reconciliation links working. */}
-        <HashRouter>
-          <AppRoutes />
-        </HashRouter>
+      {/* Above AuthProvider, which clears the cache on sign-out
+          and so needs the client to already exist. */}
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          {/* Hash routing, matching the current app. A browser
+              router would need a server-side SPA fallback for deep
+              links, and the app is mounted under /next behind a
+              plain static file server that has none. It also keeps
+              existing #/reconciliation links working. */}
+          <HashRouter>
+            <AppRoutes />
+          </HashRouter>
 
-        <Toaster position="bottom-right" />
-      </AuthProvider>
+          <Toaster position="bottom-right" />
+        </AuthProvider>
+      </QueryClientProvider>
     </ThemeProvider>
   )
 }

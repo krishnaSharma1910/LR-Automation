@@ -175,7 +175,10 @@ class Participant(Base):
         ForeignKey("companies.id"), index=True
     )
 
-    name: Mapped[str] = mapped_column(String(255))
+    # Indexed for the ORDER BY, not the search: every participant
+    # listing sorts by company then name. The name search is a
+    # LIKE '%...%', which no plain index can help.
+    name: Mapped[str] = mapped_column(String(255), index=True)
 
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
 
@@ -373,7 +376,7 @@ class ReportingCycleParticipant(Base):
 
     name: Mapped[str] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(255))
-    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
     company_name: Mapped[str] = mapped_column(String(255))
     program_phase: Mapped[str | None] = mapped_column(
         String(50), nullable=True
@@ -493,7 +496,7 @@ class AttendanceRecord(Base):
 
     # "Present" / "Absent" / "Ignored" / "Review" - mirrors the
     # text values written into the Excel cell today.
-    status: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), index=True)
 
     # True if this value was filled in by automatic email
     # reconciliation (typo/domain-alias match) rather than a
@@ -554,7 +557,10 @@ class UnmatchedAttendee(Base):
     attendance_minutes: Mapped[int] = mapped_column(Integer, default=0)
 
     # "Ignored" / "Needs Review" - see lr/rules/attendance_rules.py
-    classification: Mapped[str] = mapped_column(String(20))
+    # Both this and review_status below are the reconciliation
+    # queue's standing filters, and the dashboard counts the
+    # combination of them on every visit.
+    classification: Mapped[str] = mapped_column(String(20), index=True)
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # NameReconciliation's best (highest-confidence) candidate
@@ -579,7 +585,7 @@ class UnmatchedAttendee(Base):
     # linked to any registered participant - distinct from
     # "pending", which just means nobody's decided yet.
     review_status: Mapped[str] = mapped_column(
-        String(20), default="pending", server_default="pending"
+        String(20), default="pending", server_default="pending", index=True
     )
 
     # Who last changed review_status via reject/reset (see
@@ -664,8 +670,9 @@ class BatchRun(Base):
 
     folder_path: Mapped[str] = mapped_column(String(500))
 
+    # Indexed for the dashboard's "most recent runs" ORDER BY DESC.
     started_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow
+        DateTime(timezone=True), default=utcnow, index=True
     )
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

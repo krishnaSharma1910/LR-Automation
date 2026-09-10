@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
+import { participantsChanged } from '@/api/invalidate'
 import type { Company, Participant } from '@/api/types'
 import { useAuth } from '@/auth/auth-context'
 import { FilterSelect } from '@/components/FilterSelect'
@@ -79,6 +80,7 @@ export function EditParticipantDialog({
       })
 
       toast.success(`${name.trim()} updated`)
+      participantsChanged()
       onClose()
       onSaved()
     } catch (err) {

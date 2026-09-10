@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
+import { usersChanged } from '@/api/invalidate'
 import type { User } from '@/api/types'
 import { FilterSelect } from '@/components/FilterSelect'
 import { Button } from '@/components/ui/button'
@@ -57,6 +58,7 @@ export function CreateUserDialog({
       })
 
       toast.success(`Account created for ${email.trim()}`)
+      usersChanged()
       reset()
       onOpenChange(false)
       onCreated()
