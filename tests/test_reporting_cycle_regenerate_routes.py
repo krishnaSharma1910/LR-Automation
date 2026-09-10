@@ -42,6 +42,7 @@ from lr.db.models import (
     ReportingCycle,
     ReportingCycleParticipant,
     ReportingCycleSnapshotEvent,
+    User,
 )
 from lr.db.roster_snapshot import capture_snapshot, reset_snapshot
 from lr.db.session import get_session
@@ -68,6 +69,15 @@ def _authenticated_client():
     client.headers.update(
         {"Authorization": f"Bearer {response.json()['access_token']}"}
     )
+
+    # Removed again - these tests run against a real database, so an
+    # account left behind becomes a real row on the Accounts page.
+    yield
+
+    session = get_session()
+    session.query(User).filter_by(email=TEST_USER_EMAIL).delete()
+    session.commit()
+    session.close()
 
 
 def _delete_cycle(cycle_id: int) -> None:

@@ -22,6 +22,7 @@ const API_PREFIXES = [
   '/reconciliation',
   '/batch',
   '/analytics',
+  '/users',
   '/health',
   '/openapi.json',
 ]

@@ -18,6 +18,30 @@ are live), proven out end-to-end rather than left as an unexecuted plan.
   (857 participants, 712 active, 21,153 attendance records, 6 users, all
   matching exactly) before the local database was left alone as a backup.
 
+> ### There are TWO databases. Read this before running a migration.
+>
+> The local `.env` still points `DATABASE_URL` at the **old local
+> Postgres** (`localhost:5432/lr_automation`). Neon is used only by the
+> deployed Render backend, via Render's own environment variable.
+>
+> So: running the app locally, and running `pytest`, both hit
+> **localhost — not Neon**. That is fine and arguably desirable (tests
+> write real rows, and they should not write them into production), but
+> it has one sharp edge:
+>
+> **`alembic upgrade head` run locally applies to localhost only.** Neon
+> does not get the migration, and nothing warns you — the command
+> succeeds and reports the new revision, just against the wrong
+> database. This has already caused one silently-wrong "migration
+> applied" claim. After migrating locally, apply the same migration to
+> Neon separately (via the Neon console/API, or by pointing
+> `DATABASE_URL` at the direct Neon string for that one command) and
+> confirm with `SELECT version_num FROM alembic_version` on Neon itself.
+>
+> The same split explains why the Accounts page shows different logins
+> locally and in production: they are genuinely different user tables.
+> Real accounts created in the deployed app exist only on Neon.
+
 All three were provisioned and configured via each platform's REST API
 directly (Render and Vercel personal access tokens, both stored in the
 gitignored `.env` — see the "Deployment tooling credentials" comment

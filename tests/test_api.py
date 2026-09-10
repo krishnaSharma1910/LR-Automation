@@ -39,6 +39,7 @@ from lr.db.models import (
     BatchRun,
     BatchRunFile,
     ReportingCycle,
+    User,
 )
 from lr.db import user_admin, write_path
 from lr.api.schemas.reporting_cycle import ReportingCycleOut
@@ -50,7 +51,11 @@ client = TestClient(app)
 # once per test session (idempotent: create_user() rejects an
 # already-registered email, which is fine here, we just need it
 # to exist) and used to authenticate every request below, proving
-# the login flow itself works rather than bypassing it.
+# the login flow itself works rather than bypassing it. Removed
+# again afterwards: these tests run against a real database, so an
+# account left behind shows up as a real row on the Accounts page
+# and is indistinguishable there from a login someone meant to
+# create.
 TEST_USER_EMAIL = "pytest.tests@nasscomfoundation.org"
 TEST_USER_PASSWORD = "PytestTestingOnly123!"
 
@@ -79,6 +84,13 @@ def _authenticated_client():
     client.headers.update(
         {"Authorization": f"Bearer {response.json()['access_token']}"}
     )
+
+    yield
+
+    session = get_session()
+    session.query(User).filter_by(email=TEST_USER_EMAIL).delete()
+    session.commit()
+    session.close()
 
 
 @pytest.fixture
