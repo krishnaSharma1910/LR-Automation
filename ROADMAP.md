@@ -56,27 +56,26 @@ a Super-Admin-only "Accounts" page for creating/deactivating logins
 self-service accounts and participant-facing views that don't exist yet
 (see "New capabilities" above), not just a third role string.
 
-## The scheduler: Dataverse + Power Automate, kept out of the UI
+## The scheduler: single database, Power Automate as pure glue
 
 A separate scheduler is being built in Power Apps/Power Automate
 (Microsoft-native — Teams/Outlook/Graph integration is already solved well
 there, no reason to hand-roll it in Python).
 
-**Where data lives, deliberately split by concern:**
-- **Dataverse** — scheduling data: which session, when, who's assigned.
-- **Postgres** (this system) — ground truth of who actually attended, and
-  the roster/company data it already owns.
-
-**The one thing that has to be gotten right**: a single shared identity
-between the two systems. This app already treats `email` as the canonical,
-unique identity for a person (`Participant.email` has a hard uniqueness
-constraint today) — Dataverse should key off that same email, not invent
-its own separate person-ID that can drift. Postgres should stay the
-authoritative source for a person's *core identity* (name/email/company);
-Dataverse should treat that as read-only/synced-in, never separately edited.
-Two independent sources of truth for "who is this person" is exactly the
-"two spreadsheets that disagree" problem this whole project already exists
-to escape — just wearing a database instead of Excel.
+**Superseded decision**: this used to say scheduling data would live in
+Dataverse, joined to Postgres by shared email identity. Revisited once a
+teammate's own end-to-end workflow diagram assumed one central database
+throughout, not two synced stores — see
+[TEAMS_AUTOMATION_FLOW.md](TEAMS_AUTOMATION_FLOW.md) for the full
+reasoning. **No Dataverse.** Postgres (this system) stays the single
+master database for scheduling data too — a new `scheduled_sessions`
+table, not a second store. The reason for dropping the split: two
+independent sources of truth for the same facts is exactly the "two
+spreadsheets that disagree" problem this whole project exists to escape,
+just wearing a database instead of Excel — a shared email key reduces
+that risk but doesn't remove it, and there's no real benefit here to
+accepting it when Power Automate can just call this backend's API
+directly instead.
 
 **Integration pattern — decided**: Power Automate is called from the
 backend as an automation engine (an HTTP-triggered flow FastAPI calls to
@@ -86,7 +85,10 @@ canvas app into the app was considered and rejected — different auth
 session, different visual language no matter how it's themed, no real
 control over its UX, and it directly undercuts the goal of one consistent,
 polished experience for non-technical end users. One frontend, fully
-controlled, with Power Automate as invisible plumbing behind the API.
+controlled, with Power Automate as invisible plumbing behind the API —
+see `TEAMS_AUTOMATION_FLOW.md` for exactly which new endpoints that
+plumbing calls (session creation, Teams attendance ingestion, Forms
+intake) and which existing logic it reuses unchanged.
 
 ## Stack decision: not moving to Next.js
 
@@ -104,11 +106,13 @@ growth is in scope and data model, not the stack.
 
 ## Open questions (not yet decided)
 
-1. When a session gets scheduled in Dataverse, does that need to
-   automatically create the corresponding `ReportingCycle` in Postgres (so
-   attendance reconciliation has somewhere to land), or does that stay a
-   separate manual step? Needs an answer before the two systems can be
-   wired together end to end.
+1. When a session gets scheduled (a new `scheduled_sessions` row), does
+   that need to automatically create/attach to the corresponding
+   `ReportingCycle` (so attendance reconciliation has somewhere to land),
+   or does that stay a separate manual step? Simpler than the old
+   Dataverse-sync version of this question now that it's one database,
+   but still needs an answer before scheduling and reporting are wired
+   together end to end.
 2. Exact shape of "Super Admin can change the architecture" — assumed to
    mean a configuration surface (add a company, promote an admin), not
    literal infrastructure/deployment control. Worth confirming before
@@ -123,4 +127,5 @@ captured automatically the way Zoom's already is today (Teams exports a
 very similar attendance CSV — extending the existing reconciliation
 pipeline to understand it is a small, well-scoped addition, not new
 architecture). Get that loop working end to end before layering on
-recordings, the full Dataverse sync, or scaling to hundreds of participants.
+recordings, the full Power Automate integration, or scaling to hundreds
+of participants.
