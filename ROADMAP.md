@@ -56,39 +56,47 @@ a Super-Admin-only "Accounts" page for creating/deactivating logins
 self-service accounts and participant-facing views that don't exist yet
 (see "New capabilities" above), not just a third role string.
 
-## The scheduler: single database, Power Automate as pure glue
+## The scheduler: single database, FastAPI owns Microsoft Graph
 
-A separate scheduler is being built in Power Apps/Power Automate
-(Microsoft-native — Teams/Outlook/Graph integration is already solved well
-there, no reason to hand-roll it in Python).
+Now governed by the [Architecture Contract](ARCHITECTURE_CONTRACT.md),
+agreed between this portal work stream and the Power Platform work
+stream after the two had produced contradictory designs. What it settled:
 
-**Superseded decision**: this used to say scheduling data would live in
-Dataverse, joined to Postgres by shared email identity. Revisited once a
-teammate's own end-to-end workflow diagram assumed one central database
-throughout, not two synced stores — see
-[TEAMS_AUTOMATION_FLOW.md](TEAMS_AUTOMATION_FLOW.md) for the full
-reasoning. **No Dataverse.** Postgres (this system) stays the single
-master database for scheduling data too — a new `scheduled_sessions`
-table, not a second store. The reason for dropping the split: two
-independent sources of truth for the same facts is exactly the "two
-spreadsheets that disagree" problem this whole project exists to escape,
-just wearing a database instead of Excel — a shared email key reduces
-that risk but doesn't remove it, and there's no real benefit here to
-accepting it when Power Automate can just call this backend's API
-directly instead.
+- **Postgres is the only store for business data.** Scheduling lives in
+  a new `scheduled_sessions` table, with per-recipient delivery in
+  `session_recipients` - not in Dataverse. Two independent sources of
+  truth for the same facts is exactly the "two spreadsheets that
+  disagree" problem this project exists to escape.
+- **Dataverse retirement is staged, not immediate.** A live Power
+  Automate send engine (Campaign Send Engine) already runs against the
+  WWRTScheduler tables, and was invisible to the solution export. Only
+  participants and companies are genuinely duplicated, so those move
+  first - the send engine reads them from this API. Campaigns,
+  templates, distribution lists and campaign recipients stay until the
+  Graph send path is proven, then are decommissioned on evidence. Same
+  parallel-run principle as Zoom.
 
-**Integration pattern — decided**: Power Automate is called from the
-backend as an automation engine (an HTTP-triggered flow FastAPI calls to
-actually create the Teams meeting / send the calendar invite), never
-embedded as a separate UI inside the React frontend. Iframing a Power Apps
-canvas app into the app was considered and rejected — different auth
-session, different visual language no matter how it's themed, no real
-control over its UX, and it directly undercuts the goal of one consistent,
-polished experience for non-technical end users. One frontend, fully
-controlled, with Power Automate as invisible plumbing behind the API —
-see `TEAMS_AUTOMATION_FLOW.md` for exactly which new endpoints that
-plumbing calls (session creation, Teams attendance ingestion, Forms
-intake) and which existing logic it reuses unchanged.
+**Integration pattern — reversed.** This previously recorded as decided
+that FastAPI would call an HTTP-triggered Power Automate flow to create
+the Teams meeting and send the calendar invite. That is withdrawn:
+**FastAPI calls Microsoft Graph directly** for meeting creation,
+invitations and attendance retrieval (contract clause 7). A flow in that
+path added a network hop, a second failure mode, and a place for
+business logic to leak out of the tested backend. Power Automate is now
+a thin adapter that triggers and carries only (clause 5), and its one
+load-bearing job is the Microsoft Forms trigger, since Forms responses
+have no supported Graph API (clause 6).
+
+The Graph path is a **replacement, not greenfield**: it isn't complete
+until it matches what the send engine already does - template merge,
+IST conversion, null-guarding, per-recipient delivery logging and
+partial-failure semantics.
+
+Unchanged: a Power Apps canvas app is never embedded in the React
+frontend (different auth session, different visual language, no control
+over its UX). One frontend, fully controlled. See
+[TEAMS_AUTOMATION_FLOW.md](TEAMS_AUTOMATION_FLOW.md) for the stage-by-stage
+flow.
 
 ## Stack decision: not moving to Next.js
 

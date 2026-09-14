@@ -1,5 +1,14 @@
 # Teams/Power Platform Automation Flow
 
+> **Status (2026-09-14): governed by the [Architecture Contract](ARCHITECTURE_CONTRACT.md).**
+> The contract was agreed between the portal work stream (Postgres,
+> FastAPI, React) and the Power Platform work stream after the two had
+> produced contradictory designs. Where this document and the contract
+> disagree, the contract wins. Sections 1, 7 and 9 and the
+> Authentication section have been amended to match it. Sections 2, 3, 5
+> and 8 carry a *Superseded* note where the contract changed who does
+> the work; the rest of their reasoning still stands.
+
 Deep-dive on the Microsoft-native workflow your teammate sketched
 (2026-02-26 notebook page, WWRT workflow) — what each stage actually
 requires, where this backend fits, what's genuinely new build, and what
@@ -23,35 +32,79 @@ the roster-snapshot versioning, per-technology attendance caps, the SPOC
 exception, the full audit trail. That logic already exists, is tested,
 and works. Duplicating it into flow logic means re-fixing bugs that are
 already fixed, and a second database means the two stores drift out of
-sync the first time someone edits one and not the other. Power Automate's
-job here is entirely: *trigger the right thing, move data between
-systems, call this backend's API to do anything that needs a real rule
-applied.*
+sync the first time someone edits one and not the other.
+
+The contract draws Power Automate's role tighter still: it is a thin
+adapter that **triggers and carries**, holding no business state and
+making no decisions (clause 5). If a flow contains a condition, filter,
+lookup, field mapping, or a loop over rows, the boundary has been
+crossed. The one existing exception is the Campaign Send Engine, which
+may keep running unchanged — with no new logic added — until the Graph
+send path replaces it. Dataverse retirement is staged (clause 4):
+participants and companies are de-duplicated first; the campaign,
+template, distribution-list and recipient tables stay until the Graph
+path is proven, then retire table by table in dependency order.
 
 ## The flow, stage by stage
 
 Matches your teammate's diagram order exactly. Each stage: what tool,
 what actually happens, what's new vs. already built.
 
-### 1. Registration — MS Forms → master database
+### 1. Registration — MS Forms → staging → human approval → participants
 
-Participant fills an MS Forms registration form (Phase 1). A Power
-Automate flow triggers on form submission, calls a **new** endpoint on
-this backend (`POST /participants/intake` or similar) that runs the same
-create-or-update-by-email logic `roster_sync.py` already does for a bulk
-Excel upload - just one row at a time instead of a whole file. Same
-audit trail (`ParticipantAuditLog`), same soft-delete/is_active handling,
-same "existing person got a new company" correction path. **Nothing in
-the reconciliation/roster logic changes** - this is a new entry point
-into code that already exists.
+> **Corrected.** This section previously said intake should run "the
+> same create-or-update-by-email logic `roster_sync.py` already does …
+> just one row at a time instead of a whole file." That was wrong, and
+> would have been destructive. `roster_sync.sync_participants()` takes no
+> participant data at all: it loads the whole `Participant_Master.xlsx`
+> via `_find_master_file()`, diffs it against the database, and marks
+> every active participant *absent from that file* inactive. Called once
+> per form response, it would deactivate the roster. It remains the
+> internal bulk-Excel entrance, unchanged. It also previously left open
+> whether intake might auto-activate; the contract closes that - approval
+> is mandatory.
 
-The "manual cleaning" step in the diagram becomes: admin reviews new
-intake rows in this app's existing Participants page before they're
-marked active, or the intake auto-activates and gets corrected later the
-same way any roster mistake gets corrected today. Worth deciding which,
-not assuming.
+Participant fills an MS Forms registration form. A Power Automate flow
+triggers on the submission and forwards the response payload
+**untouched** to `POST /intake/forms/responses`, authenticated as the
+service account (see Authentication). The flow does nothing else - no
+field mapping, no filtering, no lookups.
+
+FastAPI owns everything after that:
+
+1. **Idempotent ingest.** Each submission is keyed
+   `UNIQUE (source, external_response_id)` on the Forms `responseId`.
+   Response editing is disabled on the form, so a `responseId` is stable
+   and re-delivery means *ignore*: it returns HTTP 200
+   `{"status": "already_ingested"}`, never 409 - a 4xx would mark the
+   Power Automate run failed and raise a false alert for correct
+   behaviour.
+2. **Decoding.** Forms returns every value as a string, keyed by question
+   GUID rather than question text. The GUID-to-field map lives in
+   FastAPI, versioned per form - never in the flow.
+3. **Staging.** The submission lands in `intake_submission` /
+   `intake_submission_row`. **Nothing touches the `participants` table
+   yet.**
+4. **Validation and matching** against existing participants and
+   companies, surfaced for review.
+5. **Human approval, per row.** A reviewer approves rows individually,
+   so one submission can be partially approved. A deliberate business
+   control, not a formality.
+6. **Commit** through `lr/db/participant_admin.py` -
+   `create_participant()`, `update_participant()`, `set_active()` - the
+   per-row, audited path every participant write converges on (clause 3).
+   Same `ParticipantAuditLog` trail as any other change.
 
 ### 2. Distribution groups — MS Outlook, organized by company
+
+> **Superseded.** This assumed distribution groups were Microsoft 365
+> groups; the contract withdrew that. Stream B confirmed that in
+> Dataverse a "Group" is the `new_companies` table under a display
+> rename - one table standing in for both an employer and a targeting
+> set. Postgres separates the two: companies stay employers, and
+> targeting lives in `groups`, `group_members` (many-to-many),
+> `distribution_lists` and `distribution_list_groups` (E14-E17). M365
+> group sync remains out of MVP scope.
 
 A flow triggers on a participant being added/changed, calls a **new**
 read endpoint (`GET /companies/{id}/participants/emails` - trivial, this
@@ -61,6 +114,19 @@ doesn't need to know these groups exist, it just needs to answer "who's
 active at Company X" accurately, which it already does.
 
 ### 3. Scheduling — MS Teams meeting + calendar invites + reminder
+
+> **Superseded by contract clauses 7 and 16.** FastAPI - not Power
+> Automate - creates the calendar event with its Teams meeting through
+> Microsoft Graph and sends per-participant invitations itself. Power
+> Apps is excluded. A live Power Automate send engine (Campaign Send
+> Engine) already does template merge, IST conversion, null-guarding,
+> per-recipient delivery logging and partial-failure reporting, so the
+> Graph path is a *replacement*: it isn't done until it matches that, and
+> the engine keeps running unchanged until then. The `scheduled_sessions`
+> sketch below is also superseded by the contract's provider-neutral
+> shape (`meeting_provider`, `external_meeting_id`, `join_url`,
+> `calendar_event_id`, `timezone`, `idempotency_key`) - Zoom keeps running
+> in parallel, so column names must not assume Teams.
 
 This is where Power Apps (the scheduler your teammate is building
 separately) hands off to Power Automate: admin picks a date/time/company
@@ -89,6 +155,14 @@ tier "your next session" view, per `ROADMAP.md`'s three-tier plan).
 No integration work here. This is just the live session happening.
 
 ### 5. Attendance — the step that looks automatic but isn't
+
+> **Superseded in part by contract clause 7.** FastAPI retrieves the
+> attendance report from Graph itself; no Power Automate flow sits in
+> this path. Everything else below - the `TeamsParser` normalising Graph
+> JSON to the same `(email, minutes)` shape `ZoomParser` produces, and the
+> unchanged downstream pipeline - stands as written. So does the
+> admin-consent blocker, which now gates the MVP proof of concept: Teams
+> attendance retrieval for real *external* participants.
 
 **This is the one part of the diagram worth being precise about.** Teams
 does not natively produce an aggregated, org-wise, multi-session report.
@@ -135,25 +209,37 @@ Automatic - it's the same write path attendance already goes through in
 step 5 (`resolve_attendance` → `AttendanceRecord` rows). Nothing separate
 happens here.
 
-### 7. Dashboard — Power BI
+### 7. Dashboard — Power BI (struck)
 
-**No new backend work at all.** Power BI has a native PostgreSQL
-connector and can point directly at the Neon database - read-only,
-no API layer needed. The one piece of design work worth doing:
-a couple of SQL VIEWs (e.g. `vw_company_attendance_summary`) purpose-
-built for Power BI to consume, so it's reading a clean denormalized
-shape instead of joining eight internal tables itself. Keeps Power BI's
-side simple and keeps this app's internal schema free to evolve without
-breaking a dashboard built against raw tables.
+> **Struck.** This proposed pointing Power BI's native PostgreSQL
+> connector directly at the Neon database. That violates two contract
+> clauses: clause 2 - FastAPI is the only component that holds database
+> credentials - and clause 16, which excludes Power BI. This is struck,
+> not deferred: a direct database connection is ruled out regardless of
+> timing. Reporting stays the app's Analytics page and the generated
+> Excel workbooks. Any future BI tool would have to read through the API,
+> and would need its own contract amendment.
 
 ### 8. Reports emailed — MS Outlook
+
+> **Out of MVP scope.** The report approval gate is outside the MVP.
+> Templating is deferred to cutover rather than excluded: a templates
+> table is a prerequisite for retiring the Campaign Send Engine
+> (clause 16). Kept for when these come into scope.
 
 A flow, triggered once a cycle/session's report is finalized, calls
 Outlook's connector to email the relevant org-wise group. No new backend
 work - this reads whatever this app already generates (today: the Excel
 workbook; could equally be a Power BI report link).
 
-### 9. Feedback — MS Forms → master database
+### 9. Feedback — MS Forms → master database (deferred)
+
+> **Deferred - out of MVP scope.** Not built now. The reasoning below is
+> kept because it still describes the right questions for when feedback
+> comes into scope. If it does, it follows the same pattern as intake in
+> section 1 - untouched payload, `responseId` idempotency, GUID map in
+> FastAPI, staging before anything is written - rather than writing
+> straight to a table.
 
 Same shape as step 1: form submission → Power Automate → a new
 `POST /feedback` endpoint (needs a new `feedback` table - trivial
@@ -164,21 +250,37 @@ feedback is clearer - not assumed here.
 
 ## Authentication: how does Power Automate call this backend at all
 
-Every flow above that calls this backend's API needs to authenticate as
-someone. Simplest approach for now: one dedicated **service account**
-(a real row in the `users` table, `admin` role, a strong generated
-password) whose credentials live in Power Automate's connection
-configuration, not in a person's hands. This reuses 100% of the existing
-JWT-bearer auth - no new auth mechanism needed. A proper machine-to-
-machine credential (API key or client-credentials flow) is a reasonable
-later upgrade, not a blocker to starting.
+Every flow that calls this backend authenticates as a dedicated
+**service account**: a real row in the `users` table with the `service`
+role, a `@nasscomfoundation.org` address, and a strong generated password
+held in Power Automate's connection configuration rather than by a
+person. It reuses the existing JWT bearer auth - no new mechanism.
+
+> **Corrected.** This previously said the service account would hold the
+> `admin` role. It must not: contract clause 10 requires a `service` role
+> strictly narrower than `admin`. That needed a real fix first, because
+> `roles_for()` used to collapse every role string that wasn't
+> `"super_admin"` into `{"admin"}` - a `service` row would silently have
+> been a full admin, able to read every participant's details.
+
+That prerequisite is now in the codebase. `lr/core/roles.py` defines the
+grants; an unknown role gets no access at all; `users.role` carries a
+CHECK constraint; and every data route requires a named role rather than
+just a valid login. A `service` account today can authenticate and
+nothing else. Each endpoint it may call has to name `"service"`
+explicitly, and the complete list is enforced by `tests/test_roles.py`.
+
+A proper machine-to-machine credential (API key or client-credentials
+flow) is a reasonable later upgrade, not a blocker to starting.
 
 ## What does NOT change
 
 - The reconciliation engine, cap logic, snapshot lifecycle, audit trail -
   all of it, completely untouched. Every new integration point above is
-  additive: a new parser, a few new thin endpoints, one new table for
-  sessions and optionally one for feedback.
+  additive: a new parser, a few new thin endpoints, and new tables for
+  intake and sessions.
+- Bulk roster import through `roster_sync` stays exactly as it is. It is
+  simply not the intake path.
 - The existing Zoom-file-upload path keeps working exactly as it does
   today. This isn't a replacement of the current pipeline - Teams
   attendance becomes a second way data enters the same pipeline,
@@ -189,16 +291,18 @@ later upgrade, not a blocker to starting.
 
 ## Suggested build order
 
-1. Confirm the Graph API application-permission / admin-consent
-   question with IT - this gates step 5 and is worth knowing early.
-2. `scheduled_sessions` table + `POST /sessions` (small, unblocks the
-   scheduling half of the flow independent of everything else).
-3. `TeamsParser` + `POST /attendance/teams-import` (the core of the
-   whole thing - reuses the existing pipeline almost entirely).
-4. Power BI views + connection (no backend code, can happen anytime,
-   fully parallel to the above).
-5. Forms→intake and Forms→feedback endpoints (small, low-risk, can slot
-   in whenever the Power Automate side is ready to build against them).
+1. Confirm the Graph API application-permission / admin-consent question
+   with IT - it gates steps 4 and 5 and is worth knowing early.
+2. **Done:** the role lattice and `users.role` CHECK constraint - the
+   prerequisite for any service account.
+3. Intake: staging tables, `POST /intake/forms/responses`, review and
+   per-row commit (section 1).
+4. `scheduled_sessions` + `session_recipients` and the Graph event and
+   invitation path (section 3), built to match the Campaign Send Engine.
+5. `TeamsParser` + Graph attendance retrieval (section 5) - the proof of
+   concept that gates any Zoom decommissioning.
 
-Each of these is independently useful and shippable on its own - none of
-them require the others to already exist.
+Step 3 depends on step 2, because a flow calls in. Steps 4 and 5 don't
+involve Power Automate calling this backend, so they need no service
+account; they depend on step 1's Graph consent instead. Power BI
+(section 7) is struck; feedback (section 9) is deferred.
