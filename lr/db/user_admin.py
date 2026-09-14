@@ -34,18 +34,13 @@ import secrets
 from sqlalchemy import select
 
 from lr.core.logger import Logger
+from lr.core.roles import ROLES
 from lr.db.session import get_session
 from lr.db.models import User
 from lr.api.security import hash_password, verify_password
 
 ALLOWED_EMAIL_DOMAIN = "nasscomfoundation.org"
 MIN_PASSWORD_LENGTH = 8
-
-# "super_admin" is a strict superset of "admin" (see lr/api/auth.py's
-# get_current_user - a super_admin's roles set includes "admin" too),
-# so there are only ever these two real values, never a bare "super"
-# without also being able to do everything "admin" can.
-ROLES = {"admin", "super_admin"}
 
 
 def create_user(session, email: str, password: str, role: str = "admin"):

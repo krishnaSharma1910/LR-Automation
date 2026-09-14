@@ -20,10 +20,11 @@ export type MeResponse = Schemas['MeResponse']
 export type User = Schemas['UserOut']
 export type UserCreateRequest = Schemas['UserCreateRequest']
 
-/** Every role that exists - see lr/api/auth.py. A super_admin's
- * roles include "admin" too, so checking `roles.includes('admin')`
- * is true for both tiers; only "super_admin" is exclusive. */
-export const ROLES = ['admin', 'super_admin'] as const
+/** Every role that exists - see lr/core/roles.py. A super_admin's
+ * roles include "admin" too, so `roles.includes('admin')` is true
+ * for both human tiers. "service" is a machine role holding only
+ * itself; it is never used to sign in to this app. */
+export const ROLES = ['admin', 'super_admin', 'service'] as const
 export type Role = (typeof ROLES)[number]
 
 export type Participant = Schemas['ParticipantOut']

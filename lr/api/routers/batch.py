@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import get_current_user, require_role
+from lr.api.auth import require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.batch import (
     BatchRunOut,
@@ -14,7 +14,7 @@ from lr.api.services import batch_service, file_processing_service
 from lr.api.services.file_processing_service import UnsupportedFileTypeError
 
 router = APIRouter(
-    prefix="/batch", tags=["batch"], dependencies=[Depends(get_current_user)]
+    prefix="/batch", tags=["batch"], dependencies=[Depends(require_role("admin"))]
 )
 
 

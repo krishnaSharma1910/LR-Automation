@@ -2,14 +2,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db
-from lr.api.auth import get_current_user
+from lr.api.auth import require_role
 from lr.api.schemas.analytics import AnalyticsOverviewOut
 from lr.api.services import analytics_service
 
 router = APIRouter(
     prefix="/analytics",
     tags=["analytics"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin"))],
 )
 
 

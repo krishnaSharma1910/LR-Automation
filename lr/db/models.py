@@ -72,6 +72,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -80,6 +81,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from lr.core.roles import ROLES
 from lr.db.base import Base
 
 
@@ -743,19 +745,24 @@ class User(Base):
     """
 
     __tablename__ = "users"
+    # Mirrors migration d7f3a2c91e40. Built from lr/core/roles.py so the
+    # model can't drift from the code; tests/test_roles.py checks the
+    # live database constraint agrees.
+    __table_args__ = (
+        CheckConstraint(
+            "role IN (" + ", ".join(f"'{role}'" for role in sorted(ROLES)) + ")",
+            name="ck_users_role",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
 
-    # "admin" or "super_admin" - see lr/db/user_admin.py's ROLES. A
-    # super_admin's CurrentUser.roles (lr/api/auth.py) is a strict
-    # superset of an admin's ({"admin", "super_admin"} vs {"admin"}),
-    # so every existing require_role("admin") route keeps working
-    # unchanged - a super_admin satisfies it the same as an admin
-    # does, and only routes that specifically require "super_admin"
-    # (user management) are actually new gates.
+    # One of lr/core/roles.py's ROLES. The human tiers form a ladder
+    # (a super_admin holds admin's grant too); "service" is a machine
+    # role on its own branch that reaches only routes naming it.
     role: Mapped[str] = mapped_column(
         String(20), default="admin", server_default="admin"
     )

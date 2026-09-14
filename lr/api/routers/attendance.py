@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import get_current_user
+from lr.api.auth import require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.attendance import AttendanceRecordOut
 from lr.api.services import attendance_service
@@ -10,7 +10,7 @@ from lr.api.services import attendance_service
 router = APIRouter(
     prefix="/attendance",
     tags=["attendance"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin"))],
 )
 
 

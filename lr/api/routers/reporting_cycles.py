@@ -21,7 +21,7 @@ from lr.db.roster_snapshot import SnapshotLifecycleError
 router = APIRouter(
     prefix="/reporting-cycles",
     tags=["reporting-cycles"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin"))],
 )
 
 

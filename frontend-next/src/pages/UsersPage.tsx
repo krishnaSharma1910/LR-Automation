@@ -30,6 +30,14 @@ import {
 } from '@/components/ui/table'
 import { useApi } from '@/hooks/useApi'
 
+// An unrecognised role shows its raw value instead of defaulting to
+// "Admin", which would misstate what the account is allowed to do.
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: 'Super Admin',
+  admin: 'Admin',
+  service: 'Service',
+}
+
 /**
  * Super-Admin-only account management (see lr/api/routers/users.py
  * - every route here 403s for a plain admin, this page is simply
@@ -114,7 +122,7 @@ export default function UsersPage() {
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary">
-                        {user.role === 'super_admin' ? 'Super Admin' : 'Admin'}
+                        {ROLE_LABELS[user.role] ?? user.role}
                       </Badge>
                     </TableCell>
                     <TableCell>
