@@ -1,5 +1,31 @@
 # Send Engine: staging path and cutover
 
+> **Status, 2026-09-15: live.** The staging branch, database, backend
+> and seed below all exist and are verified - this is no longer only a
+> runbook. Details:
+> - Neon branch `send-engine-staging` (`br-quiet-frog-aetktgpr`),
+>   database `lr_send_engine_staging`, migrated to head (`f8c2d4e6a1b3`).
+> - Render service `lr-automation-send-engine-staging`
+>   (`srv-dakgucgae00c73bdrsd0`) -
+>   https://lr-automation-send-engine-staging.onrender.com -
+>   `SEND_ENGINE_ENABLED=true`, its own `JWT_SECRET_KEY` (not
+>   production's).
+> - Seeded from Stream B's `staging_seed.csv` (2026-09-15): 1 synthetic
+>   company ("Send Engine Scale Test" - Dataverse gave these
+>   participants no real company), 5 groups matching the 5 SCALE TEST
+>   Dataverse GUIDs, 18 participants, 18 memberships. Re-running the
+>   seed against this database is a no-op (every row already exists).
+> - Curl-verified (D9 item 3): by-external-ref returns 4/3/4/3/4 for
+>   the five real GUIDs, an unknown GUID 404s, `include_spocs` omitted
+>   422s, and every route 404d with `SEND_ENGINE_ENABLED` unset (toggled
+>   off and back on to confirm, both against the live deployment).
+> - The account is `sendengine-staging@nasscomfoundation.org`; its
+>   password lives only in this session's local scratchpad, not here.
+>
+> Steps 1-4 below are therefore already done for this staging
+> instance; keep them as the runbook for rebuilding it or building a
+> second one.
+
 How the Campaign Send Engine moves from reading Dataverse participants
 to reading them from this API without emailing real people by
 accident. Implements contract D9/D20 and clause 22; see

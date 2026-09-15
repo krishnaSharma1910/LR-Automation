@@ -388,3 +388,54 @@ Pending acceptance. Per the preamble: evidence, then stop.
   database must start empty; `SEND_ENGINE_STAGING.md` specifies how,
   and the seed tool refuses a database holding anyone not in its seed
   file.
+
+---
+
+## Response to the packet: staging built, findings from the real extract
+
+*2026-09-15, same day. Records what changed once Stream B's actual
+CSVs arrived, and one gap in the packet itself.*
+
+**Gap, not a finding.** This packet referenced D22, D23 and D27 as
+"standing." No record of receiving them exists in this stream -
+clause 23 exists precisely so a handoff doesn't do this. Nothing
+below turned out to depend on their content, so this did not block,
+but it is flagged rather than silently accepted.
+
+**Finding 1 confirmed by running the diff, not inferred.** The real
+Dataverse extract (18 rows) against live Postgres (712 active, 145
+inactive): TEST_DATA 18, POSTGRES_ONLY 712, every other category 0.
+`lr/db/dataverse_reconciliation.py` is the diff tool - read-only,
+counts and a hashed report, no reviewer UI or apply path, per Finding
+1's instruction.
+
+**Staging is built and verified**, not just documented - see the
+status note now at the top of `SEND_ENGINE_STAGING.md`. Seeded from
+`staging_seed.csv`, curl-verified for exactly 4/3/4/3/4 across the
+five real Dataverse GUIDs, an unknown GUID, a missing `include_spocs`,
+and the switch both off and back on - all against the live deployment,
+not a local test double.
+
+**One technical necessity the packet's files didn't cover:** neither
+CSV carries a company for these participants (all five of their groups
+are Custom List, none Company). `participants.company_id` is NOT
+NULL, so the seed assigns one synthetic company, "Send Engine Scale
+Test," to all 18 - not a name that exists in the real roster, and not
+a business decision, just what the schema requires.
+
+**Deploy done.** Migrations `e5b1c7d90a24` and `f8c2d4e6a1b3` applied
+to Neon production and verified there directly (constraint text, new
+tables, `source_email` column, unchanged row counts), then pushed.
+Production logs show nothing since. This closed the window where the
+already-deployed code queries the renamed column against the old
+schema, which is why migrate came immediately before push rather than
+after.
+
+**On the flagged question (production `groups` will be empty and
+nothing maps to the 25 real companies):** not built, as asked. My
+recommendation - an admin-facing "create group from company" action,
+owned by whoever administers companies today (the `admin` role, same
+as company management already is), created on demand when a company
+is first targeted rather than a bulk backfill of all 25 up front,
+since a Company-type group existing is a convenience only (D1) and an
+unused one is dead weight. Open for a different call.
