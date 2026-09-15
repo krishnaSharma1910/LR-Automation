@@ -494,3 +494,46 @@ into a visible command.
 See the "Expected state after a successful matrix run" section of
 `SEND_ENGINE_STAGING.md` for Task 3 - written once, meant to be both
 sides' pass criteria.
+
+---
+
+## D38, D40, D42, and the credential rotation
+
+*2026-09-16, same round. D27 was accepted as already-satisfied and
+split into two clauses once the imprecision it left produced an
+actual mismatch.*
+
+**D38 implemented.** `delivery_status` on `POST /send-engine/deliveries`
+is now the lowercase string `"sent"`/`"failed"`, not a Dataverse
+integer - the endpoint previously expected the integer while Stream
+B's spec was already sending the string. The distinction D27 was
+missing: `delivery_method` is genuinely sourced FROM Dataverse (an
+option-set value being relayed), so translating its integer at the
+boundary is correct and unchanged; `delivery_status` is ORIGINATED by
+the flow reporting its own send outcome, so there was never a
+Dataverse encoding to preserve in the first place. No schema change -
+the stored column was already `'sent'`/`'failed'` text; only the
+wire contract was wrong.
+
+**D40 implemented.** Both recipient routes (`/groups/{id}/participants`
+and `/groups/by-external-ref/{ref}/participants`) now return 409 when
+the resolved list is empty - a group with no members, and a group
+whose only members are filtered out by `include_spocs=false`, both
+count. The guard is on the response the caller would actually
+receive, not just "does the group have zero members at all": a group
+of three SPOCs with `include_spocs=false` is the same silent-no-op
+risk as a genuinely empty group, and is tested as its own case.
+
+**D42 - no action needed.** `session_type` stays nullable, as already
+built.
+
+**Credential rotation - specified, not executed.** `CREDENTIAL_ROTATION.md`
+has the exact grants for a new `lr_app` role (ownership transfer, so
+Alembic's DDL keeps working) and the expand/contract sequence. Per
+the round's instruction, every step runs in the Neon and Render
+consoles, by Krishna; nothing here touched either console for this,
+and no rotated value passed through this session. The AI stream's
+verification afterward is scoped to what needs no database
+credential: `/health`, a forged-login probe that exercises a real
+query without needing a valid account, and the Neon MCP connector
+(which authenticates via its own API token, not the database role).

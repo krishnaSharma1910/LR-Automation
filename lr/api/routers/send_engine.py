@@ -24,6 +24,10 @@ Purpose:
       reaches nothing.
     - Every read logs how many recipients it resolved, which is
       what a production dry-run is read from.
+    - A group that resolves to zero recipients (no members, or every
+      member filtered out by include_spocs) is a 409, not an empty
+      200 (contract D40) - the mirror image of D9: a silent no-op is
+      as dangerous as a silent over-send.
 
     See SEND_ENGINE_STAGING.md for the staging path these guard.
 
@@ -89,7 +93,13 @@ INCLUDE_SPOCS = Query(
 
 
 def _recipients(db: Session, group, include_spocs: bool, user: CurrentUser):
-    return send_engine_service.list_recipients(db, group, include_spocs, user.email)
+    """Shared by both recipient routes, so the D40 empty-list guard
+    (contract D40) applies to both without duplicating the try/except."""
+
+    try:
+        return send_engine_service.list_recipients(db, group, include_spocs, user.email)
+    except send_engine_service.EmptyRecipientListError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.get("/groups/{group_id}/participants", response_model=list[RecipientOut])

@@ -1087,6 +1087,18 @@ export interface components {
          *     Every field is required as a key, even where null is allowed,
          *     and unknown keys are refused: a misnamed field in the flow then
          *     fails on staging instead of silently storing null.
+         *
+         *     delivery_status is the lowercase string "sent"/"failed" (contract
+         *     D38), not a Dataverse option-set integer like delivery_method on
+         *     the session. The distinction matters: delivery_method is relayed
+         *     FROM Dataverse, so translating its integer at the boundary is the
+         *     right treatment (see SessionCreateRequest). delivery_status is
+         *     ORIGINATED by the flow itself, reporting the outcome of its own
+         *     Graph/Outlook send - there is no Dataverse option-set encoding
+         *     being relayed, so there is nothing to translate. Stored exactly
+         *     as sent, in the same column that already only ever held "sent" or
+         *     "failed" (this was previously an integer here despite the stored
+         *     value always being the translated string - see D38).
          */
         DeliveryLogRequest: {
             /** Campaign External Ref */
@@ -1098,7 +1110,7 @@ export interface components {
             /** Sent At */
             sent_at: string | null;
             /** Delivery Status */
-            delivery_status: number;
+            delivery_status: string;
             /** Error Detail */
             error_detail: string | null;
         };

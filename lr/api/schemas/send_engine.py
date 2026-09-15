@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from lr.core.option_sets import DELIVERY_METHODS, DELIVERY_STATUS_FROM_DATAVERSE
+from lr.core.option_sets import DELIVERY_METHODS, DELIVERY_STATUSES
 
 GUID_PATTERN = (
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -105,6 +105,18 @@ class DeliveryLogRequest(BaseModel):
     Every field is required as a key, even where null is allowed,
     and unknown keys are refused: a misnamed field in the flow then
     fails on staging instead of silently storing null.
+
+    delivery_status is the lowercase string "sent"/"failed" (contract
+    D38), not a Dataverse option-set integer like delivery_method on
+    the session. The distinction matters: delivery_method is relayed
+    FROM Dataverse, so translating its integer at the boundary is the
+    right treatment (see SessionCreateRequest). delivery_status is
+    ORIGINATED by the flow itself, reporting the outcome of its own
+    Graph/Outlook send - there is no Dataverse option-set encoding
+    being relayed, so there is nothing to translate. Stored exactly
+    as sent, in the same column that already only ever held "sent" or
+    "failed" (this was previously an integer here despite the stored
+    value always being the translated string - see D38).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -113,17 +125,18 @@ class DeliveryLogRequest(BaseModel):
     participant_id: int
     recipient_name: str | None = Field(max_length=255)
     sent_at: datetime | None
-    delivery_status: int
+    delivery_status: str
     error_detail: str | None
 
     @field_validator("delivery_status")
     @classmethod
-    def _known_delivery_status(cls, value: int) -> int:
-        if value not in DELIVERY_STATUS_FROM_DATAVERSE:
-            raise ValueError(
-                f"must be one of {sorted(DELIVERY_STATUS_FROM_DATAVERSE)}"
-            )
-        return value
+    def _known_delivery_status(cls, value: str) -> str:
+        # Normalized defensively, same as an email address elsewhere
+        # in this codebase - Stream B's spec already sends lowercase.
+        normalized = value.strip().lower()
+        if normalized not in DELIVERY_STATUSES:
+            raise ValueError(f"must be one of {sorted(DELIVERY_STATUSES)}")
+        return normalized
 
     @field_validator("sent_at")
     @classmethod

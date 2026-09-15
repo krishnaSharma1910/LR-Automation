@@ -58,6 +58,8 @@ GROUP_PREFIX = "Pytest SE "
 
 COMPANY_GROUP_REF = "0e5a3f4c-7b1d-4c2e-9f80-aa11bb22cc33"
 RETIRED_GROUP_REF = "5b9d0e2a-1c3f-4a6b-8d7e-ff00ee11dd22"
+EMPTY_GROUP_REF = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+SPOC_ONLY_GROUP_REF = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 UNKNOWN_REF = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
 
 CAMPAIGN_REFS = [
@@ -152,13 +154,23 @@ def world():
             name=f"{GROUP_PREFIX}Retired", type=100000002, active=False,
             external_system="dataverse", external_ref=RETIRED_GROUP_REF,
         )
-        session.add_all([company_group, cohort, retired])
+        empty = Group(
+            name=f"{GROUP_PREFIX}Empty", type=100000002,
+            external_system="dataverse", external_ref=EMPTY_GROUP_REF,
+        )
+        spoc_only = Group(
+            name=f"{GROUP_PREFIX}SpocOnly", type=100000000,
+            external_system="dataverse", external_ref=SPOC_ONLY_GROUP_REF,
+        )
+        session.add_all([company_group, cohort, retired, empty, spoc_only])
         session.flush()
 
         memberships = {
             company_group: [regular, spoc, inactive],
             cohort: [regular, cohort_only],
             retired: [regular],
+            # empty gets no entry at all - zero members is the point.
+            spoc_only: [spoc],
         }
         for group, members in memberships.items():
             for member in members:
@@ -172,6 +184,8 @@ def world():
             "regular": regular.id, "spoc": spoc.id, "inactive": inactive.id,
             "cohort_only": cohort_only.id, "company_group": company_group.id,
             "cohort": cohort.id, "retired": retired.id,
+            "empty": empty.id, "spoc_only": spoc_only.id,
+            "company_id": company.id,
             "regular_email": regular.email,
         }
         session.close()
@@ -270,6 +284,63 @@ def test_external_ref_resolves_the_same_group_in_any_case(world):
 
 def test_a_non_guid_external_ref_is_rejected(world):
     assert _get(world, "/send-engine/groups/by-external-ref/5/participants?include_spocs=true").status_code == 422
+
+
+# ---------------------------------------------------------
+# Empty recipient list is refused, not returned (D40)
+# ---------------------------------------------------------
+
+def test_a_group_with_no_members_is_409_by_id(world):
+    group_id = world["ids"]["empty"]
+    response = _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true")
+    assert response.status_code == 409
+
+
+def test_a_group_with_no_members_is_409_by_external_ref(world):
+    response = _get(world, f"/send-engine/groups/by-external-ref/{EMPTY_GROUP_REF}/participants?include_spocs=true")
+    assert response.status_code == 409
+
+
+def test_a_group_of_only_spocs_is_409_when_spocs_are_excluded(world):
+    """The case a literal 'zero active members' reading would miss:
+    the group has an active member, but include_spocs=false filters
+    every one of them out. The response the flow would actually
+    receive is still empty, so this must 409 too."""
+
+    group_id = world["ids"]["spoc_only"]
+    assert _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=false").status_code == 409
+
+
+def test_the_same_group_of_only_spocs_succeeds_when_spocs_are_included(world):
+    """Confirms the 409 above is genuinely about the filtered result,
+    not the group itself - the same group, same membership, only the
+    query parameter differs."""
+
+    group_id = world["ids"]["spoc_only"]
+    response = _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true")
+    assert _ids(response) == {world["ids"]["spoc"]}
+
+
+def test_an_inactive_only_group_is_409(world):
+    """A group whose only member has since been deactivated - the
+    same silent-no-op risk as having no members at all."""
+
+    session = get_session()
+    solo_inactive = Participant(
+        company_id=world["ids"]["company_id"], name="Pytest SE solo inactive",
+        email=f"{EMAIL_PREFIX}soloinactive@example-test.com", is_active=False,
+    )
+    session.add(solo_inactive)
+    session.flush()
+    lonely = Group(name=f"{GROUP_PREFIX}Lonely", type=100000002)
+    session.add(lonely)
+    session.flush()
+    session.add(GroupMember(group_id=lonely.id, participant_id=solo_inactive.id, added_by="pytest"))
+    session.commit()
+    group_id = lonely.id
+    session.close()
+
+    assert _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true").status_code == 409
 
 
 # ---------------------------------------------------------
@@ -404,7 +475,7 @@ def _delivery(world, campaign: int, **overrides) -> dict:
         "participant_id": world["ids"]["regular"],
         "recipient_name": "Pytest SE regular",
         "sent_at": "2026-09-20T05:00:00Z",
-        "delivery_status": 100000000,
+        "delivery_status": "sent",
         "error_detail": None,
     }
     body.update(overrides)
@@ -480,18 +551,30 @@ def test_a_repeat_report_counts_the_attempt_and_never_undelivers(world):
     assert _post(world, _delivery(world, 0)).status_code == 201
 
     failed = _post(world, _delivery(
-        world, 0, delivery_status=100000001, sent_at=None, error_detail="mailbox full",
+        world, 0, delivery_status="failed", sent_at=None, error_detail="mailbox full",
     ))
     assert failed.status_code == 200, failed.text
     assert failed.json()["attempt_count"] == 2
     assert failed.json()["delivery_status"] == "sent"
 
 
+def test_delivery_status_is_normalized_to_lowercase(world):
+    """Stream B's spec sends lowercase already; this is defensive,
+    not load-bearing - same normalization style as an email address
+    elsewhere in this codebase."""
+
+    response = _post(world, _delivery(
+        world, 4, participant_id=world["ids"]["inactive"], delivery_status="SENT",
+    ))
+    assert response.status_code == 201, response.text
+    assert response.json()["delivery_status"] == "sent"
+
+
 def test_a_failure_then_a_success_records_the_success(world):
     # Same campaign as the tests above, a participant none of them
     # touch - one row, no interference with their assertions.
     body = _delivery(world, 0, participant_id=world["ids"]["cohort_only"])
-    _post(world, {**body, "delivery_status": 100000001, "sent_at": None, "error_detail": "x" * 5000})
+    _post(world, {**body, "delivery_status": "failed", "sent_at": None, "error_detail": "x" * 5000})
     retried = _post(world, body)
     assert retried.json()["delivery_status"] == "sent"
     assert retried.json()["attempt_count"] == 2
@@ -504,7 +587,9 @@ def test_an_unknown_participant_is_a_404(world):
 @pytest.mark.parametrize("overrides", [
     {"session_type": 100000000},
     {"subject": "should not be accepted here"},
-    {"delivery_status": 100000003},
+    {"delivery_status": "invalid_status"},
+    # The pre-D38 shape - a Dataverse integer is no longer accepted here.
+    {"delivery_status": 100000000},
     {"campaign_external_ref": "not-a-guid"},
     {"unexpected_field": "x"},
 ])

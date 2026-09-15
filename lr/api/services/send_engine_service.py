@@ -34,10 +34,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lr.core.logger import Logger
-from lr.core.option_sets import (
-    DELIVERY_STATUS_FROM_DATAVERSE,
-    EXTERNAL_SYSTEM_DATAVERSE,
-)
+from lr.core.option_sets import EXTERNAL_SYSTEM_DATAVERSE
 from lr.db.models import (
     Group,
     GroupMember,
@@ -55,6 +52,21 @@ class GroupNotFoundError(Exception):
 
 
 class ParticipantNotFoundError(Exception):
+    pass
+
+
+class EmptyRecipientListError(Exception):
+    """
+    The group resolves and is active, but the recipient list the
+    caller would receive is empty (contract D40). Raised instead of
+    returning `[]`: an empty array makes the flow's "for each
+    participant" loop iterate zero times and report SUCCEEDED with
+    nobody contacted and nothing logged as failed - a silent no-op,
+    the mirror image of the silent over-send D9 already guards
+    against. Checked after the include_spocs filter, not before: a
+    group of three SPOCs with include_spocs=false is exactly this
+    failure mode too, not just a group with no members at all.
+    """
     pass
 
 
@@ -110,12 +122,21 @@ def list_recipients(
     recipients = [row._asdict() for row in db.execute(query)]
 
     # The line a production dry-run is read from: it is what shows
-    # "resolved 712" before anything has been sent.
+    # "resolved 712" before anything has been sent - kept even when
+    # the count is zero, so the 409 below is still traceable to a
+    # specific group and caller in the logs.
     Logger.info(
         f"send-engine: group {group.id} ({group.name!r}, "
         f"ref={group.external_ref}) resolved {len(recipients)} "
         f"recipient(s), include_spocs={include_spocs}, caller={caller}"
     )
+
+    if not recipients:
+        raise EmptyRecipientListError(
+            f"Group {group.id} ({group.name!r}) has zero recipients with "
+            f"include_spocs={include_spocs} - refusing to report success "
+            "with nobody to contact"
+        )
 
     return recipients
 
@@ -234,7 +255,10 @@ def record_delivery(db: Session, payload) -> tuple[dict, bool]:
     session_row = _fallback_session_stub(db, payload.campaign_external_ref.lower())
     db.flush()
 
-    status = DELIVERY_STATUS_FROM_DATAVERSE[payload.delivery_status]
+    # Already the stored string, validated at the schema boundary
+    # (contract D38) - the flow originates this value itself, so
+    # there is no Dataverse integer to translate here.
+    status = payload.delivery_status
     error_detail = (
         payload.error_detail[:ERROR_DETAIL_MAX_LENGTH]
         if payload.error_detail is not None
