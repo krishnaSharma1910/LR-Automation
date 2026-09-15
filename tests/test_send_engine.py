@@ -9,7 +9,7 @@ Purpose:
     The send engine's endpoints (lr/api/routers/send_engine.py)
     against a real database, with throwaway rows removed
     afterwards. Covers the recipient contract, the D9 safety
-    guarantees, and the D17 delivery-log upsert.
+    guarantees, and the D22/D23 session/delivery split.
 
 Usage:
     pytest tests/test_send_engine.py -v
@@ -67,6 +67,7 @@ CAMPAIGN_REFS = [
 EXPECTED_OPERATIONS = {
     ("GET", "/send-engine/groups/{group_id}/participants"),
     ("GET", "/send-engine/groups/by-external-ref/{external_ref}/participants"),
+    ("POST", "/send-engine/sessions"),
     ("POST", "/send-engine/deliveries"),
 }
 
@@ -299,6 +300,10 @@ def test_the_routes_do_not_exist_while_the_switch_is_off(world, monkeypatch):
     assert _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true").status_code == 404
     assert _get(world, f"/send-engine/groups/by-external-ref/{COMPANY_GROUP_REF}/participants?include_spocs=true").status_code == 404
     assert client.post(
+        "/send-engine/sessions", json=_session_body(0),
+        headers=_auth(world["tokens"]["send_engine"]),
+    ).status_code == 404
+    assert client.post(
         "/send-engine/deliveries", json=_delivery(world, 0),
         headers=_auth(world["tokens"]["send_engine"]),
     ).status_code == 404
@@ -317,18 +322,85 @@ def test_staff_accounts_cannot_read_recipients(world):
 
 
 # ---------------------------------------------------------
-# Delivery log (D17)
+# Session (D23)
 # ---------------------------------------------------------
 
-def _delivery(world, campaign: int, **overrides) -> dict:
+def _session_body(campaign: int, **overrides) -> dict:
     body = {
         "campaign_external_ref": CAMPAIGN_REFS[campaign],
         "subject": "Pytest invitation",
         "webinar_title": "Pytest webinar",
         "start_time_utc": "2026-10-01T09:30:00Z",
         "end_time_utc": "2026-10-01T10:30:00Z",
-        "session_type": 100000000,
         "delivery_method": 100000000,
+    }
+    body.update(overrides)
+    return body
+
+
+def _post_session(world, body):
+    return client.post(
+        "/send-engine/sessions", json=body,
+        headers=_auth(world["tokens"]["send_engine"]),
+    )
+
+
+def test_session_type_is_not_accepted_anywhere(world):
+    """D22: Dataverse omits new_sessiontype entirely; nothing here
+    should ask for it, on either endpoint."""
+
+    assert _post_session(world, _session_body(0, session_type=100000000)).status_code == 422
+
+
+def test_posting_a_session_creates_it_with_no_session_type(world):
+
+    response = _post_session(world, _session_body(1))
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["external_ref"] == CAMPAIGN_REFS[1]
+    assert body["lifecycle_status"] == "scheduled"
+
+    session = get_session()
+    try:
+        row = session.get(ScheduledSession, body["session_id"])
+        assert row.external_system == "dataverse"
+        assert row.session_type is None
+        assert row.timezone == "Asia/Kolkata"
+        # start/end are raw trigger UTC, not a converted value - the
+        # same instant regardless of what zone the connection reports.
+        assert row.starts_at == datetime(2026, 10, 1, 9, 30, tzinfo=timezone.utc)
+    finally:
+        session.close()
+
+
+def test_reposting_a_session_updates_it_not_duplicates_it(world):
+
+    first = _post_session(world, _session_body(1)).json()
+    second = _post_session(world, _session_body(1, subject="Pytest invitation, edited"))
+    assert second.status_code == 200, second.text
+    assert second.json()["session_id"] == first["session_id"]
+
+    session = get_session()
+    try:
+        row = session.get(ScheduledSession, first["session_id"])
+        assert row.subject == "Pytest invitation, edited"
+    finally:
+        session.close()
+
+
+def test_start_and_end_are_required_on_the_session_post(world):
+    body = _session_body(0)
+    del body["start_time_utc"]
+    assert _post_session(world, body).status_code == 422
+
+
+# ---------------------------------------------------------
+# Delivery log (D17, narrowed by D23)
+# ---------------------------------------------------------
+
+def _delivery(world, campaign: int, **overrides) -> dict:
+    body = {
+        "campaign_external_ref": CAMPAIGN_REFS[campaign],
         "participant_id": world["ids"]["regular"],
         "recipient_name": "Pytest SE regular",
         "sent_at": "2026-09-20T05:00:00Z",
@@ -346,9 +418,10 @@ def _post(world, body):
     )
 
 
-def test_first_delivery_creates_the_session_from_the_campaign(world):
+def test_a_delivery_with_no_prior_session_post_creates_a_bare_stub(world):
+    """D23's fallback: session detail-less, not rejected."""
 
-    response = _post(world, _delivery(world, 1))
+    response = _post(world, _delivery(world, 2))
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["delivery_status"] == "sent"
@@ -358,11 +431,14 @@ def test_first_delivery_creates_the_session_from_the_campaign(world):
     try:
         row = session.get(ScheduledSession, body["session_id"])
         assert row.external_system == "dataverse"
-        assert row.external_ref == CAMPAIGN_REFS[1]
+        assert row.external_ref == CAMPAIGN_REFS[2]
+        assert row.subject is None
+        assert row.webinar_title is None
+        assert row.session_type is None
+        assert row.delivery_method is None
+        assert row.starts_at is None
+        assert row.ends_at is None
         assert row.lifecycle_status == "scheduled"
-        assert row.timezone == "Asia/Kolkata"
-        # The same instant, whatever zone the connection reports it in.
-        assert row.starts_at == datetime(2026, 10, 1, 9, 30, tzinfo=timezone.utc)
 
         recipient = session.get(SessionRecipient, body["recipient_id"])
         assert recipient.recipient_email == world["ids"]["regular_email"]
@@ -370,28 +446,53 @@ def test_first_delivery_creates_the_session_from_the_campaign(world):
         session.close()
 
 
+def test_a_late_session_post_fills_in_a_stub_created_by_a_delivery(world):
+    """The out-of-order case D23 exists to make safe: a delivery that
+    beat its session POST doesn't leave a permanently bare row."""
+
+    delivery_response = _post(world, _delivery(world, 3))
+    session_id = delivery_response.json()["session_id"]
+
+    session_response = _post_session(world, _session_body(3))
+    assert session_response.status_code == 200, session_response.text
+    assert session_response.json()["session_id"] == session_id
+
+    session = get_session()
+    try:
+        row = session.get(ScheduledSession, session_id)
+        assert row.subject == "Pytest invitation"
+        assert row.starts_at == datetime(2026, 10, 1, 9, 30, tzinfo=timezone.utc)
+    finally:
+        session.close()
+
+
 def test_further_recipients_join_the_same_session(world):
     ids = world["ids"]
-    first = _post(world, _delivery(world, 2)).json()
-    second = _post(world, _delivery(world, 2, participant_id=ids["spoc"])).json()
+    _post_session(world, _session_body(4))
+    first = _post(world, _delivery(world, 4)).json()
+    second = _post(world, _delivery(world, 4, participant_id=ids["spoc"])).json()
     assert first["session_id"] == second["session_id"]
     assert first["recipient_id"] != second["recipient_id"]
 
 
 def test_a_repeat_report_counts_the_attempt_and_never_undelivers(world):
 
-    assert _post(world, _delivery(world, 3)).status_code == 201
+    assert _post(world, _delivery(world, 0)).status_code == 201
 
     failed = _post(world, _delivery(
-        world, 3, delivery_status=100000001, sent_at=None, error_detail="mailbox full",
+        world, 0, delivery_status=100000001, sent_at=None, error_detail="mailbox full",
     ))
     assert failed.status_code == 200, failed.text
-    assert failed.json() == {**failed.json(), "attempt_count": 2, "delivery_status": "sent"}
+    assert failed.json()["attempt_count"] == 2
+    assert failed.json()["delivery_status"] == "sent"
 
 
 def test_a_failure_then_a_success_records_the_success(world):
-    _post(world, _delivery(world, 4, delivery_status=100000001, sent_at=None, error_detail="x" * 5000))
-    retried = _post(world, _delivery(world, 4))
+    # Same campaign as the tests above, a participant none of them
+    # touch - one row, no interference with their assertions.
+    body = _delivery(world, 0, participant_id=world["ids"]["cohort_only"])
+    _post(world, {**body, "delivery_status": 100000001, "sent_at": None, "error_detail": "x" * 5000})
+    retried = _post(world, body)
     assert retried.json()["delivery_status"] == "sent"
     assert retried.json()["attempt_count"] == 2
 
@@ -401,8 +502,8 @@ def test_an_unknown_participant_is_a_404(world):
 
 
 @pytest.mark.parametrize("overrides", [
-    {"session_type": 5},
-    {"delivery_method": 100000009},
+    {"session_type": 100000000},
+    {"subject": "should not be accepted here"},
     {"delivery_status": 100000003},
     {"campaign_external_ref": "not-a-guid"},
     {"unexpected_field": "x"},

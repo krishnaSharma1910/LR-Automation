@@ -73,6 +73,7 @@ SEND_ENGINE_ALLOWED = {
     ("POST", "/auth/logout"),
     ("GET", "/send-engine/groups/{group_id}/participants"),
     ("GET", "/send-engine/groups/by-external-ref/{external_ref}/participants"),
+    ("POST", "/send-engine/sessions"),
     ("POST", "/send-engine/deliveries"),
 }
 

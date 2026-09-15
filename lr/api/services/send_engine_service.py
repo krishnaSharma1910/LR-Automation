@@ -129,20 +129,29 @@ def _session_by_ref(db: Session, external_ref: str) -> ScheduledSession | None:
     ).scalar_one_or_none()
 
 
-def _upsert_session(db: Session, payload) -> ScheduledSession:
+def create_or_update_session(db: Session, payload) -> tuple[ScheduledSession, bool]:
+    """
+    The D23 session endpoint's upsert. Returns (session, created).
+
+    A repeat POST for the same campaign_external_ref (the Campaign
+    was edited in Dataverse, or the flow retried) overwrites every
+    field here with the latest values - this call is the only source
+    of truth for them, unlike a delivery, which only ever touches its
+    own recipient row.
+    """
 
     external_ref = payload.campaign_external_ref.lower()
 
     fields = {
         "subject": payload.subject,
         "webinar_title": payload.webinar_title,
-        "session_type": payload.session_type,
         "delivery_method": payload.delivery_method,
         "starts_at": payload.start_time_utc,
         "ends_at": payload.end_time_utc,
     }
 
     session_row = _session_by_ref(db, external_ref)
+    created = False
 
     if session_row is None:
         try:
@@ -153,17 +162,48 @@ def _upsert_session(db: Session, payload) -> ScheduledSession:
                     **fields,
                 )
                 db.add(session_row)
-            return session_row
+            created = True
         except IntegrityError:
             # A parallel report for the same Campaign created it first.
             session_row = _session_by_ref(db, external_ref)
 
-    # The Campaign may have been edited in Dataverse since the first
-    # report; the latest report is the truth about it.
-    for name, value in fields.items():
-        setattr(session_row, name, value)
+    if not created:
+        for name, value in fields.items():
+            setattr(session_row, name, value)
 
-    return session_row
+    db.commit()
+    db.refresh(session_row)
+
+    return session_row, created
+
+
+def _fallback_session_stub(db: Session, external_ref: str) -> ScheduledSession:
+    """
+    D23's safety net: a delivery for a campaign_external_ref with no
+    prior /sessions call. Sets only what a delivery actually knows -
+    external_ref - and leaves subject/webinar_title/times/
+    delivery_method null. A later /sessions POST for the same ref
+    fills the stub in via create_or_update_session() above; nothing
+    here invents placeholder values for columns it has no data for.
+    """
+
+    session_row = _session_by_ref(db, external_ref)
+
+    if session_row is not None:
+        return session_row
+
+    try:
+        with db.begin_nested():
+            session_row = ScheduledSession(
+                external_system=EXTERNAL_SYSTEM_DATAVERSE,
+                external_ref=external_ref,
+            )
+            db.add(session_row)
+        return session_row
+    except IntegrityError:
+        # A parallel delivery (or a /sessions call) for the same
+        # campaign created it first.
+        return _session_by_ref(db, external_ref)
 
 
 def _recipient(db: Session, session_id: int, participant_id: int):
@@ -191,7 +231,7 @@ def record_delivery(db: Session, payload) -> tuple[dict, bool]:
             f"No participant with id {payload.participant_id}"
         )
 
-    session_row = _upsert_session(db, payload)
+    session_row = _fallback_session_stub(db, payload.campaign_external_ref.lower())
     db.flush()
 
     status = DELIVERY_STATUS_FROM_DATAVERSE[payload.delivery_status]

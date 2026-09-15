@@ -2,11 +2,7 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from lr.core.option_sets import (
-    DELIVERY_METHODS,
-    DELIVERY_STATUS_FROM_DATAVERSE,
-    SESSION_TYPES,
-)
+from lr.core.option_sets import DELIVERY_METHODS, DELIVERY_STATUS_FROM_DATAVERSE
 
 GUID_PATTERN = (
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -29,7 +25,9 @@ class RecipientOut(BaseModel):
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
-    """A naive value is taken as UTC - the field names say so."""
+    """A naive value is taken as UTC - the field names say so, and
+    contract D23 confirms the flow sends the raw trigger UTC value,
+    not a convertTimeZone() output."""
 
     if value is None:
         return None
@@ -40,18 +38,25 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
-class DeliveryLogRequest(BaseModel):
+class SessionCreateRequest(BaseModel):
     """
-    One recipient's delivery, reported by the send engine for a
-    Dataverse Campaign (contract D17). The session is found or
-    created by campaign_external_ref, so a Campaign with no Postgres
-    row yet still lands in scheduled_sessions.
+    One Campaign's session detail (contract D23). Split out of what
+    was originally a single, wider delivery payload: that payload
+    fires once per participant inside the flow's inner loop, so
+    carrying session detail on it meant 712 identical copies and 712
+    session upserts for one campaign. This is posted once per
+    Campaign instead.
 
-    Every field is required as a key, even where null is allowed,
-    and unknown keys are refused: a misnamed field in the flow then
-    fails on staging instead of silently storing null.
+    It is also why the split matters beyond load: if this call
+    fails, nothing has been sent yet - a bad subject or a malformed
+    time surfaces before any mail exists, not after the first
+    participant already has it in their inbox.
 
-    Option-set fields take the Dataverse integers verbatim.
+    No session_type field (contract D22): Dataverse's Campaign
+    trigger omits new_sessiontype from the body entirely when it is
+    null rather than sending a real value, and nothing in Postgres
+    reads it yet. Do not add it back to plug that gap - see
+    ScheduledSession's docstring in lr/db/models.py.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -61,20 +66,7 @@ class DeliveryLogRequest(BaseModel):
     webinar_title: str | None = Field(max_length=500)
     start_time_utc: datetime
     end_time_utc: datetime
-    session_type: int
     delivery_method: int | None
-    participant_id: int
-    recipient_name: str | None = Field(max_length=255)
-    sent_at: datetime | None
-    delivery_status: int
-    error_detail: str | None
-
-    @field_validator("session_type")
-    @classmethod
-    def _known_session_type(cls, value: int) -> int:
-        if value not in SESSION_TYPES:
-            raise ValueError(f"must be one of {sorted(SESSION_TYPES)}")
-        return value
 
     @field_validator("delivery_method")
     @classmethod
@@ -82,6 +74,47 @@ class DeliveryLogRequest(BaseModel):
         if value is not None and value not in DELIVERY_METHODS:
             raise ValueError(f"must be one of {sorted(DELIVERY_METHODS)}")
         return value
+
+    @field_validator("start_time_utc", "end_time_utc")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        return _as_utc(value)
+
+
+class SessionCreateOut(BaseModel):
+    session_id: int
+    external_ref: str
+    lifecycle_status: str
+
+
+class DeliveryLogRequest(BaseModel):
+    """
+    One recipient's delivery for a Campaign already posted to
+    POST /send-engine/sessions (contract D23). Deliberately narrow:
+    no subject, webinar_title, times, delivery_method or
+    session_type - those belong to the session, posted once, not
+    replayed on every one of a campaign's recipients.
+
+    If the session POST was somehow missed, the session is found or
+    created by campaign_external_ref as a bare fallback stub (only
+    external_ref set) rather than rejecting the delivery outright -
+    a later /sessions call for the same ref fills the stub in. This
+    is a safety net, not the intended order: the flow should always
+    post the session first.
+
+    Every field is required as a key, even where null is allowed,
+    and unknown keys are refused: a misnamed field in the flow then
+    fails on staging instead of silently storing null.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    campaign_external_ref: str = Field(pattern=GUID_PATTERN)
+    participant_id: int
+    recipient_name: str | None = Field(max_length=255)
+    sent_at: datetime | None
+    delivery_status: int
+    error_detail: str | None
 
     @field_validator("delivery_status")
     @classmethod
@@ -92,7 +125,7 @@ class DeliveryLogRequest(BaseModel):
             )
         return value
 
-    @field_validator("start_time_utc", "end_time_utc", "sent_at")
+    @field_validator("sent_at")
     @classmethod
     def _utc(cls, value: datetime | None) -> datetime | None:
         return _as_utc(value)

@@ -917,9 +917,22 @@ class ScheduledSession(Base):
     Campaign is always an invitation to exactly one time-bound
     session (Stream B, Q10).
 
-    During the transition these rows are created by the send
-    engine's delivery log, upserted by external_ref (contract D17),
-    so cutover inherits real history in this shape.
+    During the transition these rows are created by
+    POST /send-engine/sessions, upserted by external_ref (contract
+    D17), so cutover inherits real history in this shape. A row can
+    also come from POST /send-engine/deliveries's fallback when a
+    session POST was missed (contract D23) - that path supplies only
+    external_ref, so every other column has to tolerate being null
+    until a real /sessions call fills them in.
+
+    session_type is nullable and never written by either endpoint
+    (contract D22): Stream B confirmed Dataverse's trigger omits
+    new_sessiontype entirely (OData drops null fields) rather than
+    sending a real value, and nothing downstream reads this column
+    yet - the Group Type <-> SessionType rule it exists for is
+    deferred. The column and its option-set CHECK stay, as the
+    documented target shape for whenever that rule is built; nothing
+    here should add a fetch for it in the meantime.
 
     Deliberately absent until something writes them: an invitation
     send status (the transition rows have none that would be true -
@@ -949,13 +962,18 @@ class ScheduledSession(Base):
     subject: Mapped[str | None] = mapped_column(String(500), nullable=True)
     webinar_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
-    session_type: Mapped[int] = mapped_column(Integer)
+    # Nullable per D22 - see class docstring. A CHECK still applies
+    # once a value IS written: Postgres CHECK passes automatically on
+    # NULL, so relaxing NOT NULL needed no change to the constraint.
+    session_type: Mapped[int | None] = mapped_column(Integer, nullable=True)
     delivery_method: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Stored in UTC. IST is applied when an invitation is rendered,
-    # never in the stored value.
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # never in the stored value. Nullable because the D23 fallback
+    # row (created from a delivery with no prior /sessions call)
+    # doesn't have these yet - a real /sessions POST fills them in.
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     timezone: Mapped[str] = mapped_column(
         String(64), default="Asia/Kolkata", server_default="Asia/Kolkata"
     )

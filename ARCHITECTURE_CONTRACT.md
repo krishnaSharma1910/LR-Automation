@@ -439,3 +439,58 @@ as company management already is), created on demand when a company
 is first targeted rather than a bulk backfill of all 25 up front,
 since a Company-type group existing is a convenience only (D1) and an
 unused one is dead weight. Open for a different call.
+
+---
+
+## D22/D23/D27 - the session/delivery split
+
+*2026-09-16. This round's handoff named the clause 23 violation from
+its own opening line and corrected it in the same message - full
+text included, nothing left to infer.*
+
+**D22 implemented.** `session_type` is no longer requested, accepted,
+or required anywhere in the send-engine path. `scheduled_sessions.session_type`
+is now nullable (migration `a3c6e9f2b7d5`) rather than removed - the
+column and its CHECK stay as the documented target shape for the
+deferred Group Type <-> SessionType rule, simply unpopulated by
+anything today.
+
+**D23 implemented.** `POST /send-engine/sessions` is new: posted once
+per Campaign, carrying `campaign_external_ref, subject, webinar_title,
+start_time_utc, end_time_utc, delivery_method`. `POST
+/send-engine/deliveries` is narrowed to `campaign_external_ref,
+participant_id, recipient_name, sent_at, delivery_status,
+error_detail` - no session detail on it at all. The find-or-create
+fallback stays in `/deliveries`, but it can now only create a bare
+stub (external_ref alone); a later `/sessions` call for the same ref
+fills the stub in rather than creating a second row.
+`scheduled_sessions.starts_at`/`ends_at` are nullable for the same
+reason as `session_type` (same migration) - the fallback stub has no
+value to put there.
+
+**D27 - flagged, not changed.** The current schema already does what
+D27 describes in substance: the Dataverse integer is translated to
+`'sent'`/`'failed'` at the API boundary and only the string is ever
+stored (`String(20)` + CHECK) - the integer never reaches the
+database. That is the project's established pattern for every ported
+option set (see clause 17's own commentary: "Stored as text with a
+CHECK; the integers are kept only as a documented mapping"), so no
+change was made. If "native enum" meant a literal Postgres `CREATE
+TYPE ... AS ENUM`, that is a real departure from that pattern and a
+schema change touching a live table on two databases - not a small
+rework of an existing endpoint, which is what the task described. Say
+so if a literal SQL enum type is actually wanted and it'll be built as
+its own piece of work.
+
+**Staging re-verified against the live deployment**, not just
+locally: `session_type` refused wherever it's still sent, a session
+posted then a delivery for a real staging participant landing on that
+same session row. The account's password was rotated first - its
+previous value had already appeared in this session's own tool-call
+history, which is exactly the exposure clause 23's spirit (and this
+round's explicit instruction) rules out; the new one was never typed
+into a visible command.
+
+See the "Expected state after a successful matrix run" section of
+`SEND_ENGINE_STAGING.md` for Task 3 - written once, meant to be both
+sides' pass criteria.

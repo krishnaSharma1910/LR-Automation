@@ -761,6 +761,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/send-engine/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Session
+         * @description Posted once per Campaign, before its recipients (contract D23) -
+         *     not once per recipient. Failing here means nothing has been sent
+         *     yet, which is the point of the split: a bad subject or a
+         *     malformed time is caught before any participant has mail in
+         *     their inbox, not after.
+         *
+         *     201 for a new session, 200 for a repeat post (the Campaign was
+         *     edited in Dataverse, or the flow retried) that updated an
+         *     existing one - both are correct outcomes, never a 409.
+         */
+        post: operations["create_session_send_engine_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/send-engine/deliveries": {
         parameters: {
             query?: never;
@@ -1043,38 +1071,26 @@ export interface components {
         };
         /**
          * DeliveryLogRequest
-         * @description One recipient's delivery, reported by the send engine for a
-         *     Dataverse Campaign (contract D17). The session is found or
-         *     created by campaign_external_ref, so a Campaign with no Postgres
-         *     row yet still lands in scheduled_sessions.
+         * @description One recipient's delivery for a Campaign already posted to
+         *     POST /send-engine/sessions (contract D23). Deliberately narrow:
+         *     no subject, webinar_title, times, delivery_method or
+         *     session_type - those belong to the session, posted once, not
+         *     replayed on every one of a campaign's recipients.
+         *
+         *     If the session POST was somehow missed, the session is found or
+         *     created by campaign_external_ref as a bare fallback stub (only
+         *     external_ref set) rather than rejecting the delivery outright -
+         *     a later /sessions call for the same ref fills the stub in. This
+         *     is a safety net, not the intended order: the flow should always
+         *     post the session first.
          *
          *     Every field is required as a key, even where null is allowed,
          *     and unknown keys are refused: a misnamed field in the flow then
          *     fails on staging instead of silently storing null.
-         *
-         *     Option-set fields take the Dataverse integers verbatim.
          */
         DeliveryLogRequest: {
             /** Campaign External Ref */
             campaign_external_ref: string;
-            /** Subject */
-            subject: string | null;
-            /** Webinar Title */
-            webinar_title: string | null;
-            /**
-             * Start Time Utc
-             * Format: date-time
-             */
-            start_time_utc: string;
-            /**
-             * End Time Utc
-             * Format: date-time
-             */
-            end_time_utc: string;
-            /** Session Type */
-            session_type: number;
-            /** Delivery Method */
-            delivery_method: number | null;
             /** Participant Id */
             participant_id: number;
             /** Recipient Name */
@@ -1469,6 +1485,55 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** SessionCreateOut */
+        SessionCreateOut: {
+            /** Session Id */
+            session_id: number;
+            /** External Ref */
+            external_ref: string;
+            /** Lifecycle Status */
+            lifecycle_status: string;
+        };
+        /**
+         * SessionCreateRequest
+         * @description One Campaign's session detail (contract D23). Split out of what
+         *     was originally a single, wider delivery payload: that payload
+         *     fires once per participant inside the flow's inner loop, so
+         *     carrying session detail on it meant 712 identical copies and 712
+         *     session upserts for one campaign. This is posted once per
+         *     Campaign instead.
+         *
+         *     It is also why the split matters beyond load: if this call
+         *     fails, nothing has been sent yet - a bad subject or a malformed
+         *     time surfaces before any mail exists, not after the first
+         *     participant already has it in their inbox.
+         *
+         *     No session_type field (contract D22): Dataverse's Campaign
+         *     trigger omits new_sessiontype from the body entirely when it is
+         *     null rather than sending a real value, and nothing in Postgres
+         *     reads it yet. Do not add it back to plug that gap - see
+         *     ScheduledSession's docstring in lr/db/models.py.
+         */
+        SessionCreateRequest: {
+            /** Campaign External Ref */
+            campaign_external_ref: string;
+            /** Subject */
+            subject: string | null;
+            /** Webinar Title */
+            webinar_title: string | null;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /**
+             * End Time Utc
+             * Format: date-time
+             */
+            end_time_utc: string;
+            /** Delivery Method */
+            delivery_method: number | null;
         };
         /** SnapshotReplacementResultOut */
         SnapshotReplacementResultOut: {
@@ -2957,6 +3022,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecipientOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_session_send_engine_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCreateOut"];
                 };
             };
             /** @description Validation Error */

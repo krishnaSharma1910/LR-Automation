@@ -173,6 +173,78 @@ Before approving, confirm:
 Its Distribution List contains exactly one Group, and that Group
 contains exactly one internal participant.
 
+## Expected state after a successful matrix run
+
+*Task 3 of the D22/D23/D27 packet: this section is deliberately the
+one place both sides read. Stream B's pass criteria and this project's
+expected state are the same text, not two texts that might drift.*
+
+The staging matrix is one Campaign per SCALE TEST group - 5 campaigns,
+18 recipients total, sizes 4/3/4/3/4 matching the seed. For each
+campaign the flow calls `POST /send-engine/sessions` once, then
+`POST /send-engine/deliveries` once per recipient in that group.
+
+**Invariants that hold for any successful run**, whatever the shape:
+
+- Exactly one `scheduled_sessions` row per distinct
+  `campaign_external_ref` posted - never two rows for the same
+  campaign, however many times it was retried.
+- `external_system = 'dataverse'`, `external_ref` = the campaign GUID
+  lowercased, `lifecycle_status = 'scheduled'`,
+  `timezone = 'Asia/Kolkata'`.
+- **`session_type` is NULL on every row.** A non-null value here means
+  something reintroduced the fetch D22 says not to add.
+- `subject`, `webinar_title`, `delivery_method`, `starts_at`, `ends_at`
+  are non-null on any session whose `/sessions` call is known to have
+  succeeded before its deliveries were posted (the normal order). A
+  session with these still null after the run means its `/sessions`
+  POST never arrived - the D23 fallback stub, unfilled.
+- Exactly one `session_recipients` row per `(session_id,
+  participant_id)` pair - the `UNIQUE` constraint makes a duplicate
+  impossible outright, so this is really "the count matches the
+  recipient list, not more."
+- `recipient_email` on every row equals that participant's CURRENT
+  `participants.email` - never a value typed separately by the flow.
+- `delivery_status` is `'sent'` for everything that actually
+  delivered. A row is `'failed'` only if every attempt failed - one
+  successful attempt anywhere in its history means `'sent'`, permanently
+  (the "never undeliver" rule).
+- `attempt_count` equals how many times that recipient was reported,
+  minimum 1.
+- `error_detail` is null on every `'sent'` row.
+
+**Concrete numbers for this staging matrix, one clean pass, no
+retries:**
+
+| | Expected |
+|---|---|
+| `scheduled_sessions` rows | 5 |
+| `session_recipients` rows | 18 |
+| Rows per session | 4, 3, 4, 3, 4 (matching the seed) |
+| `delivery_status` | `'sent'` on all 18 |
+| `attempt_count` | 1 on all 18 |
+| `session_type` | NULL on all 5 sessions |
+| distinct `recipient_email` values | 18, all `krish6025270+...@gmail.com` |
+
+**Verification query** (run against the staging database):
+
+```sql
+select ss.external_ref, ss.subject, ss.session_type,
+       count(sr.id) as recipients,
+       count(*) filter (where sr.delivery_status = 'sent') as sent,
+       count(*) filter (where sr.delivery_status = 'failed') as failed,
+       max(sr.attempt_count) as max_attempts
+from scheduled_sessions ss
+left join session_recipients sr on sr.session_id = ss.id
+where ss.external_system = 'dataverse'
+group by ss.id
+order by ss.external_ref;
+```
+
+A passing run: 5 rows, `recipients` matching 4/3/4/3/4 in some order,
+`sent` equal to `recipients` on every row, `failed` = 0,
+`max_attempts` = 1, `session_type` null on all five.
+
 ## Rolling back
 
 Unset `SEND_ENGINE_ENABLED` on production (or set it to anything but

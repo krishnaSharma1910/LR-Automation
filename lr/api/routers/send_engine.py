@@ -47,6 +47,8 @@ from lr.api.schemas.send_engine import (
     DeliveryLogOut,
     DeliveryLogRequest,
     RecipientOut,
+    SessionCreateOut,
+    SessionCreateRequest,
 )
 from lr.api.services import send_engine_service
 from lr.core.roles import SEND_ENGINE
@@ -131,6 +133,35 @@ def group_participants_by_external_ref(
         raise HTTPException(status_code=404, detail=str(exc))
 
     return _recipients(db, group, include_spocs, user)
+
+
+@router.post("/sessions", response_model=SessionCreateOut)
+def create_session(
+    payload: SessionCreateRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Posted once per Campaign, before its recipients (contract D23) -
+    not once per recipient. Failing here means nothing has been sent
+    yet, which is the point of the split: a bad subject or a
+    malformed time is caught before any participant has mail in
+    their inbox, not after.
+
+    201 for a new session, 200 for a repeat post (the Campaign was
+    edited in Dataverse, or the flow retried) that updated an
+    existing one - both are correct outcomes, never a 409.
+    """
+
+    session_row, created = send_engine_service.create_or_update_session(db, payload)
+
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+
+    return {
+        "session_id": session_row.id,
+        "external_ref": session_row.external_ref,
+        "lifecycle_status": session_row.lifecycle_status,
+    }
 
 
 @router.post("/deliveries", response_model=DeliveryLogOut)
