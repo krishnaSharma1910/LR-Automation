@@ -1,0 +1,417 @@
+"""
+=========================================================
+Learning Report Automation
+
+Module:
+    test_send_engine.py
+
+Purpose:
+    The send engine's endpoints (lr/api/routers/send_engine.py)
+    against a real database, with throwaway rows removed
+    afterwards. Covers the recipient contract, the D9 safety
+    guarantees, and the D17 delivery-log upsert.
+
+Usage:
+    pytest tests/test_send_engine.py -v
+
+Version:
+    v1.0.0
+
+Author:
+    Krishna Sharma
+=========================================================
+"""
+
+import os
+from datetime import datetime, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from lr.api.app import app
+from lr.api.routers.send_engine import ENABLED_ENV
+from lr.db import user_admin
+from lr.db.models import (
+    Company,
+    Group,
+    GroupMember,
+    Participant,
+    ParticipantAuditLog,
+    ScheduledSession,
+    SessionRecipient,
+    User,
+)
+from lr.db.session import get_session
+
+client = TestClient(app)
+
+PASSWORD = "PytestSendEngineOnly123!"
+ACCOUNTS = {
+    "send_engine": "pytest.sendengine.engine@nasscomfoundation.org",
+    "admin": "pytest.sendengine.admin@nasscomfoundation.org",
+}
+
+EMAIL_PREFIX = "pytest.sendengine."
+COMPANY_NAME = "Pytest Send Engine Company"
+GROUP_PREFIX = "Pytest SE "
+
+COMPANY_GROUP_REF = "0e5a3f4c-7b1d-4c2e-9f80-aa11bb22cc33"
+RETIRED_GROUP_REF = "5b9d0e2a-1c3f-4a6b-8d7e-ff00ee11dd22"
+UNKNOWN_REF = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+
+CAMPAIGN_REFS = [
+    "c0000000-0000-4000-8000-00000000000" + str(n) for n in range(1, 6)
+]
+
+EXPECTED_OPERATIONS = {
+    ("GET", "/send-engine/groups/{group_id}/participants"),
+    ("GET", "/send-engine/groups/by-external-ref/{external_ref}/participants"),
+    ("POST", "/send-engine/deliveries"),
+}
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _cleanup() -> None:
+
+    session = get_session()
+
+    participant_ids = select(Participant.id).where(
+        Participant.email.like(f"{EMAIL_PREFIX}%")
+    )
+    group_ids = select(Group.id).where(Group.name.like(f"{GROUP_PREFIX}%"))
+
+    session.query(SessionRecipient).filter(
+        SessionRecipient.participant_id.in_(participant_ids)
+    ).delete(synchronize_session=False)
+    session.query(ScheduledSession).filter(
+        ScheduledSession.external_ref.in_(CAMPAIGN_REFS)
+    ).delete(synchronize_session=False)
+    session.query(GroupMember).filter(
+        GroupMember.group_id.in_(group_ids)
+    ).delete(synchronize_session=False)
+    session.query(Group).filter(
+        Group.name.like(f"{GROUP_PREFIX}%")
+    ).delete(synchronize_session=False)
+    session.query(ParticipantAuditLog).filter(
+        ParticipantAuditLog.participant_id.in_(participant_ids)
+    ).delete(synchronize_session=False)
+    session.query(Participant).filter(
+        Participant.email.like(f"{EMAIL_PREFIX}%")
+    ).delete(synchronize_session=False)
+    session.query(Company).filter_by(name=COMPANY_NAME).delete()
+    session.query(User).filter(User.email.in_(ACCOUNTS.values())).delete(
+        synchronize_session=False
+    )
+
+    session.commit()
+    session.close()
+
+
+@pytest.fixture(scope="module")
+def world():
+
+    _cleanup()
+    previous_switch = os.environ.get(ENABLED_ENV)
+    os.environ[ENABLED_ENV] = "true"
+
+    try:
+        session = get_session()
+
+        company = Company(name=COMPANY_NAME, worksheet_name="Pytest Send Engine")
+        session.add(company)
+        session.flush()
+
+        def person(key, is_spoc=False, is_active=True):
+            participant = Participant(
+                company_id=company.id,
+                name=f"Pytest SE {key}",
+                email=f"{EMAIL_PREFIX}{key}@example-test.com",
+                is_spoc=is_spoc,
+                is_active=is_active,
+            )
+            session.add(participant)
+            return participant
+
+        regular = person("regular")
+        spoc = person("spoc", is_spoc=True)
+        inactive = person("inactive", is_active=False)
+        cohort_only = person("cohort")
+        session.flush()
+
+        company_group = Group(
+            name=f"{GROUP_PREFIX}Company", type=100000000,
+            external_system="dataverse", external_ref=COMPANY_GROUP_REF,
+        )
+        cohort = Group(name=f"{GROUP_PREFIX}Cohort", type=100000001)
+        retired = Group(
+            name=f"{GROUP_PREFIX}Retired", type=100000002, active=False,
+            external_system="dataverse", external_ref=RETIRED_GROUP_REF,
+        )
+        session.add_all([company_group, cohort, retired])
+        session.flush()
+
+        memberships = {
+            company_group: [regular, spoc, inactive],
+            cohort: [regular, cohort_only],
+            retired: [regular],
+        }
+        for group, members in memberships.items():
+            for member in members:
+                session.add(GroupMember(
+                    group_id=group.id, participant_id=member.id, added_by="pytest"
+                ))
+
+        session.commit()
+
+        ids = {
+            "regular": regular.id, "spoc": spoc.id, "inactive": inactive.id,
+            "cohort_only": cohort_only.id, "company_group": company_group.id,
+            "cohort": cohort.id, "retired": retired.id,
+            "regular_email": regular.email,
+        }
+        session.close()
+
+        tokens = {}
+        for role, email in ACCOUNTS.items():
+            session = get_session()
+            _, error = user_admin.create_user(session, email, PASSWORD, role=role)
+            session.close()
+            assert error is None, error
+
+            response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+            assert response.status_code == 200, response.text
+            tokens[role] = response.json()["access_token"]
+
+        yield {"ids": ids, "tokens": tokens}
+
+    finally:
+        _cleanup()
+        if previous_switch is None:
+            os.environ.pop(ENABLED_ENV, None)
+        else:
+            os.environ[ENABLED_ENV] = previous_switch
+
+
+def _get(world, path, role="send_engine"):
+    return client.get(path, headers=_auth(world["tokens"][role]))
+
+
+def _ids(response) -> set[int]:
+    assert response.status_code == 200, response.text
+    return {row["id"] for row in response.json()}
+
+
+# ---------------------------------------------------------
+# Recipients
+# ---------------------------------------------------------
+
+def test_include_spocs_has_no_default(world):
+    group_id = world["ids"]["company_group"]
+    assert _get(world, f"/send-engine/groups/{group_id}/participants").status_code == 422
+
+
+def test_spocs_are_left_out_when_asked(world):
+    ids = world["ids"]
+    response = _get(world, f"/send-engine/groups/{ids['company_group']}/participants?include_spocs=false")
+    assert _ids(response) == {ids["regular"]}
+
+
+def test_spocs_are_returned_when_asked(world):
+    """
+    The roster_snapshot trap: cycle snapshots exclude SPOCs, so a
+    recipient list read from them would make include_spocs=true a
+    silent no-op. This proves SPOCs really come back.
+    """
+
+    ids = world["ids"]
+    response = _get(world, f"/send-engine/groups/{ids['company_group']}/participants?include_spocs=true")
+    assert _ids(response) == {ids["regular"], ids["spoc"]}
+    assert {row["is_spoc"] for row in response.json()} == {True, False}
+
+
+def test_a_deactivated_participant_is_never_a_recipient(world):
+    ids = world["ids"]
+    response = _get(world, f"/send-engine/groups/{ids['company_group']}/participants?include_spocs=true")
+    assert ids["inactive"] not in _ids(response)
+
+
+def test_response_is_exactly_the_agreed_fields(world):
+    group_id = world["ids"]["company_group"]
+    rows = _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true").json()
+    assert rows
+    assert all(set(row) == {"id", "name", "email", "is_spoc"} for row in rows)
+
+
+def test_one_participant_can_be_in_several_groups(world):
+    ids = world["ids"]
+    response = _get(world, f"/send-engine/groups/{ids['cohort']}/participants?include_spocs=false")
+    assert _ids(response) == {ids["regular"], ids["cohort_only"]}
+
+
+def test_unknown_and_inactive_groups_are_refused_not_empty(world):
+    ids = world["ids"]
+    assert _get(world, "/send-engine/groups/999999999/participants?include_spocs=true").status_code == 404
+    assert _get(world, f"/send-engine/groups/{ids['retired']}/participants?include_spocs=true").status_code == 404
+    assert _get(world, f"/send-engine/groups/by-external-ref/{UNKNOWN_REF}/participants?include_spocs=true").status_code == 404
+    assert _get(world, f"/send-engine/groups/by-external-ref/{RETIRED_GROUP_REF}/participants?include_spocs=true").status_code == 404
+
+
+def test_external_ref_resolves_the_same_group_in_any_case(world):
+    ids = world["ids"]
+    by_id = _get(world, f"/send-engine/groups/{ids['company_group']}/participants?include_spocs=true")
+    by_ref = _get(world, f"/send-engine/groups/by-external-ref/{COMPANY_GROUP_REF.upper()}/participants?include_spocs=true")
+    assert by_ref.json() == by_id.json()
+
+
+def test_a_non_guid_external_ref_is_rejected(world):
+    assert _get(world, "/send-engine/groups/by-external-ref/5/participants?include_spocs=true").status_code == 422
+
+
+# ---------------------------------------------------------
+# D9 safety
+# ---------------------------------------------------------
+
+def test_every_read_requires_a_group():
+    operations = {
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        if path.startswith("/send-engine")
+        for method in methods
+    }
+
+    # A new send-engine route fails this until it is added here on
+    # purpose, and a read without a group can never be one of them.
+    assert operations == EXPECTED_OPERATIONS
+
+    for method, path in operations:
+        if method == "GET":
+            assert "{group_id}" in path or "{external_ref}" in path, path
+
+
+def test_the_routes_do_not_exist_while_the_switch_is_off(world, monkeypatch):
+    monkeypatch.delenv(ENABLED_ENV)
+    group_id = world["ids"]["company_group"]
+
+    assert _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true").status_code == 404
+    assert _get(world, f"/send-engine/groups/by-external-ref/{COMPANY_GROUP_REF}/participants?include_spocs=true").status_code == 404
+    assert client.post(
+        "/send-engine/deliveries", json=_delivery(world, 0),
+        headers=_auth(world["tokens"]["send_engine"]),
+    ).status_code == 404
+
+
+@pytest.mark.parametrize("value", ["false", "1", "yes", ""])
+def test_only_an_explicit_true_turns_the_switch_on(world, monkeypatch, value):
+    monkeypatch.setenv(ENABLED_ENV, value)
+    group_id = world["ids"]["company_group"]
+    assert _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true").status_code == 404
+
+
+def test_staff_accounts_cannot_read_recipients(world):
+    group_id = world["ids"]["company_group"]
+    assert _get(world, f"/send-engine/groups/{group_id}/participants?include_spocs=true", role="admin").status_code == 403
+
+
+# ---------------------------------------------------------
+# Delivery log (D17)
+# ---------------------------------------------------------
+
+def _delivery(world, campaign: int, **overrides) -> dict:
+    body = {
+        "campaign_external_ref": CAMPAIGN_REFS[campaign],
+        "subject": "Pytest invitation",
+        "webinar_title": "Pytest webinar",
+        "start_time_utc": "2026-10-01T09:30:00Z",
+        "end_time_utc": "2026-10-01T10:30:00Z",
+        "session_type": 100000000,
+        "delivery_method": 100000000,
+        "participant_id": world["ids"]["regular"],
+        "recipient_name": "Pytest SE regular",
+        "sent_at": "2026-09-20T05:00:00Z",
+        "delivery_status": 100000000,
+        "error_detail": None,
+    }
+    body.update(overrides)
+    return body
+
+
+def _post(world, body):
+    return client.post(
+        "/send-engine/deliveries", json=body,
+        headers=_auth(world["tokens"]["send_engine"]),
+    )
+
+
+def test_first_delivery_creates_the_session_from_the_campaign(world):
+
+    response = _post(world, _delivery(world, 1))
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["delivery_status"] == "sent"
+    assert body["attempt_count"] == 1
+
+    session = get_session()
+    try:
+        row = session.get(ScheduledSession, body["session_id"])
+        assert row.external_system == "dataverse"
+        assert row.external_ref == CAMPAIGN_REFS[1]
+        assert row.lifecycle_status == "scheduled"
+        assert row.timezone == "Asia/Kolkata"
+        # The same instant, whatever zone the connection reports it in.
+        assert row.starts_at == datetime(2026, 10, 1, 9, 30, tzinfo=timezone.utc)
+
+        recipient = session.get(SessionRecipient, body["recipient_id"])
+        assert recipient.recipient_email == world["ids"]["regular_email"]
+    finally:
+        session.close()
+
+
+def test_further_recipients_join_the_same_session(world):
+    ids = world["ids"]
+    first = _post(world, _delivery(world, 2)).json()
+    second = _post(world, _delivery(world, 2, participant_id=ids["spoc"])).json()
+    assert first["session_id"] == second["session_id"]
+    assert first["recipient_id"] != second["recipient_id"]
+
+
+def test_a_repeat_report_counts_the_attempt_and_never_undelivers(world):
+
+    assert _post(world, _delivery(world, 3)).status_code == 201
+
+    failed = _post(world, _delivery(
+        world, 3, delivery_status=100000001, sent_at=None, error_detail="mailbox full",
+    ))
+    assert failed.status_code == 200, failed.text
+    assert failed.json() == {**failed.json(), "attempt_count": 2, "delivery_status": "sent"}
+
+
+def test_a_failure_then_a_success_records_the_success(world):
+    _post(world, _delivery(world, 4, delivery_status=100000001, sent_at=None, error_detail="x" * 5000))
+    retried = _post(world, _delivery(world, 4))
+    assert retried.json()["delivery_status"] == "sent"
+    assert retried.json()["attempt_count"] == 2
+
+
+def test_an_unknown_participant_is_a_404(world):
+    assert _post(world, _delivery(world, 0, participant_id=999999999)).status_code == 404
+
+
+@pytest.mark.parametrize("overrides", [
+    {"session_type": 5},
+    {"delivery_method": 100000009},
+    {"delivery_status": 100000003},
+    {"campaign_external_ref": "not-a-guid"},
+    {"unexpected_field": "x"},
+])
+def test_values_outside_the_contract_are_refused(world, overrides):
+    assert _post(world, _delivery(world, 0, **overrides)).status_code == 422
+
+
+def test_every_key_must_be_sent_even_when_null(world):
+    body = _delivery(world, 0)
+    del body["error_detail"]
+    assert _post(world, body).status_code == 422

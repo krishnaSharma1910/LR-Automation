@@ -117,6 +117,7 @@ def create_participant(
     is_spoc: bool = False,
     program_phase: str | None = None,
     changed_by: str = "api",
+    source: str = "api",
 ):
     """
     Returns (participant, error) - error is None on success,
@@ -124,6 +125,10 @@ def create_participant(
     Same tuple convention as update_participant()/set_active()
     below, so callers (e.g. the API service layer) can translate
     it to the right HTTP status without parsing exception types.
+
+    source is recorded on the audit row, so a bulk caller (the
+    Dataverse reconciliation, a staging seed) is distinguishable
+    from an ordinary API create rather than all reading "api".
     """
 
     email = email.strip().lower()
@@ -159,7 +164,7 @@ def create_participant(
             field="created",
             old_value=None,
             new_value=email,
-            source="api",
+            source=source,
         )
     )
 

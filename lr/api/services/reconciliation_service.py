@@ -65,7 +65,7 @@ class InvalidReviewTransitionError(Exception):
 
 def approve_mapping(
     db: Session,
-    zoom_email: str,
+    source_email: str,
     registered_participant_id: int,
     reason: str | None,
     approved_by: str,
@@ -84,11 +84,11 @@ def approve_mapping(
     below, which is exactly the gap that caused that) reuses the
     existing mapping and retries resolving any outstanding
     UnmatchedAttendee rows, instead of failing with "already
-    mapped". Only a genuine conflict - this zoom_email already
+    mapped". Only a genuine conflict - this source_email already
     tied to a DIFFERENT participant - is still an error.
 
     Also backfills every still-unresolved UnmatchedAttendee row
-    for this zoom_email onto an AttendanceRecord for the approved
+    for this source_email onto an AttendanceRecord for the approved
     participant, and patches the already-generated report file(s)
     for those cycles in place - see resolve_unmatched_for_email().
     Without this, the approval only affected FUTURE pipeline runs
@@ -97,7 +97,7 @@ def approve_mapping(
     both the database and any report already downloaded.
     """
 
-    zoom_email = zoom_email.strip().lower()
+    source_email = source_email.strip().lower()
 
     participant = db.get(Participant, registered_participant_id)
 
@@ -108,13 +108,13 @@ def approve_mapping(
 
     existing = db.execute(
         select(ReconciliationMapping).where(
-            ReconciliationMapping.zoom_email == zoom_email
+            ReconciliationMapping.source_email == source_email
         )
     ).scalar_one_or_none()
 
     if existing is not None and existing.registered_participant_id != participant.id:
         raise DuplicateMappingError(
-            f"{zoom_email} is already mapped to a different participant "
+            f"{source_email} is already mapped to a different participant "
             f"(id {existing.registered_participant_id})"
         )
 
@@ -122,7 +122,7 @@ def approve_mapping(
         mapping = existing
     else:
         mapping = ReconciliationMapping(
-            zoom_email=zoom_email,
+            source_email=source_email,
             registered_participant_id=participant.id,
             reason=reason or "Approved via API",
             approved_by=approved_by,
@@ -135,7 +135,7 @@ def approve_mapping(
     db.refresh(mapping)
 
     resolved_count, excel_warnings = resolve_unmatched_for_email(
-        db, zoom_email, participant
+        db, source_email, participant
     )
 
     result = _mapping_dict(mapping, participant)
@@ -146,10 +146,10 @@ def approve_mapping(
 
 
 def resolve_unmatched_for_email(
-    db: Session, zoom_email: str, participant: Participant
+    db: Session, source_email: str, participant: Participant
 ) -> tuple[int, list[str]]:
     """
-    Finds every UnmatchedAttendee row for this zoom_email that
+    Finds every UnmatchedAttendee row for this source_email that
     hasn't already been resolved, and for each one: writes/updates
     the AttendanceRecord it should always have had (participant,
     technology, cycle), marks the row resolved so it drops out of
@@ -157,7 +157,7 @@ def resolve_unmatched_for_email(
     in that cycle's already-generated report file.
 
     A single approval can cover several rows at once - the same
-    person can show up unmatched under one zoom_email across
+    person can show up unmatched under one source_email across
     multiple technologies/cycles, and approving once should fix
     all of them, not just whichever row the user happened to
     click Approve on.
@@ -177,7 +177,7 @@ def resolve_unmatched_for_email(
     # to let it be picked up.
     rows = db.execute(
         select(UnmatchedAttendee).where(
-            UnmatchedAttendee.raw_email == zoom_email,
+            UnmatchedAttendee.raw_email == source_email,
             UnmatchedAttendee.review_status == "pending",
         )
     ).scalars().all()
@@ -228,7 +228,7 @@ def resolve_unmatched_for_email(
 
     Logger.success(
         f"Reconciliation: resolved {len(rows)} unmatched attendee "
-        f"record(s) for {zoom_email} -> participant {participant.id}"
+        f"record(s) for {source_email} -> participant {participant.id}"
     )
 
     return len(rows), warnings
@@ -504,7 +504,7 @@ def list_pending(
         )
         .outerjoin(
             ReconciliationMapping,
-            func.lower(ReconciliationMapping.zoom_email)
+            func.lower(ReconciliationMapping.source_email)
             == func.lower(UnmatchedAttendee.raw_email),
         )
         .where(UnmatchedAttendee.review_status == review_status)
@@ -583,7 +583,7 @@ def _mapping_dict(mapping: ReconciliationMapping, participant: Participant) -> d
 
     return {
         "id": mapping.id,
-        "zoom_email": mapping.zoom_email,
+        "source_email": mapping.source_email,
         "registered_participant_id": mapping.registered_participant_id,
         "registered_participant_name": participant.name,
         "registered_participant_email": participant.email,

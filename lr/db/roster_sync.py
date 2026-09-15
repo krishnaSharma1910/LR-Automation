@@ -497,7 +497,7 @@ def sync_reconciliation_mappings(
     reconciliation_df = ReconciliationParser.load(reconciliation_file)
 
     existing_emails = {
-        mapping.zoom_email
+        mapping.source_email
         for mapping in session.execute(select(ReconciliationMapping)).scalars()
     }
 
@@ -524,7 +524,7 @@ def sync_reconciliation_mappings(
 
         session.add(
             ReconciliationMapping(
-                zoom_email=row["zoom_email"],
+                source_email=row["zoom_email"],
                 registered_participant_id=participant.id,
                 reason="Synced from Reconciliation_Master.xlsx",
                 approved_by=changed_by,

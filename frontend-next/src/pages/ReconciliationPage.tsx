@@ -139,7 +139,7 @@ export default function ReconciliationPage() {
         {
           method: 'POST',
           body: {
-            zoom_email: row.raw_email,
+            source_email: row.raw_email,
             registered_participant_id: participantId,
             approved_by: email ?? 'api',
           },

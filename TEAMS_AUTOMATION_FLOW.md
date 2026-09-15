@@ -295,6 +295,12 @@ flow) is a reasonable later upgrade, not a blocker to starting.
    with IT - it gates steps 4 and 5 and is worth knowing early.
 2. **Done:** the role lattice and `users.role` CHECK constraint - the
    prerequisite for any service account.
+   **Built, not yet deployed:** the Campaign Send Engine's transition
+   endpoints under a dedicated `send_engine` role - recipients by group
+   id or Dataverse Group GUID, and the delivery log that upserts
+   `scheduled_sessions` (contract D16/D17). They answer 404 until
+   `SEND_ENGINE_ENABLED=true`, and are verified on staging first - see
+   [SEND_ENGINE_STAGING.md](SEND_ENGINE_STAGING.md).
 3. Intake: staging tables, `POST /intake/forms/responses`, review and
    per-row commit (section 1).
 4. `scheduled_sessions` + `session_recipients` and the Graph event and

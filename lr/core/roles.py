@@ -27,16 +27,22 @@ Author:
 SUPER_ADMIN = "super_admin"
 ADMIN = "admin"
 SERVICE = "service"
+SEND_ENGINE = "send_engine"
 
 # A role's grants are the role names a route can check for. The
 # human tiers form a ladder (super_admin holds admin's grant too).
-# service is deliberately a separate branch, not a lower rung: it
-# holds only its own grant and no human role holds it, so a route
-# admits a service account only by naming "service" explicitly.
+# The machine roles are deliberately separate branches, not lower
+# rungs: each holds only its own grant and no other role holds it,
+# so a route admits a machine account only by naming its role.
+#
+# send_engine is the Campaign Send Engine's account. It is its own
+# role rather than "service" so the one caller that can read
+# recipient lists is never the same credential as the intake relay.
 ROLE_GRANTS: dict[str, frozenset[str]] = {
     SUPER_ADMIN: frozenset({SUPER_ADMIN, ADMIN}),
     ADMIN: frozenset({ADMIN}),
     SERVICE: frozenset({SERVICE}),
+    SEND_ENGINE: frozenset({SEND_ENGINE}),
 }
 
 ROLES: frozenset[str] = frozenset(ROLE_GRANTS)

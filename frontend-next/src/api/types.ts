@@ -22,9 +22,10 @@ export type UserCreateRequest = Schemas['UserCreateRequest']
 
 /** Every role that exists - see lr/core/roles.py. A super_admin's
  * roles include "admin" too, so `roles.includes('admin')` is true
- * for both human tiers. "service" is a machine role holding only
- * itself; it is never used to sign in to this app. */
-export const ROLES = ['admin', 'super_admin', 'service'] as const
+ * for both human tiers. "service" and "send_engine" are machine
+ * roles each holding only itself; neither is used to sign in to
+ * this app. */
+export const ROLES = ['admin', 'super_admin', 'service', 'send_engine'] as const
 export type Role = (typeof ROLES)[number]
 
 export type Participant = Schemas['ParticipantOut']

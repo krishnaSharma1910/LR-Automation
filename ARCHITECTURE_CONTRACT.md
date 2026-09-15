@@ -19,16 +19,12 @@ what was believed and why it changed is part of what makes the contract
 trustworthy. To know a clause's current meaning, read its v1 text and
 then every later changelog entry for that clause number.
 
-**Current as of 2026-09-14:** v1 baseline, v1→v2 changelog, v2→v3
-changelog.
+**Current as of 2026-09-15:** v1 baseline, v1→v2 changelog, v2→v3
+changelog, v3 unblock packet.
 
-> **Referenced but not yet in this repository.** The v3 changelog and its
-> decisions refer to documents that have not been supplied to the portal
-> stream: **D1** (the group model behind E14-E17), **D9** (test-data
-> safety measures), the **§5 staging-branch path** named in clause 22,
-> and Stream B's question list, including **Q10**. Per clause 21, work
-> that depends on them is blocked rather than inferred until they are
-> added here.
+> The v3 changelog referred to D1, D9, the §5 staging path and Q10
+> without supplying them. The unblock packet below supplies them, and
+> clause 23 exists so that doesn't happen again.
 
 ---
 
@@ -245,3 +241,150 @@ version label.*
   participants. The D9 test-data safety measures are implemented before
   the endpoints are reachable from any flow.
 - `include_spocs` has no default.
+
+---
+
+## v3 unblock packet
+
+*Issued 2026-09-15 to supply what the v3 changelog referenced. Not
+version-labelled; recorded here as an addendum to v3.*
+
+**New clause 23.** Every cross-stream handoff is self-contained and
+references nothing the receiving stream does not already hold.
+
+### D1 - the group model (E14-E17)
+
+In Dataverse, "Group" is `new_companies` under a display rename. There
+is no separate group table: Dataverse conflated employer and targeting
+set, which is also why Distribution List -> Group had to be
+one-to-many. Postgres must not inherit that.
+
+- `companies` - the EMPLOYER. One per participant; reporting keys off
+  it. Unchanged. No `type` column. E4 withdrawn.
+- **E14 `groups`** - a TARGETING SET. `id, name, type (smallint),
+  external_system, external_ref, active, created_at`. Type values
+  ported verbatim: Company 100000000, Mentoring Group 100000001, Custom
+  List 100000002.
+- **E15 `group_members`** - many-to-many. `group_id, participant_id,
+  added_at, added_by`, UNIQUE (group_id, participant_id).
+- **E16 `distribution_lists`** - `id, name, external_system,
+  external_ref, active`.
+- **E17 `distribution_list_groups`** - many-to-many.
+  `distribution_list_id, group_id`, UNIQUE on the pair.
+
+Structure confirmed by Stream B: Campaign -> 1 Distribution List -> N
+Groups -> Participants. Many-to-many is deliberate: a company can be a
+partner "Company" and part of a Deep Mentoring cohort at once. A
+Company-type group usually mirrors one company; that is a convenience,
+not a constraint, and nothing may depend on it.
+
+Kept open on purpose: Group Type and SessionType both contain "Deep
+Mentoring". Port both option sets; implement no rule matching them
+until the business says what it should be.
+
+### Q10 - what a Campaign sends
+
+A Campaign is always an invitation to one session: Start Time and End
+Time are Business Required, every Campaign carries a SessionType, and
+both delivery branches produce something time-bound. So
+`session_recipients.session_id` is NOT NULL, and question (b) is
+closed.
+
+Recorded rather than designed around: a general announcement with no
+session would be a schema change, accepted as a known trade-off; and
+the Required constraints are a week old, which doesn't matter because
+no historical Dataverse rows are ported.
+
+"Campaign" is a display rename of `new_sessions` (the Campaign lookup
+targets `["new_sessions"]`; there is no `new_campaign` table). So
+`scheduled_sessions` (E1) is the direct successor to Campaign. Clause
+19 distinguishes attendance-tracked sessions from legacy plain-calendar
+sends, not two entities.
+
+### D16/D17 - the transitional external reference
+
+"Get Groups for Campaign" stays on Dataverse through the swap; only
+the participant read moves. The flow therefore holds a Dataverse Group
+GUID FastAPI can't otherwise resolve.
+
+- `groups` and `scheduled_sessions` both get `external_system` +
+  `external_ref`, nullable, unique where not null. Unused at cutover.
+- The endpoint resolves by external ref on its own path, so internal
+  ids and GUIDs are never confused:
+  `GET /send-engine/groups/by-external-ref/{guid}/participants`.
+- Postgres `groups` must be populated with the Dataverse groups and
+  their GUIDs before the swap, as part of the participant
+  reconciliation (same work as its UNMAPPED_COMPANY category).
+
+D17: the send engine logs deliveries for Campaigns with no Postgres
+session row. Rather than a nullable `session_id`, the delivery-log
+endpoint upserts `scheduled_sessions` by external ref, then inserts
+the recipient row, so cutover inherits history already in shape. The
+POST carries `campaign_external_ref, subject, webinar_title,
+start_time_utc, end_time_utc, session_type, delivery_method`
+(integers), `participant_id, recipient_name, sent_at, delivery_status,
+error_detail`. Stream B is confirming these against the flow
+definition.
+
+### D9/D20 - test-data safety (blocking)
+
+Today the flow touches 18 test participants. After the swap, one
+accidental production pointer resolves 712 real people at 25
+companies, and email can't be recalled. The failure mode is not "the
+flow errors"; it is "the flow works perfectly and sends 712 correct
+invitations three weeks early."
+
+1. The flow's HTTP target is a staging backend on a Neon branch.
+   Nothing points at production until verified end to end.
+2. The staging branch is seeded with the same 18 test participants
+   and the same Gmail plus-addresses.
+3. The endpoint is curl-verified by hand before any flow run: exactly
+   18 across 5 uneven groups.
+4. `group_id` (or external ref) is mandatory on every send-engine
+   route. No route returns all participants. Ever.
+5. Test groups exist as real `groups` rows on the branch.
+6. Cutover to the production URL is a separate, explicitly approved
+   step.
+7. Production dry-run before cutover, delivery disabled, so the read
+   path resolves and logs without sending.
+8. The first Campaign pointing at production targets a Distribution
+   List containing one Group with one internal participant.
+
+### Decisions recorded with the packet
+
+- Role deploy, contract commit, reconciliation spec and the SPOC
+  answer accepted. The test that `include_spocs=true` really returns
+  SPOCs should exist.
+- **E12:** child table `company_email_domains (company_id, domain
+  UNIQUE)`. A domain must resolve to at most one company.
+- `create_participant()` takes a `source` parameter.
+- **Production service probe: run it.** "The deployed code is the same
+  code that passed locally" is the class of inference that has been
+  wrong four times on this project. Create the account, probe, keep it
+  deactivated.
+- The `send_engine` role needs a second `ck_users_role` migration,
+  batched with the endpoints.
+- Reconciliation spec accepted, plus: populate `groups` and their
+  external refs as part of it; `NON_COMPANY_GROUP` resolves to E15
+  `group_members` rather than deferring.
+
+**Build order:** (1) E14-E17, E1, E2, E3, E12 in one migration batch;
+(2) the `create_participant()` source parameter; (3) D9/D20
+safeguards, before the endpoints are reachable; (4) the `send_engine`
+role migration and the two read endpoints; (5) the delivery-log
+endpoint with the D17 upsert; (6) the production service probe.
+
+### Raised by the portal stream against this packet
+
+Pending acceptance. Per the preamble: evidence, then stop.
+
+- **D1 `groups.type` cannot be `smallint`.** Postgres `smallint` holds
+  at most 32767; the smallest Dataverse option value is 100000000. The
+  first insert failed with a range error, reproduced locally. Built as
+  `integer`, as are `session_type` and `delivery_method`.
+- **An ordinary Neon branch of production defeats D9 item 2.** A
+  branch copies all data, so the "staging" branch would hold the 712
+  real participants, reachable by any wrong group id. The staging
+  database must start empty; `SEND_ENGINE_STAGING.md` specifies how,
+  and the seed tool refuses a database holding anyone not in its seed
+  file.

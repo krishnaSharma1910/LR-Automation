@@ -78,15 +78,49 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from lr.core.option_sets import (
+    DELIVERY_METHODS,
+    DELIVERY_STATUSES,
+    GROUP_TYPES,
+    LIFECYCLE_STATUSES,
+    SESSION_TYPES,
+)
 from lr.core.roles import ROLES
 from lr.db.base import Base
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _in_check(column: str, values, name: str) -> CheckConstraint:
+    """A CHECK that column holds one of values, built from the same
+    constants the code uses so the model can't drift from them."""
+
+    rendered = ", ".join(
+        str(value) if isinstance(value, int) else f"'{value}'"
+        for value in sorted(values)
+    )
+    return CheckConstraint(f"{column} IN ({rendered})", name=name)
+
+
+def _external_ref_constraints(table: str) -> tuple:
+    """external_system/external_ref: unique as a pair, and set
+    together or not at all (see migration e5b1c7d90a24)."""
+
+    return (
+        UniqueConstraint(
+            "external_system", "external_ref", name=f"uq_{table}_external_ref"
+        ),
+        CheckConstraint(
+            "(external_system IS NULL) = (external_ref IS NULL)",
+            name=f"ck_{table}_external_ref_pair",
+        ),
+    )
 
 
 class Company(Base):
@@ -631,7 +665,7 @@ class UnmatchedAttendee(Base):
 class ReconciliationMapping(Base):
     """
     Replaces Reconciliation_Master.xlsx. A durable, global
-    zoom_email -> registered participant mapping that, once
+    attendee email -> registered participant mapping that, once
     approved, applies automatically to every future cycle.
     """
 
@@ -639,12 +673,19 @@ class ReconciliationMapping(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
+    # The address an attendee joined a session with. Was zoom_email
+    # (renamed in migration e5b1c7d90a24, contract E3): Teams
+    # attendance resolves through this same mapping, so the name
+    # must not assume a provider. The pipeline's DataFrames still
+    # call the column "zoom_email" - that's the Reconciliation
+    # Master file's format, not this table's.
+    #
     # Normalized (stripped/lowercased) before storage - the
     # earlier Excel-based version of this table skipped that
     # normalization on the values (only the column headers),
     # which this schema fixes at the source instead of relying
     # on every reader to remember to normalize.
-    zoom_email: Mapped[str] = mapped_column(
+    source_email: Mapped[str] = mapped_column(
         String(255), unique=True, index=True
     )
 
@@ -772,3 +813,234 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
+
+
+class Group(Base):
+    """
+    A targeting set - who a session invitation goes to. NOT an
+    employer: that is Company, one per participant, and reporting
+    keys off it. Dataverse used one table (new_companies, displayed
+    as "Group") for both jobs; this schema deliberately doesn't.
+
+    A group of type Company usually mirrors one company, but that
+    is a convenience, not a constraint - nothing may rely on it,
+    and there is no foreign key to companies on purpose.
+    """
+
+    __tablename__ = "groups"
+    __table_args__ = (
+        _in_check("type", GROUP_TYPES, "ck_groups_type"),
+        *_external_ref_constraints("groups"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+
+    # Dataverse Group Type integer, verbatim - see
+    # lr/core/option_sets.py. Integer, not SmallInteger: option
+    # values start at 100000000, past SMALLINT's 32767.
+    type: Mapped[int] = mapped_column(Integer)
+
+    # Set only for a group mirrored from another system. During the
+    # transition the send engine hands over a Dataverse Group GUID,
+    # resolved through these (contract D16).
+    external_system: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true()
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class GroupMember(Base):
+    """
+    Many-to-many on purpose: a participant can be in a partner
+    Company group and a Deep Mentoring cohort at the same time.
+    The composite primary key is the UNIQUE (group_id,
+    participant_id).
+    """
+
+    __tablename__ = "group_members"
+
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id"), primary_key=True
+    )
+    participant_id: Mapped[int] = mapped_column(
+        ForeignKey("participants.id"), primary_key=True, index=True
+    )
+
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    added_by: Mapped[str] = mapped_column(String(255))
+
+
+class DistributionList(Base):
+    """What a Campaign targets: one list, N groups (E16)."""
+
+    __tablename__ = "distribution_lists"
+    __table_args__ = _external_ref_constraints("distribution_lists")
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+
+    external_system: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true()
+    )
+
+
+class DistributionListGroup(Base):
+    """Many-to-many lists <-> groups (E17). Dataverse could only
+    make this one-to-many because a Group there was a company row."""
+
+    __tablename__ = "distribution_list_groups"
+
+    distribution_list_id: Mapped[int] = mapped_column(
+        ForeignKey("distribution_lists.id"), primary_key=True
+    )
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id"), primary_key=True, index=True
+    )
+
+
+class ScheduledSession(Base):
+    """
+    One session and its invitation - the successor to the Dataverse
+    Campaign, which is new_sessions under a display rename. A
+    Campaign is always an invitation to exactly one time-bound
+    session (Stream B, Q10).
+
+    During the transition these rows are created by the send
+    engine's delivery log, upserted by external_ref (contract D17),
+    so cutover inherits real history in this shape.
+
+    Deliberately absent until something writes them: an invitation
+    send status (the transition rows have none that would be true -
+    "draft" on an already-sent Campaign is false data), the target
+    distribution list, and the Graph meeting columns. They land with
+    the Graph send path, same reasoning as E5.
+    """
+
+    __tablename__ = "scheduled_sessions"
+    __table_args__ = (
+        _in_check("session_type", SESSION_TYPES, "ck_scheduled_sessions_session_type"),
+        _in_check(
+            "delivery_method", DELIVERY_METHODS, "ck_scheduled_sessions_delivery_method"
+        ),
+        _in_check(
+            "lifecycle_status", LIFECYCLE_STATUSES,
+            "ck_scheduled_sessions_lifecycle_status",
+        ),
+        *_external_ref_constraints("scheduled_sessions"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    # Nullable until Stream B confirms the Campaign definition marks
+    # them required: rejecting a real delivery-log write over a
+    # missing title would lose history, which is worse.
+    subject: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    webinar_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    session_type: Mapped[int] = mapped_column(Integer)
+    delivery_method: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Stored in UTC. IST is applied when an invitation is rendered,
+    # never in the stored value.
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    timezone: Mapped[str] = mapped_column(
+        String(64), default="Asia/Kolkata", server_default="Asia/Kolkata"
+    )
+
+    lifecycle_status: Mapped[str] = mapped_column(
+        String(20), default="scheduled", server_default="scheduled"
+    )
+
+    external_system: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class SessionRecipient(Base):
+    """
+    Per-recipient delivery log (E2), the successor to
+    new_CampaignRecipients. One row per (session, participant):
+    a repeated report for the same pair updates the row and counts
+    the attempt instead of adding a duplicate.
+    """
+
+    __tablename__ = "session_recipients"
+    __table_args__ = (
+        UniqueConstraint("session_id", "participant_id", name="uq_session_recipient"),
+        _in_check(
+            "delivery_status", DELIVERY_STATUSES,
+            "ck_session_recipients_delivery_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    # Leading column of the unique pair, so no separate index.
+    session_id: Mapped[int] = mapped_column(ForeignKey("scheduled_sessions.id"))
+    participant_id: Mapped[int] = mapped_column(
+        ForeignKey("participants.id"), index=True
+    )
+
+    recipient_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # The address as it was when the delivery was logged. Email
+    # corrections are forward-only; the log must not change with them.
+    recipient_email: Mapped[str] = mapped_column(String(255))
+
+    # "sent" / "failed" today; the Graph path adds more.
+    delivery_status: Mapped[str] = mapped_column(String(20))
+    error_detail: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1"
+    )
+    last_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class CompanyEmailDomain(Base):
+    """
+    An email domain that identifies a company, for intake's company
+    resolution (E12). A child table rather than an array on
+    companies because the UNIQUE on domain is the whole point: a
+    domain resolving to two companies makes the signal meaningless.
+    """
+
+    __tablename__ = "company_email_domains"
+    __table_args__ = (
+        UniqueConstraint("domain", name="uq_company_email_domains_domain"),
+        CheckConstraint(
+            "domain = lower(domain)", name="ck_company_email_domains_lowercase"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    domain: Mapped[str] = mapped_column(String(255))

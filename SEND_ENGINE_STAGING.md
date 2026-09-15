@@ -1,0 +1,154 @@
+# Send Engine: staging path and cutover
+
+How the Campaign Send Engine moves from reading Dataverse participants
+to reading them from this API without emailing real people by
+accident. Implements contract D9/D20 and clause 22; see
+[ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md).
+
+The risk this guards against isn't a failing flow. It's a flow that
+works perfectly against production and sends 712 correct invitations
+three weeks early.
+
+## What the code already enforces
+
+These hold on every deployment, whatever the flow is configured to do:
+
+- **Every read names a group.** `GET /send-engine/groups/{group_id}/participants`
+  or `GET /send-engine/groups/by-external-ref/{guid}/participants`. No
+  route returns participants without a group; `tests/test_send_engine.py`
+  fails if one is added (D9 item 4).
+- **The routes don't exist unless switched on.** They answer 404 unless
+  the deployment's environment has `SEND_ENGINE_ENABLED=true`, read on
+  every request. Production does not set it until cutover is approved
+  (item 6).
+- **Only the `send_engine` role reaches them.** Not `service`, not
+  `admin`, not `super_admin`.
+- **An unknown or inactive group is a 404, never an empty list.** A
+  missing `groups` row fails the run instead of silently inviting
+  nobody.
+- **Every read is logged with its count**:
+  `send-engine: group 3 ('...', ref=...) resolved 18 recipient(s), include_spocs=true, caller=...`.
+  That line is what the production dry-run (item 7) is read from.
+- **The staging seed refuses any database holding real people.**
+
+## 1. Create the staging database (items 1, 5)
+
+**Don't branch production the ordinary way.** A Neon branch copies
+all data, so it would contain the 712 real participants with real
+email addresses, and a wrong group id on "staging" would resolve
+them. The staging database must start empty.
+
+1. Create a Neon branch `send-engine-staging` in project
+   `tiny-butterfly-16775926`.
+2. On that branch, create a new, empty database:
+   `lr_send_engine_staging`.
+3. Build the schema with the real migration chain, not `create_all()`:
+
+   ```
+   $env:DATABASE_URL = "<staging connection string>"
+   python -m alembic upgrade head
+   python -m alembic current      # must print the head revision
+   ```
+
+   Check the value in `$env:DATABASE_URL` before running this. The
+   local `.env` points at localhost, and a real environment variable
+   always wins over it.
+
+## 2. Seed the same test data (items 2, 5)
+
+Stream B supplies a seed file with the 5 test groups (Dataverse GUIDs
+and Group Types) and the 18 test participants (the same Gmail
+plus-addresses, companies, SPOC flags and group memberships). **Keep it
+out of the repository**, because it contains real inboxes. The format is in the
+docstring of `lr/db/send_engine_staging_seed.py`.
+
+```
+python -m lr.db.send_engine_staging_seed --file <seed.json> --expect-host <staging host>
+python -m lr.db.send_engine_staging_seed --file <seed.json> --expect-host <staging host> --commit
+```
+
+It prints the target host and refuses when:
+- the host isn't `--expect-host`
+- the database holds any participant not in the file
+- the file itself has errors (all of them are listed)
+
+After `--commit` it prints each group's active and SPOC counts.
+
+## 3. Deploy the staging backend (item 1)
+
+A second Render web service from this repository, separate from
+production, with its own environment:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | the staging database from step 1 |
+| `JWT_SECRET_KEY` | a new secret, **not** production's, so no token works on both |
+| `SEND_ENGINE_ENABLED` | `true` |
+
+Then create its send-engine account against the staging database:
+
+```
+python -m lr.db.user_admin create --email <send-engine address>@nasscomfoundation.org --role send_engine --generate-password
+```
+
+## 4. Verify by hand before any flow run (item 3)
+
+```
+TOKEN=$(curl -s -X POST https://<staging>/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"...","password":"..."}' | jq -r .access_token)
+
+for GUID in <the 5 test group GUIDs>; do
+  curl -s -H "Authorization: Bearer $TOKEN" \
+    "https://<staging>/send-engine/groups/by-external-ref/$GUID/participants?include_spocs=true" \
+    | jq length
+done
+```
+
+Pass: each of the five counts matches the seed summary, the distinct
+emails across all five come to exactly 18, and every one is a test
+address. A person in two groups appears in both. Also confirm:
+
+- `include_spocs=false` drops exactly the SPOCs
+- a made-up GUID returns 404
+- the same request against the **production** URL returns 404
+
+## 5. Point the flow at staging and run it end to end (item 1)
+
+The swapped "Get Participants" action and the delivery-log POST both
+use the **staging** base URL. They must always use the same one: a
+participant id from one database means a different person in another.
+
+Check `session_recipients` on staging afterwards: one row per
+recipient, sent or failed, and a `scheduled_sessions` row carrying the
+Campaign's GUID.
+
+## 6. Cutover is a separate approval (item 6)
+
+Nothing below happens until this step is explicitly approved.
+
+Before approving, confirm:
+- production `groups` is populated with the real Dataverse groups and
+  their GUIDs, via the participant reconciliation (contract D16)
+- the production `send_engine` account exists
+
+## 7. Production dry run, delivery disabled (item 7)
+
+1. Set `SEND_ENGINE_ENABLED=true` on production.
+2. Run the flow against production **with its delivery action
+   disabled**.
+3. Read the `send-engine: ... resolved N recipient(s)` lines in
+   Render's logs. N must be what the target groups should contain.
+   This is the step that catches "the endpoint works but resolves 712
+   people."
+
+## 8. First real production Campaign (item 8)
+
+Its Distribution List contains exactly one Group, and that Group
+contains exactly one internal participant.
+
+## Rolling back
+
+Unset `SEND_ENGINE_ENABLED` on production (or set it to anything but
+`true`). The routes return 404 on the very next request, with no
+deploy needed.

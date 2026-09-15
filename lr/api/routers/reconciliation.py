@@ -144,7 +144,7 @@ def approve_mapping(
 
         return reconciliation_service.approve_mapping(
             db,
-            request.zoom_email,
+            request.source_email,
             request.registered_participant_id,
             request.reason,
             request.approved_by,

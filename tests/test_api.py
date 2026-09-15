@@ -399,7 +399,7 @@ def test_list_reconciliation_mappings():
 
 def test_approve_mapping_duplicate_conflicts():
     existing = client.get("/reconciliation/mappings?page_size=1").json()
-    zoom_email = existing["items"][0]["zoom_email"]
+    zoom_email = existing["items"][0]["source_email"]
     mapped_participant_id = existing["items"][0]["registered_participant_id"]
 
     # Needs a real, DIFFERENT participant to actually conflict -
@@ -413,7 +413,7 @@ def test_approve_mapping_duplicate_conflicts():
     response = client.post(
         "/reconciliation/mappings/approve",
         json={
-            "zoom_email": zoom_email,
+            "source_email": zoom_email,
             "registered_participant_id": other_participant_id,
             "approved_by": "pytest",
         },
@@ -428,13 +428,13 @@ def test_approve_mapping_same_participant_is_idempotent():
     # error whenever the review queue still showed an already-
     # approved row (see resolve_unmatched_for_email's docstring).
     existing = client.get("/reconciliation/mappings?page_size=1").json()
-    zoom_email = existing["items"][0]["zoom_email"]
+    zoom_email = existing["items"][0]["source_email"]
     mapped_participant_id = existing["items"][0]["registered_participant_id"]
 
     response = client.post(
         "/reconciliation/mappings/approve",
         json={
-            "zoom_email": zoom_email,
+            "source_email": zoom_email,
             "registered_participant_id": mapped_participant_id,
             "approved_by": "pytest",
         },
@@ -449,7 +449,7 @@ def test_approve_mapping_same_participant_is_idempotent():
     second = client.post(
         "/reconciliation/mappings/approve",
         json={
-            "zoom_email": zoom_email,
+            "source_email": zoom_email,
             "registered_participant_id": mapped_participant_id,
             "approved_by": "pytest",
         },
@@ -462,7 +462,7 @@ def test_approve_mapping_unknown_participant():
     response = client.post(
         "/reconciliation/mappings/approve",
         json={
-            "zoom_email": "definitely-not-mapped-yet@example.com",
+            "source_email": "definitely-not-mapped-yet@example.com",
             "registered_participant_id": 999999999,
             "approved_by": "pytest",
         },
@@ -522,7 +522,7 @@ def test_unmatched_attendee(test_participant):
         reporting_cycle_id=cycle["id"],
     ).delete()
     session.query(ReconciliationMapping).filter_by(
-        zoom_email=zoom_email
+        source_email=zoom_email
     ).delete()
     session.query(UnmatchedAttendee).filter_by(id=row.id).delete()
     session.commit()
@@ -543,7 +543,7 @@ def test_approve_mapping_resolves_pending_row_and_writes_attendance(
     response = client.post(
         "/reconciliation/mappings/approve",
         json={
-            "zoom_email": fixture["zoom_email"],
+            "source_email": fixture["zoom_email"],
             "registered_participant_id": fixture["participant_id"],
             "approved_by": "pytest",
         },
@@ -638,7 +638,7 @@ def test_reset_approved_row_warns_about_side_effects(test_unmatched_attendee):
     approve = client.post(
         "/reconciliation/mappings/approve",
         json={
-            "zoom_email": fixture["zoom_email"],
+            "source_email": fixture["zoom_email"],
             "registered_participant_id": fixture["participant_id"],
             "approved_by": "pytest",
         },

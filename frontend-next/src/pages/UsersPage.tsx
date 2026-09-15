@@ -36,6 +36,7 @@ const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin',
   admin: 'Admin',
   service: 'Service',
+  send_engine: 'Send engine',
 }
 
 /**

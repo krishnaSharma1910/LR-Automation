@@ -719,6 +719,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/send-engine/groups/{group_id}/participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Group Participants */
+        get: operations["group_participants_send_engine_groups__group_id__participants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/send-engine/groups/by-external-ref/{external_ref}/participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Group Participants By External Ref
+         * @description For the transition only: "Get Groups for Campaign" stays on
+         *     Dataverse, so the flow holds a Dataverse Group GUID, not a
+         *     Postgres id. A separate path keeps the two kinds of id from
+         *     ever being confused. A GUID with no matching group is a 404,
+         *     so an unpopulated groups table fails the run loudly instead of
+         *     inviting nobody.
+         */
+        get: operations["group_participants_by_external_ref_send_engine_groups_by_external_ref__external_ref__participants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/send-engine/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Log Delivery
+         * @description 201 for a new recipient row, 200 for a repeat report of one
+         *     already logged - never 409, which would fail the flow run for
+         *     behaviour that is correct.
+         */
+        post: operations["log_delivery_send_engine_deliveries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -965,6 +1029,62 @@ export interface components {
             id: number;
             /** Label */
             label: string;
+        };
+        /** DeliveryLogOut */
+        DeliveryLogOut: {
+            /** Session Id */
+            session_id: number;
+            /** Recipient Id */
+            recipient_id: number;
+            /** Delivery Status */
+            delivery_status: string;
+            /** Attempt Count */
+            attempt_count: number;
+        };
+        /**
+         * DeliveryLogRequest
+         * @description One recipient's delivery, reported by the send engine for a
+         *     Dataverse Campaign (contract D17). The session is found or
+         *     created by campaign_external_ref, so a Campaign with no Postgres
+         *     row yet still lands in scheduled_sessions.
+         *
+         *     Every field is required as a key, even where null is allowed,
+         *     and unknown keys are refused: a misnamed field in the flow then
+         *     fails on staging instead of silently storing null.
+         *
+         *     Option-set fields take the Dataverse integers verbatim.
+         */
+        DeliveryLogRequest: {
+            /** Campaign External Ref */
+            campaign_external_ref: string;
+            /** Subject */
+            subject: string | null;
+            /** Webinar Title */
+            webinar_title: string | null;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /**
+             * End Time Utc
+             * Format: date-time
+             */
+            end_time_utc: string;
+            /** Session Type */
+            session_type: number;
+            /** Delivery Method */
+            delivery_method: number | null;
+            /** Participant Id */
+            participant_id: number;
+            /** Recipient Name */
+            recipient_name: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Delivery Status */
+            delivery_status: number;
+            /** Error Detail */
+            error_detail: string | null;
         };
         /** FileProcessResultOut */
         FileProcessResultOut: {
@@ -1217,6 +1337,23 @@ export interface components {
             changed_by: string;
         };
         /**
+         * RecipientOut
+         * @description Exactly what the send engine reads, and nothing speculative:
+         *     Stream B confirmed the flow uses one participant field
+         *     (new_email). name and id identify the row; is_spoc lets the
+         *     caller see what include_spocs did.
+         */
+        RecipientOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /** Is Spoc */
+            is_spoc: boolean;
+        };
+        /**
          * ReconciliationApproveRequest
          * @description Body for approving a pending review candidate as a
          *     permanent mapping - the API's equivalent of what
@@ -1227,8 +1364,8 @@ export interface components {
          *     confirm them.
          */
         ReconciliationApproveRequest: {
-            /** Zoom Email */
-            zoom_email: string;
+            /** Source Email */
+            source_email: string;
             /** Registered Participant Id */
             registered_participant_id: number;
             /** Reason */
@@ -1240,8 +1377,8 @@ export interface components {
         ReconciliationMappingOut: {
             /** Id */
             id: number;
-            /** Zoom Email */
-            zoom_email: string;
+            /** Source Email */
+            source_email: string;
             /** Registered Participant Id */
             registered_participant_id: number;
             /** Registered Participant Name */
@@ -2753,6 +2890,107 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    group_participants_send_engine_groups__group_id__participants_get: {
+        parameters: {
+            query: {
+                /** @description Required, with no default. Whether a SPOC is invited is the campaign's decision, so the caller must state it. */
+                include_spocs: boolean;
+            };
+            header?: never;
+            path: {
+                group_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    group_participants_by_external_ref_send_engine_groups_by_external_ref__external_ref__participants_get: {
+        parameters: {
+            query: {
+                /** @description Required, with no default. Whether a SPOC is invited is the campaign's decision, so the caller must state it. */
+                include_spocs: boolean;
+            };
+            header?: never;
+            path: {
+                external_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    log_delivery_send_engine_deliveries_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryLogRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryLogOut"];
+                };
             };
             /** @description Validation Error */
             422: {

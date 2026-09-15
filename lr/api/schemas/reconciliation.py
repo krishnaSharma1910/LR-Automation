@@ -7,7 +7,7 @@ class ReconciliationMappingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    zoom_email: str
+    source_email: str
     registered_participant_id: int
     registered_participant_name: str
     registered_participant_email: str
@@ -39,7 +39,9 @@ class ReconciliationApproveRequest(BaseModel):
     confirm them.
     """
 
-    zoom_email: str
+    # The address the attendee joined with. Named for no provider:
+    # Teams attendance arrives through the same mapping as Zoom.
+    source_email: str
     registered_participant_id: int
     reason: str | None = None
     approved_by: str

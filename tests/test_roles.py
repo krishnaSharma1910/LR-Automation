@@ -35,6 +35,7 @@ Author:
 =========================================================
 """
 
+import os
 import re
 
 import pytest
@@ -56,15 +57,29 @@ ACCOUNTS = {
     "admin": "pytest.roles.admin@nasscomfoundation.org",
     "super_admin": "pytest.roles.super@nasscomfoundation.org",
     "service": "pytest.roles.service@nasscomfoundation.org",
+    "send_engine": "pytest.roles.sendengine@nasscomfoundation.org",
 }
 
 # Reachable without any login at all.
 PUBLIC = {("POST", "/auth/login"), ("GET", "/health")}
 
-# The service role's complete permission set. An endpoint a
-# service account may call is added here deliberately, in the same
-# change that adds the route - never inferred.
+# Each machine role's complete permission set. An endpoint a machine
+# account may call is added here deliberately, in the same change
+# that adds the route - never inferred.
 SERVICE_ALLOWED = {("GET", "/auth/me"), ("POST", "/auth/logout")}
+
+SEND_ENGINE_ALLOWED = {
+    ("GET", "/auth/me"),
+    ("POST", "/auth/logout"),
+    ("GET", "/send-engine/groups/{group_id}/participants"),
+    ("GET", "/send-engine/groups/by-external-ref/{external_ref}/participants"),
+    ("POST", "/send-engine/deliveries"),
+}
+
+# Send-engine routes 404 while their switch is off (see
+# lr/api/routers/send_engine.py); it is on for this module so the
+# matrix sees the role check, not the switch.
+SEND_ENGINE_SWITCH = "SEND_ENGINE_ENABLED"
 
 # Never a real row, so a route that wrongly let a request through
 # would 404 rather than act on real data.
@@ -101,6 +116,9 @@ def _delete_accounts(emails) -> None:
 @pytest.fixture(scope="module")
 def tokens():
 
+    previous_switch = os.environ.get(SEND_ENGINE_SWITCH)
+    os.environ[SEND_ENGINE_SWITCH] = "true"
+
     _delete_accounts(ACCOUNTS.values())
 
     session = get_session()
@@ -120,6 +138,10 @@ def tokens():
         yield issued
     finally:
         _delete_accounts(ACCOUNTS.values())
+        if previous_switch is None:
+            os.environ.pop(SEND_ENGINE_SWITCH, None)
+        else:
+            os.environ[SEND_ENGINE_SWITCH] = previous_switch
 
 
 # ---------------------------------------------------------
@@ -131,10 +153,13 @@ def test_human_roles_keep_their_ladder():
     assert roles_for("super_admin") == {"admin", "super_admin"}
 
 
-def test_service_is_not_on_the_admin_ladder():
-    assert roles_for("service") == {"service"}
-    assert "admin" not in roles_for("service")
-    assert "service" not in roles_for("admin") | roles_for("super_admin")
+@pytest.mark.parametrize("machine_role", ["service", "send_engine"])
+def test_machine_roles_are_isolated_branches(machine_role):
+    assert roles_for(machine_role) == {machine_role}
+    others = ROLES - {machine_role}
+    assert not roles_for(machine_role) & others
+    for other in others:
+        assert machine_role not in roles_for(other)
 
 
 @pytest.mark.parametrize("role", ["", "Admin", "SUPER_ADMIN", "superadmin", "root"])
@@ -205,19 +230,34 @@ def test_login_reports_only_the_service_grant(tokens):
     assert me.json()["roles"] == ["service"]
 
 
+@pytest.mark.parametrize("role,allowed", [
+    ("service", SERVICE_ALLOWED),
+    ("send_engine", SEND_ENGINE_ALLOWED),
+])
 @pytest.mark.parametrize(
     "method,path", [op for op in _operations() if op not in PUBLIC]
 )
-def test_service_account_is_refused_outside_its_permission_set(tokens, method, path):
+def test_machine_account_is_refused_outside_its_permission_set(
+    tokens, role, allowed, method, path
+):
 
-    response = client.request(method, _url(path), headers=_auth(tokens["service"]))
+    response = client.request(method, _url(path), headers=_auth(tokens[role]))
 
-    if (method, path) in SERVICE_ALLOWED:
+    if (method, path) in allowed:
         assert response.status_code != 403, f"{method} {path}"
     else:
         assert response.status_code == 403, (
-            f"{method} {path} returned {response.status_code} to a service account"
+            f"{method} {path} returned {response.status_code} to a {role} account"
         )
+
+
+def test_every_allowed_operation_exists():
+    """A permission for a route that was renamed or removed would
+    otherwise sit in the lists above, silently granting nothing."""
+
+    operations = set(_operations())
+    assert SERVICE_ALLOWED <= operations
+    assert SEND_ENGINE_ALLOWED <= operations
 
 
 @pytest.mark.parametrize(
@@ -230,9 +270,17 @@ def test_human_roles_keep_their_read_access(tokens, path):
 
     url = _url(path)
 
-    assert client.get(url, headers=_auth(tokens["super_admin"])).status_code != 403
-
+    super_admin_status = client.get(url, headers=_auth(tokens["super_admin"])).status_code
     admin_status = client.get(url, headers=_auth(tokens["admin"])).status_code
+
+    # Recipient lists are for the send engine's account only - no
+    # human tier reads them through the API.
+    if path.startswith("/send-engine"):
+        assert super_admin_status == 403
+        assert admin_status == 403
+        return
+
+    assert super_admin_status != 403
 
     if path.startswith("/users"):
         assert admin_status == 403

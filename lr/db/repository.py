@@ -100,7 +100,9 @@ def load_reconciliation_mappings(session):
     active=True mappings. Shape matches exactly: columns
     zoom_email/registered_email, both already normalized
     (stripped/lowercased) at write time - see
-    ReconciliationMapping in lr/db/models.py.
+    ReconciliationMapping in lr/db/models.py. The DataFrame keeps
+    the Reconciliation Master's "zoom_email" column name; only the
+    table column was renamed (to source_email).
     """
 
     rows = session.execute(
@@ -115,7 +117,7 @@ def load_reconciliation_mappings(session):
     return pd.DataFrame(
         [
             {
-                "zoom_email": mapping.zoom_email,
+                "zoom_email": mapping.source_email,
                 "registered_email": registered_email,
             }
             for mapping, registered_email in rows

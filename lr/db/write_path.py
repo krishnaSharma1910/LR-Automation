@@ -545,7 +545,7 @@ def promote_reconciliation_suggestions(
 
         already_known = session.execute(
             select(ReconciliationMapping).where(
-                ReconciliationMapping.zoom_email == zoom_email
+                ReconciliationMapping.source_email == zoom_email
             )
         ).scalar_one_or_none()
 
@@ -561,7 +561,7 @@ def promote_reconciliation_suggestions(
 
         session.add(
             ReconciliationMapping(
-                zoom_email=zoom_email,
+                source_email=zoom_email,
                 registered_participant_id=participant.id,
                 reason=row.get("reason", "Username match"),
                 confidence=int(row.get("confidence", 100)),
