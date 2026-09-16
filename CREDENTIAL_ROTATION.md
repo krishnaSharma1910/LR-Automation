@@ -1,5 +1,34 @@
 # Moving off the shared Neon root credential
 
+> **Status, 2026-09-16: blocked, abandoned. `neondb_owner`'s password
+> was reset directly instead.** The `lr_app` role described below was
+> created on both branches, and deleted once this was found: the
+> ownership transfer in Step 1b (`ALTER TABLE ... OWNER TO lr_app`)
+> requires the connected role to hold membership in the role it's
+> assigning ownership to, and `neondb_owner` held membership in
+> nothing - `pg_auth_members` returned zero rows for it. It could not
+> grant itself that membership either, and Neon's console offers no
+> way to connect as `neon_superuser`, the role that could have. So the
+> transfer was impossible from the console, with no privileged-enough
+> role reachable to do it another way.
+>
+> The "simpler alternative" this doc offered
+> (`GRANT neondb_owner TO lr_app`) was reconsidered rather than tried:
+> it makes `lr_app` fully equivalent to `neondb_owner` for every
+> privilege, not narrower in any way that matters - not meaningfully
+> different from staying on `neondb_owner` directly, so it wasn't
+> worth the extra role for what it would have bought.
+>
+> Both Render services are back on `neondb_owner` with the new, reset
+> password, verified end to end. This closes the original exposure
+> (the old password no longer works), even though the app still runs
+> as the database's root role.
+>
+> Kept below as a record of the plan and why it didn't work, in case
+> Neon ever exposes a way to connect as `neon_superuser` or otherwise
+> lets a database owner delegate ownership it doesn't itself hold
+> membership over. Nothing here is actionable today.
+
 Why: `neondb_owner`'s password has been pasted in plain text in this
 project's own chat tool-call history repeatedly, on both the
 production and staging branches (Neon branches inherit a parent's

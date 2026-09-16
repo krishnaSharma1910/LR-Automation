@@ -527,13 +527,18 @@ risk as a genuinely empty group, and is tested as its own case.
 **D42 - no action needed.** `session_type` stays nullable, as already
 built.
 
-**Credential rotation - specified, not executed.** `CREDENTIAL_ROTATION.md`
-has the exact grants for a new `lr_app` role (ownership transfer, so
-Alembic's DDL keeps working) and the expand/contract sequence. Per
-the round's instruction, every step runs in the Neon and Render
-consoles, by Krishna; nothing here touched either console for this,
-and no rotated value passed through this session. The AI stream's
-verification afterward is scoped to what needs no database
-credential: `/health`, a forged-login probe that exercises a real
-query without needing a valid account, and the Neon MCP connector
-(which authenticates via its own API token, not the database role).
+**Credential rotation - specified, then found blocked, then resolved a
+different way.** `CREDENTIAL_ROTATION.md`'s `lr_app` plan (ownership
+transfer, so Alembic's DDL keeps working) turned out to be
+irrunnable from the Neon console: `ALTER TABLE ... OWNER TO lr_app`
+needs the connected role to hold membership in `lr_app`, and
+`neondb_owner` held membership in nothing, with no way to reach
+`neon_superuser` from the console to grant it. Krishna's own read on
+this - that a create-a-new-table smoke test would have passed while
+missing the real gap (altering an *existing*, still-`neondb_owner`
+-owned table) - was checked against this stream's prediction before
+anything was run, and agreed. `lr_app` was abandoned; `neondb_owner`'s
+password was reset directly instead, which still closes the original
+exposure (the old value no longer authenticates), even though the app
+keeps running as the database's root role. See the status note at the
+top of `CREDENTIAL_ROTATION.md`.
