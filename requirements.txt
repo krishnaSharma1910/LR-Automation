@@ -18,7 +18,17 @@ email-validator==2.3.0
 # Testing (tests/) - run with: pytest tests/test_api.py -v
 httpx==0.28.1
 pytest==9.1.1
+respx==0.23.1
 
 # Auth (lr/api/security.py) - login, password hashing, JWT sessions
 bcrypt==5.0.0
 pyjwt==2.13.0
+
+# Microsoft Graph (lr/graph) - Teams meeting creation via client-credentials
+# OAuth2. msal handles token acquisition/caching; httpx (above) makes the
+# actual Graph HTTP calls. tzdata supplies the IANA database zoneinfo needs
+# on Windows, where Python has none bundled - without it, ZoneInfo("Asia/
+# Kolkata") raises on a local dev machine even though it works on Render's
+# Linux container.
+msal==1.36.0
+tzdata==2026.4

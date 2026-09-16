@@ -936,9 +936,18 @@ class ScheduledSession(Base):
 
     Deliberately absent until something writes them: an invitation
     send status (the transition rows have none that would be true -
-    "draft" on an already-sent Campaign is false data), the target
-    distribution list, and the Graph meeting columns. They land with
-    the Graph send path, same reasoning as E5.
+    "draft" on an already-sent Campaign is false data), and the
+    target distribution list.
+
+    The graph_* columns are POST /sessions/{id}/meeting's output
+    (lr/api/routers/graph_meetings.py) - a Teams meeting created via
+    Microsoft Graph for this session. graph_event_id is the
+    idempotency marker (see graph_meeting_service.py): it is always
+    present the moment Graph returns success, unlike
+    graph_online_meeting_id, which is resolved by a second,
+    best-effort Graph lookup that can briefly lag behind the first
+    call and so must tolerate staying null on an otherwise-successful
+    creation.
     """
 
     __tablename__ = "scheduled_sessions"
@@ -952,6 +961,13 @@ class ScheduledSession(Base):
             "ck_scheduled_sessions_lifecycle_status",
         ),
         *_external_ref_constraints("scheduled_sessions"),
+        UniqueConstraint(
+            "graph_event_id", name="uq_scheduled_sessions_graph_event_id"
+        ),
+        UniqueConstraint(
+            "graph_online_meeting_id",
+            name="uq_scheduled_sessions_graph_online_meeting_id",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -984,6 +1000,17 @@ class ScheduledSession(Base):
 
     external_system: Mapped[str | None] = mapped_column(String(50), nullable=True)
     external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Set together by POST /sessions/{id}/meeting - see class
+    # docstring. All nullable: no row has these until that endpoint
+    # is called on it, and graph_online_meeting_id can stay null even
+    # after a successful call (see graph_meeting_service.py).
+    graph_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    graph_online_meeting_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    graph_join_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    graph_ical_uid: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow

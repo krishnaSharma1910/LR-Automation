@@ -542,3 +542,77 @@ password was reset directly instead, which still closes the original
 exposure (the old value no longer authenticates), even though the app
 keeps running as the database's root role. See the status note at the
 top of `CREDENTIAL_ROTATION.md`.
+
+---
+
+## Graph-direct meeting creation - MSAL client, IST rendering, idempotency
+
+*2026-09-16, same day. Attendance retrieval (clause 13) stays blocked
+on IT granting `OnlineMeetingArtifact.Read.All` (admin consent) and a
+per-organiser Teams application access policy, requested again this
+round with the outstanding items from clause 7's original ask now
+listed in full (Exchange RBAC scoping, a licensed organiser mailbox,
+the exact M365 SKU). Everything below needs neither permission, so it
+was built ahead of that answer rather than waiting on it.*
+
+**Built.** `lr/graph/` - MSAL client-credentials token acquisition
+(`auth.py`, deliberately not import-time-fatal the way
+`JWT_SECRET_KEY` is: Graph credentials gate one feature, not the whole
+app, so an unconfigured deployment answers 502 on the one route that
+needs them rather than failing to boot) and Graph event creation
+(`client.py`, two calls - `POST /events` for the meeting, then a
+follow-up `GET /onlineMeetings?$filter=...` to resolve the Teams
+`onlineMeeting` id attendance retrieval will need later, since the
+first call's response doesn't carry it). `POST
+/sessions/{id}/meeting` (`lr/api/routers/graph_meetings.py`,
+admin-only - not `send_engine`, which stays a narrow
+read-recipients/log-deliveries credential) creates the meeting and
+stores `graph_event_id`, `graph_online_meeting_id`, `graph_join_url`,
+`graph_ical_uid` on the `scheduled_sessions` row (migration
+`dec0e834b106`). Standalone, not called from inside
+`create_or_update_session()` - that already retries on a DB race, and
+wrapping a slow external call in a retry-on-race block risks firing
+Graph twice.
+
+**IST rendering built and pinned to a hard reference.**
+`lr/graph/timezones.py` converts a stored UTC timestamp to the
+naive-local-plus-Windows-zone-name pair Graph's event API requires
+(`"India Standard Time"`, not the IANA `"Asia/Kolkata"` this codebase
+otherwise stores - forwarding the stored value verbatim would be
+silently wrong). Tested against the confirmed reference:
+`2026-09-10T09:30:00Z` renders `15:00:00`/`"India Standard Time"`; the
+paired `ends_at` (`10:30:00Z`) renders `16:00:00` - both asserted
+against their own raw UTC digits too, so a regression that dropped the
+zone shift would fail even though the wrong output still "looks like"
+a plausible afternoon time to anyone checking only from India.
+
+**Idempotency (item C) - reuses `graph_event_id`, not a new column.**
+Confirmed with Krishna: the original ask named
+`scheduled_sessions.idempotency_key`, but no caller has a distinct
+value to put in one - `graph_event_id` already is the fact being
+checked ("already set" = "already created"), and it's always present
+the instant Graph returns success, unlike `graph_online_meeting_id`,
+which can lag a beat behind on a genuinely successful call. Checked
+under `SELECT ... FOR UPDATE` at the top of
+`create_meeting_for_session()`, closing same-session concurrent
+retries; a crash between a successful Graph call and the commit that
+records it is not closed (clause 16 excludes a system-wide outbox) -
+mitigated by logging the full Graph response before the write, same
+accepted trade-off class as D17.
+
+**Attendance retrieval - specified, not built**, so the build starts
+immediately once IT answers: the two-call report shape
+(`attendanceReports` list, then `?$expand=attendanceRecords`), a new
+`TeamsParser` landing on the exact DataFrame shape `ZoomParser`
+already produces so `EmailReconciliation`/`NameReconciliation` are
+reused unchanged (clause 13), and a new `graph_attendance_raw` table
+(not a column - attendance reports can legitimately be re-fetched, and
+a table preserves that history) to retain the raw response so matching
+can be re-run without re-hitting Graph. No migration or model lands
+for this yet.
+
+304 backend tests pass (`tests/test_graph_timezones.py`,
+`tests/test_graph_client.py` against a mocked Graph API via `respx`,
+`tests/test_graph_meetings.py` against a real database). Migration
+`dec0e834b106` round-tripped (`upgrade`/`downgrade`/`upgrade`) against
+local Postgres.
