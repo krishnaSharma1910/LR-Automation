@@ -42,6 +42,31 @@ are live), proven out end-to-end rather than left as an unexecuted plan.
 > locally and in production: they are genuinely different user tables.
 > Real accounts created in the deployed app exist only on Neon.
 
+### Checklist: shipping a change with a migration in it
+
+This has been re-derived from first principles more than once instead
+of just being followed - now a checklist, not a thing to reason through
+again each round:
+
+1. Write the migration, run `alembic upgrade head` / `downgrade -1` /
+   `upgrade head` locally to prove it round-trips (against localhost,
+   per the box above - this is a syntax/logic check, not a deploy).
+2. Apply the **same** migration to Neon production, and confirm with
+   `SELECT version_num FROM alembic_version` on Neon itself - not
+   inferred from step 1 succeeding.
+3. **Only then** `git push` to `main`. Render auto-deploys from `main`,
+   so a push before step 2 puts already-deployed code in front of a
+   schema it doesn't have yet - fine if truly nothing queries the new
+   shape yet, a real outage if anything does.
+4. If a `send-engine-staging`-style branch exists and needs the same
+   change, apply it there too, in the same sitting - not "later,
+   when something needs it." Two branches silently drifting apart is
+   exactly what produced the false "staging schema was wiped" alarm on
+   2026-09-16 (see ARCHITECTURE_CONTRACT.md's Graph-direct entries):
+   the real cause was one branch simply never having gotten a
+   migration the other one had. Parity is cheaper than re-diagnosing
+   the gap later.
+
 All three were provisioned and configured via each platform's REST API
 directly (Render and Vercel personal access tokens, both stored in the
 gitignored `.env` — see the "Deployment tooling credentials" comment

@@ -245,6 +245,44 @@ A passing run: 5 rows, `recipients` matching 4/3/4/3/4 in some order,
 `sent` equal to `recipients` on every row, `failed` = 0,
 `max_attempts` = 1, `session_type` null on all five.
 
+## What a green flow run does not prove
+
+*Added 2026-09-17 after Stream B's Run 1 found a pre-existing flow
+defect: `HasFailures` is only set inside the "Attempt Send" scope, so
+a failure BEFORE that - a bad Template lookup, a Login failure, a
+failed participants GET - leaves the Campaign marked "Sent" with zero
+participants processed, and the run itself reports Succeeded.*
+
+The D40 409 guard (`lr/api/services/send_engine_service.py`'s
+`EmptyRecipientListError`) does not catch this. It's correctly placed
+to catch an empty *recipient list* - but it sits one layer past where
+this failure happens: if the flow never reaches the participants GET
+at all, there is no request for the guard to answer, empty or
+otherwise. A green flow run is evidence the flow reported success, not
+evidence anything was actually sent - the two came apart in exactly
+this run.
+
+**The signature of this failure on this side**: a `scheduled_sessions`
+row with zero `session_recipients` rows. `POST /send-engine/sessions`
+succeeded (or the D23 fallback stub exists) but no delivery for it was
+ever logged - the mirror image of the "5 rows, 18 recipients" table
+above, invisible to the flow side because nothing there ever calls
+back to report the gap.
+
+**Reconciliation check - specified here, not built yet**: after a
+campaign run, for each `scheduled_sessions` row posted this run,
+`count(session_recipients WHERE session_id = ...)` should equal that
+Dataverse group's actual membership count (the same number
+`GET /send-engine/groups/.../participants` would resolve to, via
+`send_engine_service.list_recipients()`). A mismatch - and especially
+a session with a real `/sessions` row but **zero** recipients - is
+this failure's signature, checkable entirely from data already
+written, with no new column or flow change needed. Not built this
+round: specifying it here so a future round can build it against a
+firm shape rather than re-deriving one, same as attendance retrieval
+was specified before it was built (see ARCHITECTURE_CONTRACT.md's
+Graph-direct entries).
+
 ## Rolling back
 
 Unset `SEND_ENGINE_ENABLED` on production (or set it to anything but

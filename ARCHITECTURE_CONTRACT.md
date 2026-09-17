@@ -664,3 +664,22 @@ then write it to the report."
 `tests/test_graph_client.py`'s new attendance cases,
 `tests/test_graph_attendance.py`); 326 total passing. Migration
 `8d2b85111045` round-tripped locally.
+
+---
+
+## Stream B Run 1: a green flow run is not evidence of a send
+
+*2026-09-17. Stream B found a pre-existing defect: the flow's
+`HasFailures` is only set inside "Attempt Send," so a failure before
+that (Template lookup, Login, the participants GET) leaves the
+Campaign marked "Sent" and the run reporting Succeeded, with zero
+participants actually processed.*
+
+The D40 409 guard is correctly built but sits one layer too deep to
+catch this - it answers "is the resolved recipient list empty," which
+presupposes the participants GET was reached at all. Full account of
+what this does and doesn't cover, plus a specified (not yet built)
+reconciliation check - `session_recipients` count per session should
+equal that group's actual membership - is in `SEND_ENGINE_STAGING.md`,
+"What a green flow run does not prove." Kept there rather than
+duplicated here since it's staging-run detail, not a contract clause.
