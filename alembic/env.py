@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy import pool
+from sqlalchemy.engine import make_url
 
 from alembic import context
 
@@ -44,6 +45,15 @@ if config.config_file_name is not None:
 # add your model's MetaData object here
 # for 'autogenerate' support
 target_metadata = Base.metadata
+
+# Stated, not inferred: "Running upgrade ... -> ..." on its own reads as
+# environment-agnostic even though DATABASE_URL is whatever this process's
+# environment happens to hold right now - the exact ambiguity that has
+# already produced more than one silently-wrong "migration applied" claim
+# (see DEPLOYMENT.md). No credentials in this line - make_url() gives the
+# host/database without touching username/password.
+_target = make_url(DATABASE_URL)
+print(f"alembic target: {_target.host or '(local file)'}/{_target.database}")
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
