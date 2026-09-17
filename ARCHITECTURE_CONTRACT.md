@@ -616,3 +616,51 @@ for this yet.
 `tests/test_graph_meetings.py` against a real database). Migration
 `dec0e834b106` round-tripped (`upgrade`/`downgrade`/`upgrade`) against
 local Postgres.
+
+---
+
+## Item D built: attendance retrieval, stubbed on IT's two grants
+
+*2026-09-17. Built against the spec above, not against attendance data
+IT hasn't unblocked yet - the Graph calls are complete and tested
+against a mock, but return 401/403 live until
+`OnlineMeetingArtifact.Read.All` and the per-organiser Teams
+application access policy both land. A focused escalation on the
+policy specifically went out this round - it's the one item with no
+answer recorded, and the one whose absence fails silently (empty
+report, not an auth error) rather than loudly.*
+
+**Built.** `lr/graph/client.py` gained `list_attendance_reports()` and
+`get_attendance_report()` (the two-call shape the spec named: list a
+meeting's reports, then fetch one with `$expand=attendanceRecords`).
+`graph_attendance_raw` (migration `8d2b85111045`) stores each fetch as
+its own row - a report can legitimately be fetched more than once, so
+this is history, not a value a re-fetch overwrites. `TeamsParser`
+(`lr/parsers/teams_parser.py`) normalizes one stored report into the
+**exact** column shape `ZoomParser` produces (`ZOOM_COLUMNS` literally,
+not "similar" - `AttendanceMapper`, `DuplicateHandler` and
+`NameReconciliation` all key on those literal strings, confirmed by
+reading each one rather than assumed). `POST
+/sessions/{id}/attendance/fetch` and `GET
+/sessions/{id}/attendance/reconciliation`
+(`lr/api/services/graph_attendance_service.py`, admin-only) run the
+stored data through the unchanged ladder - `TeamsParser` ->
+`DuplicateHandler.aggregate` -> `AttendanceMapper.map` ->
+`classify_unmatched_attendees` -> `EmailReconciliation.reconcile` ->
+`NameReconciliation.reconcile` - exactly as clause 13 specified, and
+tested end-to-end against a real participant set (an exact-email
+match, a same-username-different-domain match caught by
+`EmailReconciliation`, and a nonsense name/email confirmed to fall
+through to `NameReconciliation` unmatched).
+
+**Deliberately stops short of writing `AttendanceRecord`/
+`UnmatchedAttendee` rows or touching reporting-cycle/Excel generation**
+- `scheduled_sessions` has no `reporting_cycle`/`technology` tie yet,
+and wiring that is separate, larger work the written spec didn't cover
+either. This round answers "what would reconciliation find," not "and
+then write it to the report."
+
+22 new backend tests (`tests/test_teams_parser.py`,
+`tests/test_graph_client.py`'s new attendance cases,
+`tests/test_graph_attendance.py`); 326 total passing. Migration
+`8d2b85111045` round-tripped locally.

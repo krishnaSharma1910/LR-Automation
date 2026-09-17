@@ -10,8 +10,11 @@ Purpose:
     real network call, no real credentials. Covers the two-call
     sequence (event POST, then the onlineMeeting id lookup by
     joinUrl), the propagation-delay case where that second call
-    finds nothing yet, and that a non-2xx response raises
-    GraphRequestError rather than being swallowed.
+    finds nothing yet, that a non-2xx response raises
+    GraphRequestError rather than being swallowed, and the two
+    attendance-retrieval calls (list reports, then one expanded
+    report) that cannot be exercised live yet (still blocked on IT
+    permissions) but are fully covered against a mock here.
 
 Usage:
     pytest tests/test_graph_client.py -v
@@ -31,7 +34,13 @@ import httpx
 import pytest
 import respx
 
-from lr.graph.client import GRAPH_BASE_URL, GraphRequestError, create_teams_meeting
+from lr.graph.client import (
+    GRAPH_BASE_URL,
+    GraphRequestError,
+    create_teams_meeting,
+    get_attendance_report,
+    list_attendance_reports,
+)
 
 ORGANISER = "organiser@example.com"
 START = datetime(2026, 9, 10, 9, 30, tzinfo=timezone.utc)
@@ -130,5 +139,82 @@ def test_a_failed_event_creation_raises_graph_request_error():
             end_utc=END,
             webinar_title=None,
         )
+
+    assert exc_info.value.status_code == 403
+
+
+ONLINE_MEETING_ID = "MSo123abc"
+
+
+@respx.mock
+def test_list_attendance_reports_returns_the_value_array():
+    url = (
+        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{ONLINE_MEETING_ID}/attendanceReports"
+    )
+    respx.get(url).mock(
+        return_value=httpx.Response(
+            200,
+            json={"value": [{"id": "report-1"}, {"id": "report-2"}]},
+        )
+    )
+
+    reports = list_attendance_reports(ORGANISER, ONLINE_MEETING_ID)
+
+    assert [r["id"] for r in reports] == ["report-1", "report-2"]
+
+
+@respx.mock
+def test_list_attendance_reports_empty_value_returns_empty_list():
+    url = (
+        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{ONLINE_MEETING_ID}/attendanceReports"
+    )
+    respx.get(url).mock(return_value=httpx.Response(200, json={"value": []}))
+
+    assert list_attendance_reports(ORGANISER, ONLINE_MEETING_ID) == []
+
+
+@respx.mock
+def test_get_attendance_report_expands_attendance_records():
+    url = (
+        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{ONLINE_MEETING_ID}/attendanceReports/report-1"
+    )
+    route = respx.get(url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "report-1",
+                "attendanceRecords": [
+                    {"emailAddress": "jane@example.com", "totalAttendanceInSeconds": 1800}
+                ],
+            },
+        )
+    )
+
+    report = get_attendance_report(ORGANISER, ONLINE_MEETING_ID, "report-1")
+
+    assert route.called
+    assert route.calls[0].request.url.params["$expand"] == "attendanceRecords"
+    assert report["attendanceRecords"][0]["emailAddress"] == "jane@example.com"
+
+
+@respx.mock
+def test_attendance_calls_raise_graph_request_error_on_403():
+    """The exact response IT's missing grant produces today - both
+    the permission and the per-organiser policy are still unblocked
+    asks, so this is the expected failure mode, not a bug."""
+
+    url = (
+        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{ONLINE_MEETING_ID}/attendanceReports"
+    )
+    respx.get(url).mock(
+        return_value=httpx.Response(403, json={"error": {"message": "Forbidden"}})
+    )
+
+    with pytest.raises(GraphRequestError) as exc_info:
+        list_attendance_reports(ORGANISER, ONLINE_MEETING_ID)
 
     assert exc_info.value.status_code == 403

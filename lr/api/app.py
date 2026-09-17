@@ -48,6 +48,7 @@ from lr.api.routers import (
     users,
     send_engine,
     graph_meetings,
+    graph_attendance,
 )
 from lr.api.services import analytics_service
 
@@ -141,6 +142,7 @@ def create_app() -> FastAPI:
     app.include_router(users.router)
     app.include_router(send_engine.router)
     app.include_router(graph_meetings.router)
+    app.include_router(graph_attendance.router)
 
     @app.get("/health", tags=["health"])
     def health():

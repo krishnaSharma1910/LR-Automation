@@ -71,6 +71,7 @@ Author:
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -1064,6 +1065,41 @@ class SessionRecipient(Base):
     last_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class GraphAttendanceRaw(Base):
+    """
+    One fetch of one Microsoft Graph attendance report (item D) - a
+    dedicated table, not a column on ScheduledSession, because a
+    meeting's attendance report can legitimately be fetched more than
+    once (Graph reports can take time to finalize after a session
+    ends), so this is a 1:many history rather than a single value a
+    re-fetch would silently clobber. TeamsParser and the reconciliation
+    ladder re-run against raw_response without re-hitting Graph -
+    see lr/api/services/graph_attendance_service.py.
+    """
+
+    __tablename__ = "graph_attendance_raw"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scheduled_session_id: Mapped[int] = mapped_column(
+        ForeignKey("scheduled_sessions.id"), index=True
+    )
+
+    # Denormalized off the session row at fetch time: which Graph
+    # meeting/report this came from, so a row is self-describing even
+    # if the session's own graph_online_meeting_id ever changes.
+    graph_online_meeting_id: Mapped[str] = mapped_column(String(255))
+    graph_report_id: Mapped[str] = mapped_column(String(255))
+
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    raw_response: Mapped[dict] = mapped_column(JSON)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow

@@ -6,16 +6,25 @@ Module:
     client.py
 
 Purpose:
-    Creates a Teams meeting via Microsoft Graph for
-    lr/api/services/graph_meeting_service.py. This is the only
-    thing this module does - attendance retrieval is spec-only
-    for now (ARCHITECTURE_CONTRACT.md), not built here.
+    Microsoft Graph calls for lr/api/services/graph_meeting_service.py
+    (meeting creation) and lr/api/services/graph_attendance_service.py
+    (attendance retrieval).
 
-    Two Graph calls, not one: POST /events (with
+    Meeting creation is two Graph calls, not one: POST /events (with
     isOnlineMeeting=true) returns a joinUrl but not the Teams
-    onlineMeeting resource id that attendance retrieval will
-    later need - that id only comes back from a follow-up GET
-    filtered on the joinUrl it just returned.
+    onlineMeeting resource id that attendance retrieval needs - that
+    id only comes back from a follow-up GET filtered on the joinUrl
+    it just returned.
+
+    Attendance retrieval is also two calls: list a meeting's
+    attendanceReports (there can be more than one, e.g. a reconvened
+    session), then fetch one report with $expand=attendanceRecords for
+    the actual per-participant data. Both need
+    OnlineMeetingArtifact.Read.All (application permission, admin
+    consent) AND a per-organiser Teams application access policy -
+    neither granted yet (ARCHITECTURE_CONTRACT.md) - so these calls
+    are built and tested against a mocked Graph API but cannot be
+    exercised live until IT grants both.
 
 Version:
     v1.0.0
@@ -122,3 +131,28 @@ def create_teams_meeting(
         "graph_join_url": join_url,
         "graph_ical_uid": event["iCalUId"],
     }
+
+
+def list_attendance_reports(organiser_upn: str, online_meeting_id: str) -> list[dict]:
+    """Report summaries only (id, meetingStartDateTime, ...) - a
+    meeting can have more than one report, so this is always a list,
+    never a single fetch."""
+
+    url = (
+        f"{GRAPH_BASE_URL}/users/{quote(organiser_upn)}/onlineMeetings/"
+        f"{quote(online_meeting_id)}/attendanceReports"
+    )
+    return _get(url).get("value") or []
+
+
+def get_attendance_report(
+    organiser_upn: str, online_meeting_id: str, report_id: str
+) -> dict:
+    """One report, expanded to its per-participant attendanceRecords -
+    the shape TeamsParser.load() consumes (lr/parsers/teams_parser.py)."""
+
+    url = (
+        f"{GRAPH_BASE_URL}/users/{quote(organiser_upn)}/onlineMeetings/"
+        f"{quote(online_meeting_id)}/attendanceReports/{quote(report_id)}"
+    )
+    return _get(url, params={"$expand": "attendanceRecords"})
