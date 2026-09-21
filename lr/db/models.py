@@ -247,6 +247,22 @@ class Participant(Base):
         String(50), nullable=True
     )
 
+    # Row position within their company's worksheet, lower first.
+    # Exists because the roster-snapshot pipeline (see
+    # lr/db/roster_snapshot.py) has no other stable ordering to fall
+    # back on: a plain SELECT with no ORDER BY can return rows in a
+    # different order on every run, which is exactly what made
+    # September 2026's report reorder itself relative to August with
+    # no code change and no warning. Backfilled once from August 2026's
+    # workbook (the last report generated the old, pre-snapshot way,
+    # so its row order is the one everyone's used to reading) - see
+    # lr/db/backfill_roster_order.py. NULL for anyone who wasn't on
+    # that roster (new hires); they sort after everyone who has a
+    # value, in a stable id order, rather than being interleaved.
+    roster_order: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )

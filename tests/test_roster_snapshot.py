@@ -35,7 +35,7 @@ import pytest
 
 from lr.db import write_path
 from lr.db.models import Company, Participant
-from lr.db.roster_snapshot import capture_snapshot
+from lr.db.roster_snapshot import capture_snapshot, get_current_snapshot_rows
 from lr.db.sandbox_seed import seed_sandbox
 from lr.db.sandbox_session import get_sandbox_session
 
@@ -221,5 +221,56 @@ def test_snapshot_is_scoped_to_the_cycles_own_phase():
     # a data gap to fix, not a reason to silently drop someone.
     assert "no-phase@aon-seed.example" in phase1_emails
     assert "no-phase@aon-seed.example" in phase2_emails
+
+    session.close()
+
+
+def test_snapshot_rows_sort_by_roster_order_not_by_id():
+    """
+    Regression test for the September 2026 reorder bug: a plain
+    unordered SELECT let Postgres return roster rows in whatever
+    order it felt like (id order, incidentally), silently different
+    from the order everyone was used to reading off the old,
+    pre-snapshot August report. roster_order pins that order
+    explicitly - this proves both _company_roster_rows() (via
+    capture_snapshot) and get_current_snapshot_rows() (the read
+    path report generation actually uses) sort by it, id order be
+    damned, with NULL sorting last.
+    """
+
+    session = get_sandbox_session()
+
+    # Seeded id order is Asha, Rohit, Priya - assign roster_order
+    # to reverse that, and leave Priya's unset (simulating a new
+    # hire never captured in the legacy report this was backfilled
+    # from).
+    asha = _get_participant(session, "asha.menon@aon-seed.example")
+    rohit = _get_participant(session, "rohit.verma@aon-seed.example")
+    priya = _get_participant(session, "priya.nair@aon-seed.example")
+
+    asha.roster_order = 1
+    rohit.roster_order = 0
+    priya.roster_order = None
+    session.commit()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+
+    captured_emails = [row.email for row in capture_snapshot(session, cycle.id)]
+    aon_captured = [e for e in captured_emails if e.endswith("aon-seed.example")]
+
+    assert aon_captured == [
+        "rohit.verma@aon-seed.example",
+        "asha.menon@aon-seed.example",
+        "priya.nair@aon-seed.example",
+    ]
+
+    read_emails = [
+        row.email for row in get_current_snapshot_rows(session, cycle.id)
+    ]
+    aon_read = [e for e in read_emails if e.endswith("aon-seed.example")]
+
+    assert aon_read == aon_captured
 
     session.close()

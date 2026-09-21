@@ -141,10 +141,21 @@ def _company_roster_rows(
     phase-exclusive participants.
     """
 
+    # roster_order.is_(None) sorts False (0) before True (1), so
+    # anyone with a value comes first, in that order; anyone without
+    # one (a new hire added after the roster_order backfill) falls
+    # to the end, in a stable id order - never interleaved with the
+    # ordered rows. Without this, a plain unordered SELECT is free to
+    # return rows in whatever order Postgres feels like on a given
+    # run - see roster_order's own docstring on Participant.
     rows = session.execute(
         select(Participant, Company.name)
         .join(Company, Participant.company_id == Company.id)
         .where(Participant.is_active == True, Participant.is_spoc == False)  # noqa: E712
+        .order_by(
+            Participant.roster_order.is_(None), Participant.roster_order,
+            Participant.id,
+        )
     ).all()
 
     matched = []
@@ -188,10 +199,25 @@ def get_current_snapshot_rows(
     if cycle is None or cycle.snapshot_status != "frozen":
         return []
 
+    # Joined to the LIVE Participant row only for its roster_order -
+    # a rendering/sort concern, not one of the frozen historical
+    # fields (name/email/company_name/program_phase all still come
+    # from the snapshot row itself, untouched). Same ordering rule as
+    # _company_roster_rows(): a value sorts before NULL, then
+    # ascending, ties/NULLs broken by participant_id.
     return list(session.execute(
-        select(ReportingCycleParticipant).where(
+        select(ReportingCycleParticipant)
+        .join(
+            Participant,
+            ReportingCycleParticipant.participant_id == Participant.id,
+        )
+        .where(
             ReportingCycleParticipant.reporting_cycle_id == reporting_cycle_id,
             ReportingCycleParticipant.snapshot_version == cycle.latest_snapshot_version,
+        )
+        .order_by(
+            Participant.roster_order.is_(None), Participant.roster_order,
+            ReportingCycleParticipant.participant_id,
         )
     ).scalars().all())
 
