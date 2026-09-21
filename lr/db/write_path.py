@@ -538,31 +538,59 @@ def promote_reconciliation_suggestions(
 
     promoted = 0
 
-    for _, row in suggestions_df.iterrows():
+    normalized_rows = [
+        (
+            str(row["zoom_email"]).strip().lower(),
+            str(row["registered_email"]).strip().lower(),
+            row,
+        )
+        for _, row in suggestions_df.iterrows()
+    ]
 
-        zoom_email = str(row["zoom_email"]).strip().lower()
-        registered_email = str(row["registered_email"]).strip().lower()
+    zoom_emails = {zoom_email for zoom_email, _, _ in normalized_rows}
+    registered_emails = {
+        registered_email for _, registered_email, _ in normalized_rows
+    }
 
-        already_known = session.execute(
-            select(ReconciliationMapping).where(
-                ReconciliationMapping.source_email == zoom_email
+    already_known_emails = set(
+        session.execute(
+            select(ReconciliationMapping.source_email).where(
+                ReconciliationMapping.source_email.in_(zoom_emails)
             )
-        ).scalar_one_or_none()
+        ).scalars()
+    )
 
-        if already_known is not None:
+    participant_id_by_email = dict(
+        session.execute(
+            select(Participant.email, Participant.id).where(
+                Participant.email.in_(registered_emails)
+            )
+        )
+    )
+
+    # Mirrors the old row-by-row loop's incidental behavior: SQLAlchemy's
+    # autoflush meant a same-batch duplicate zoom_email would see its
+    # sibling row's pending add via the next SELECT and get skipped as
+    # "already known". Batching the SELECTs up front loses that autoflush
+    # side effect, so it's reproduced explicitly here - without it, two
+    # rows sharing a zoom_email would both attempt an insert and the
+    # second would violate source_email's unique constraint.
+    seen_zoom_emails = set()
+
+    for zoom_email, registered_email, row in normalized_rows:
+
+        if zoom_email in already_known_emails or zoom_email in seen_zoom_emails:
             continue
 
-        participant = session.execute(
-            select(Participant).where(Participant.email == registered_email)
-        ).scalar_one_or_none()
+        participant_id = participant_id_by_email.get(registered_email)
 
-        if participant is None:
+        if participant_id is None:
             continue
 
         session.add(
             ReconciliationMapping(
                 source_email=zoom_email,
-                registered_participant_id=participant.id,
+                registered_participant_id=participant_id,
                 reason=row.get("reason", "Username match"),
                 confidence=int(row.get("confidence", 100)),
                 approved_by=approved_by,
@@ -571,6 +599,7 @@ def promote_reconciliation_suggestions(
             )
         )
 
+        seen_zoom_emails.add(zoom_email)
         promoted += 1
 
     if promoted:

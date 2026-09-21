@@ -538,10 +538,9 @@ def regenerate_cycle(
     email_by_participant_id = {
         row.participant_id: row.email for row in snapshot_rows
     }
+    worksheet_names = _worksheet_names_by_company_id(session)
     worksheet_by_participant_id = {
-        row.participant_id: _worksheet_names_by_company_id(session).get(
-            row.company_id
-        )
+        row.participant_id: worksheet_names.get(row.company_id)
         for row in snapshot_rows
     }
 
