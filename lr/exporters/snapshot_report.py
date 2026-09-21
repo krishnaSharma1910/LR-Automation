@@ -254,6 +254,15 @@ def write_roster_rows(worksheet, participants: list) -> None:
     the scaffold row simply stays blank, which
     CompanyReport.calculate_totals() already handles correctly
     (it returns early when there are no participant rows).
+
+    Rows are written in the order `participants` is given, NOT
+    re-sorted here. This used to sort alphabetically by name -
+    removed because it silently discarded whatever order the
+    caller (get_current_snapshot_rows(), ordered by
+    Participant.roster_order) had already established, which is
+    exactly the bug that made September's row order come out
+    different from August's despite the caller-side fix. Ordering
+    is entirely the caller's responsibility now.
     """
 
     column_map = CompanyReport.get_column_mapping(worksheet)
@@ -293,9 +302,7 @@ def write_roster_rows(worksheet, participants: list) -> None:
     org_column = column_map["organization name"]
     phase_column = column_map["program phase"]
 
-    ordered = sorted(participants, key=lambda p: p.name)
-
-    for index, participant in enumerate(ordered):
+    for index, participant in enumerate(participants):
 
         row_number = _SCAFFOLD_ROW + index
 

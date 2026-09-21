@@ -55,6 +55,7 @@ from lr.db.models import AttendanceRecord, Company, Participant, ReportingCycleP
 from lr.db.roster_snapshot import (
     capture_replacement_snapshot,
     capture_snapshot,
+    get_current_snapshot_rows,
     reset_snapshot,
 )
 from lr.db.sandbox_seed import seed_sandbox
@@ -212,6 +213,60 @@ def test_write_roster_rows_places_participants_correctly(slim_path):
     session.close()
 
 
+def test_full_pipeline_writes_roster_in_roster_order_not_alphabetical(slim_path):
+    """
+    End-to-end regression test for the real September 2026 bug:
+    get_current_snapshot_rows() sorting correctly by roster_order
+    wasn't enough on its own - write_roster_rows() used to re-sort
+    alphabetically by name on top of that, silently discarding the
+    caller's order. This drives the actual pipeline (capture ->
+    read -> write) the way generate_from_snapshot() does, with
+    roster_order set to the REVERSE of alphabetical, and asserts
+    the worksheet ends up in roster_order - not A-Z.
+    """
+
+    session = get_sandbox_session()
+
+    aon_id = session.query(Company).filter_by(name="Aon").one().id
+
+    for participant, order in [
+        ("asha.menon@aon-seed.example", 2),
+        ("rohit.verma@aon-seed.example", 1),
+        ("priya.nair@aon-seed.example", 0),
+    ]:
+        row = session.query(Participant).filter_by(email=participant).one()
+        row.company_id = aon_id
+        row.roster_order = order
+
+    session.commit()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+    capture_snapshot(session, cycle.id)
+    snapshot_rows = get_current_snapshot_rows(session, cycle.id)
+
+    workbook = load_workbook(slim_path)
+    snapshot_report._write_snapshot_roster(workbook, session, snapshot_rows)
+
+    worksheet = workbook["Aon"]
+    column_map = CompanyReport.get_column_mapping(worksheet)
+    email_column = column_map["email id"]
+
+    aon_emails_in_sheet_order = [
+        worksheet.cell(row=r, column=email_column).value
+        for r in range(2, CompanyReport.find_grand_total_row(worksheet))
+    ]
+
+    assert aon_emails_in_sheet_order == [
+        "priya.nair@aon-seed.example",
+        "rohit.verma@aon-seed.example",
+        "asha.menon@aon-seed.example",
+    ]
+
+    session.close()
+
+
 def test_write_roster_rows_is_idempotent_and_handles_empty_roster(slim_path):
     workbook = load_workbook(slim_path)
     worksheet = workbook["Aon"]
@@ -227,9 +282,11 @@ def test_write_roster_rows_is_idempotent_and_handles_empty_roster(slim_path):
     snapshot_report.write_roster_rows(worksheet, people)
     first_grand_total = CompanyReport.find_grand_total_row(worksheet)
 
-    # Sorted by name: Ann before Zed.
-    assert worksheet.cell(row=2, column=3).value == "ann@example.com"
-    assert worksheet.cell(row=3, column=3).value == "zed@example.com"
+    # Written in the given order, NOT re-sorted - see
+    # write_roster_rows()'s docstring on why alphabetizing here was
+    # removed (it discarded the caller's roster_order ordering).
+    assert worksheet.cell(row=2, column=3).value == "zed@example.com"
+    assert worksheet.cell(row=3, column=3).value == "ann@example.com"
 
     # Calling again (simulating a second file processed for the
     # same cycle) must not duplicate or re-order anything.
