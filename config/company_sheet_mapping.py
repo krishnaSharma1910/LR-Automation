@@ -92,13 +92,12 @@ COMPANY_SHEET_MAPPING = {
     "Sopra Steria India":
         "Sopra Steria India",
 
-    # Added for the WWRT Cohort 6 Aug'26 master refresh - not
-    # previously in the roster.
-    "Genzeon": "Genzeon",
-
-    "IFI Tech Solution": "IFI Tech Solution",
-
-    "Invesco": "Invesco",
-
-    "Samsung India Electronics": "Samsung India Electronics",
+    # Genzeon, IFI Tech Solution, Invesco, Samsung India Electronics
+    # were added ahead of the WWRT Cohort 6 Aug'26 master refresh, in
+    # preparation for their Phase 1 rollout - removed again 2026-09-21
+    # (still 0 rows in `companies`, 0 actual participants; they were
+    # inflating the report's company count and producing empty
+    # worksheets in every generated output). Re-add both here and as
+    # worksheets in Company_Layout_Template.xlsx once real Phase 1
+    # participants actually exist for them.
 }

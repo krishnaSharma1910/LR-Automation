@@ -78,6 +78,57 @@ from lr.reports.company_report import CompanyReport
 _SCAFFOLD_ROW = 2
 
 
+def _unmerge_row_before_shift(worksheet, row: int):
+    """openpyxl's insert_rows()/delete_rows() do not shift merged-cell
+    ranges - a label's merge (e.g. Grand Total's A12:D12) stays
+    anchored at its OLD row after delete_rows()/insert_rows() moves
+    the label text to a new row, leaving the new row unmerged.
+    Unmerged, "Grand Total" has nowhere to overflow into at column
+    A's default ~8-character width and renders visibly clipped
+    ("Grand Tota"). Call this BEFORE the row operation, while the
+    merge's cells still exist at their real position -
+    unmerge_cells() touches those cells directly and raises if they've
+    already been shifted/deleted by delete_rows()/insert_rows() first.
+    Returns the (min_col, max_col) span to re-merge afterward at the
+    new row via _remerge_row_after_shift(), or None if this row had
+    no merge to begin with."""
+
+    stale_range = next(
+        (
+            merged_range
+            for merged_range in list(worksheet.merged_cells.ranges)
+            if merged_range.min_row == row and merged_range.max_row == row
+        ),
+        None,
+    )
+
+    if stale_range is None:
+        return None
+
+    min_col, max_col = stale_range.min_col, stale_range.max_col
+
+    worksheet.unmerge_cells(
+        start_row=row, start_column=min_col, end_row=row, end_column=max_col
+    )
+
+    return (min_col, max_col)
+
+
+def _remerge_row_after_shift(worksheet, row: int, span) -> None:
+    """Companion to _unmerge_row_before_shift() - re-merges the
+    captured column span at the row the label actually ended up on
+    after the row operation. No-op if there was nothing to re-merge."""
+
+    if span is None:
+        return
+
+    min_col, max_col = span
+
+    worksheet.merge_cells(
+        start_row=row, start_column=min_col, end_row=row, end_column=max_col
+    )
+
+
 def slim_template(source_path, dest_path) -> None:
     """
     Writes a layout-only copy of a company-layout workbook to
@@ -140,9 +191,11 @@ def slim_template(source_path, dest_path) -> None:
             continue
 
         if grand_total_row > _SCAFFOLD_ROW + 1:
+            merge_span = _unmerge_row_before_shift(worksheet, grand_total_row)
             worksheet.delete_rows(
                 _SCAFFOLD_ROW + 1, grand_total_row - _SCAFFOLD_ROW - 1
             )
+            _remerge_row_after_shift(worksheet, _SCAFFOLD_ROW + 1, merge_span)
 
         for column in range(1, worksheet.max_column + 1):
             original_style = worksheet.cell(
@@ -223,7 +276,11 @@ def write_roster_rows(worksheet, participants: list) -> None:
 
     if extra_rows_needed > 0:
 
+        merge_span = _unmerge_row_before_shift(worksheet, grand_total_row)
         worksheet.insert_rows(_SCAFFOLD_ROW + 1, amount=extra_rows_needed)
+        _remerge_row_after_shift(
+            worksheet, grand_total_row + extra_rows_needed, merge_span
+        )
 
         for offset in range(extra_rows_needed):
             _copy_row_style(

@@ -127,6 +127,42 @@ def test_slim_template_strips_rows_but_keeps_layout(slim_path):
     _assert_slimmed_shape(workbook["Bosch"])
 
 
+def _grand_total_merge_span(worksheet, grand_total_row):
+    """(min_col, max_col) of the merged range covering the Grand
+    Total row's label, or None if it isn't merged."""
+
+    return next(
+        (
+            (r.min_col, r.max_col)
+            for r in worksheet.merged_cells.ranges
+            if r.min_row == grand_total_row and r.max_row == grand_total_row
+        ),
+        None,
+    )
+
+
+@pytest.mark.parametrize("company", ["Aon", "Blackhawk Network", "Bosch"])
+def test_slim_template_relocates_the_grand_total_merge(company, slim_path):
+    """Regression test for the "Grand Tota" clipping bug: openpyxl's
+    delete_rows() does not shift merged-cell ranges, so the Grand
+    Total label's merge (e.g. A12:D12) can be left behind at its old
+    row while the label text moves to a new one, leaving the new row
+    unmerged and the label visually clipped at column A's default
+    width. This asserts the merge actually followed the label."""
+
+    original = load_workbook(REAL_TEMPLATE)
+    original_ws = original[company]
+    original_gtr = CompanyReport.find_grand_total_row(original_ws)
+    original_span = _grand_total_merge_span(original_ws, original_gtr)
+    assert original_span is not None  # the real template does merge this row
+
+    slimmed_ws = load_workbook(slim_path)[company]
+    slimmed_gtr = CompanyReport.find_grand_total_row(slimmed_ws)
+    slimmed_span = _grand_total_merge_span(slimmed_ws, slimmed_gtr)
+
+    assert slimmed_span == original_span
+
+
 def test_write_roster_rows_places_participants_correctly(slim_path):
     session = get_sandbox_session()
 
@@ -152,6 +188,16 @@ def test_write_roster_rows_places_participants_correctly(slim_path):
     grand_total_row = CompanyReport.find_grand_total_row(worksheet)
     assert grand_total_row == 2 + len(aon_rows)
     assert worksheet.cell(row=grand_total_row, column=1).value == "Grand Total"
+
+    # The merge must have followed the label to its new row (see the
+    # "Grand Tota" clipping regression test on slim_template()) -
+    # insert_rows() has exactly the same not-my-problem stance on
+    # merged ranges as delete_rows() does.
+    original_span = _grand_total_merge_span(
+        load_workbook(REAL_TEMPLATE)["Aon"],
+        CompanyReport.find_grand_total_row(load_workbook(REAL_TEMPLATE)["Aon"]),
+    )
+    assert _grand_total_merge_span(worksheet, grand_total_row) == original_span
 
     # Scaffold row's style survives onto every inserted row - spot
     # check number_format on the Total Minutes column, which the
