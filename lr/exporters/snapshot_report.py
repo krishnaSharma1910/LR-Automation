@@ -99,6 +99,25 @@ def slim_template(source_path, dest_path) -> None:
     unrecoverable if anything about this feature turned out to be
     wrong; keeping it untouched costs nothing and is a free
     rollback path (point the pipeline back at the original file).
+
+    Blanking the scaffold row does NOT use `cell.value = None`
+    (equally, not `= ""`) - confirmed empirically to corrupt this
+    workbook on save: clearing a cell that held a shared string
+    leaves a residual, now-empty Cell object in place, and openpyxl's
+    shared-strings-table compaction on save can then write a WRONG,
+    unrelated string into that cell - observed directly (a blanked
+    scaffold cell came back after save/reload holding a different
+    company's employee email; setting a NEW or already-existing
+    non-empty string round-trips correctly, only clearing to
+    empty/None triggers it). Confirmed not specific to delete_rows()
+    either - it reproduces from blanking alone, even with delete_rows
+    never called. The fix below removes the Cell object from the
+    worksheet's internal store entirely (not just its value) and
+    recreates it fresh at the same position - `del`, not assign -
+    which does not trigger the corrupt compaction path, then
+    reapplies the ORIGINAL cell's captured style (font/fill/border/
+    alignment/number_format), since deleting the cell object loses
+    that too if not restored by hand.
     """
 
     source_path = Path(source_path)
@@ -126,7 +145,11 @@ def slim_template(source_path, dest_path) -> None:
             )
 
         for column in range(1, worksheet.max_column + 1):
-            worksheet.cell(row=_SCAFFOLD_ROW, column=column).value = None
+            original_style = worksheet.cell(
+                row=_SCAFFOLD_ROW, column=column
+            )._style
+            del worksheet._cells[(_SCAFFOLD_ROW, column)]
+            worksheet.cell(row=_SCAFFOLD_ROW, column=column)._style = original_style
 
     workbook.save(dest_path)
 

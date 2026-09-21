@@ -1,5 +1,24 @@
-# Data - contains real participant PII (names, emails); never commit
-data/
+# Data - contains real participant PII (names, emails); never commit.
+#
+# One narrow, verified exception: data/master/Company_Layout_Template
+# .slim.xlsx - NOT the raw .xlsx next to it, which was checked and
+# does contain real participant rows (23 of 29 sheets had email
+# addresses baked in). The .slim copy is what slim_template() (see
+# lr/exporters/snapshot_report.py) produces from the raw file with
+# every participant row stripped except one blank formatting scaffold
+# - checked directly, 0 of 29 sheets have any email-like value. It has
+# to be committed, or a fresh clone (Render's deploy) has neither file
+# and report generation fails trying to build the slim copy from a raw
+# source that was never there either. Committing the already-slimmed
+# result sidesteps needing the raw file on Render at all -
+# ensure_slim_template() only rebuilds it if the slim copy is missing.
+# Carried forward month to month unchanged unless a real layout change
+# is made locally and re-slimmed/re-committed; nothing month-specific
+# to manage.
+data/*
+!data/master/
+data/master/*
+!data/master/Company_Layout_Template.slim.xlsx
 
 # Secrets - real DB credentials, never commit
 .env
