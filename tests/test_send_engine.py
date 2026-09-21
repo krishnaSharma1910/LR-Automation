@@ -597,7 +597,35 @@ def test_values_outside_the_contract_are_refused(world, overrides):
     assert _post(world, _delivery(world, 0, **overrides)).status_code == 422
 
 
-def test_every_key_must_be_sent_even_when_null(world):
+def test_a_genuinely_required_key_is_still_caught_when_missing(world):
+    """
+    error_detail used to enforce this same "every key present, even
+    when null" rule - wrongly, since a successful send has no error
+    to report and the flow's own spec says the key is "omitted or
+    null" for exactly that case (fixed: see error_detail's default
+    in lr/api/schemas/send_engine.py, and
+    test_error_detail_may_be_omitted_entirely below). delivery_status
+    has no such reason to ever be missing - every delivery has an
+    outcome - so it keeps proving a genuinely absent key still 422s,
+    rather than the schema silently accepting any old omission.
+    """
+
+    body = _delivery(world, 0)
+    del body["delivery_status"]
+    assert _post(world, body).status_code == 422
+
+
+def test_error_detail_may_be_omitted_entirely(world):
+    """
+    Reproduces Stream B's Run 1 failure directly: a successful
+    delivery report with no error_detail key at all, exactly as the
+    flow's spec describes ("omitted or null") and exactly the shape
+    Dataverse itself already uses elsewhere in this contract (see
+    SessionCreateRequest's docstring on session_type).
+    """
+
     body = _delivery(world, 0)
     del body["error_detail"]
-    assert _post(world, body).status_code == 422
+    response = _post(world, body)
+    assert response.status_code == 200
+    assert response.json()["delivery_status"] == "sent"

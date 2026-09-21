@@ -39,11 +39,14 @@ Author:
 =========================================================
 """
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from config.settings import ROOT_DIR
 from lr.api.app import SKIP_SCHEMA_DRIFT_CHECK_ENV, app
 from lr.db.schema_check import SchemaStatus, check_schema_version, get_repo_head
+from lr.db.session import DATABASE_URL
 
 # Bump this alongside get_repo_head() whenever a new migration lands -
 # a stale value here is a signal this test needs updating, not a bug
@@ -163,14 +166,30 @@ def _set_schema_status(**overrides):
     app.state.schema_status = SchemaStatus(**defaults)
 
 
-def test_drift_blocks_every_route_before_auth_even_runs():
+def test_drift_blocks_every_route_before_auth_even_runs(monkeypatch):
     """
     /companies requires the admin role - requesting it with no
     Authorization header at all and getting 503 back, not 401,
     proves the block happens in front of routing/auth entirely,
     not as some per-route check that could be missed on a new
     endpoint.
+
+    check_schema_version() itself is patched to stay failing - the
+    real local database is healthy, and the self-healing behavior
+    (see test_self_heals_without_restart_once_the_check_reports_ok)
+    would otherwise clear the simulated drift on the very first
+    request, which isn't what this test is checking.
     """
+
+    import lr.api.app as app_module
+
+    monkeypatch.setattr(
+        app_module, "check_schema_version",
+        lambda engine, *, is_postgres: SchemaStatus(
+            ok=False, repo_head="head", db_version="old_rev",
+            detail="still behind",
+        ),
+    )
 
     client = TestClient(app)
     _set_schema_status(ok=False, db_version="old_rev")
@@ -206,7 +225,22 @@ def test_health_reports_schema_version_once_ok():
 
 
 def test_skip_env_var_bypasses_the_block(monkeypatch):
+    """
+    check_schema_version() is patched to stay failing so a 200 here
+    can only be explained by the skip flag - without it, self-healing
+    (the real local database is healthy) would also produce a 200,
+    for the wrong reason.
+    """
 
+    import lr.api.app as app_module
+
+    monkeypatch.setattr(
+        app_module, "check_schema_version",
+        lambda engine, *, is_postgres: SchemaStatus(
+            ok=False, repo_head="head", db_version="old_rev",
+            detail="still behind",
+        ),
+    )
     monkeypatch.setenv(SKIP_SCHEMA_DRIFT_CHECK_ENV, "true")
 
     client = TestClient(app)
@@ -217,3 +251,92 @@ def test_skip_env_var_bypasses_the_block(monkeypatch):
         assert response.status_code == 200
     finally:
         app.state.schema_status = None
+
+
+def test_self_heals_without_restart_once_the_check_reports_ok(monkeypatch):
+    """
+    The point of re-checking on every request while failed rather
+    than only at startup: running the missing migration must heal
+    the service on its own, with no restart. check_schema_version()
+    itself is mocked here (not a real DB) specifically to prove the
+    CACHING behavior - it's called again on request 1 and request 2
+    (still failing, still failing), reports ok on request 3, and is
+    NOT called again on request 4 once healthy is cached. See
+    test_schema_check_recovery_against_a_real_database below for the
+    same behavior proven against real Postgres.
+    """
+
+    import lr.api.app as app_module
+
+    calls = []
+
+    def fake_check(engine, *, is_postgres):
+        calls.append(1)
+        still_behind = len(calls) < 3
+        return SchemaStatus(
+            ok=not still_behind, repo_head="head",
+            db_version="old_rev" if still_behind else "head",
+            detail="behind" if still_behind else "at head",
+        )
+
+    monkeypatch.setattr(app_module, "check_schema_version", fake_check)
+
+    client = TestClient(app)
+    _set_schema_status(ok=False, db_version="old_rev")
+
+    try:
+        assert client.get("/health").status_code == 503
+        assert client.get("/health").status_code == 503
+
+        recovered = client.get("/health")
+        assert recovered.status_code == 200
+        assert recovered.json() == {"status": "ok", "schema_version": "head"}
+
+        assert client.get("/health").status_code == 200
+        assert len(calls) == 3  # not called a 4th time - healthy stays cached
+
+    finally:
+        app.state.schema_status = None
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL.startswith("postgresql"),
+    reason="exercises a real alembic downgrade/upgrade against the "
+           "configured database - only meaningful, and only safe to "
+           "run unsupervised, against local Postgres",
+)
+def test_schema_check_recovery_against_a_real_database():
+    """
+    The same recovery path as the mocked test above, but end-to-end
+    against a real database: actually downgrades local Postgres by
+    one migration, confirms the running app starts 503ing, actually
+    upgrades it back, and confirms the SAME app instance (no restart)
+    recovers on its own. Restores the database to head in a finally
+    block even if an assertion fails partway through, so a failed
+    test run never leaves local Postgres mid-migration.
+    """
+
+    from alembic import command
+    from alembic.config import Config
+
+    alembic_cfg = Config(str(ROOT_DIR / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+
+    command.downgrade(alembic_cfg, "-1")
+
+    try:
+
+        with TestClient(app) as client:
+
+            drifted = client.get("/health")
+            assert drifted.status_code == 503
+            assert drifted.json()["db_version"] != get_repo_head()
+
+            command.upgrade(alembic_cfg, "head")
+
+            recovered = client.get("/health")
+            assert recovered.status_code == 200
+            assert recovered.json()["schema_version"] == get_repo_head()
+
+    finally:
+        command.upgrade(alembic_cfg, "head")

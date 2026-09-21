@@ -54,7 +54,7 @@ from lr.api.routers import (
 )
 from lr.api.services import analytics_service
 from lr.core.logger import Logger
-from lr.db.schema_check import check_schema_version
+from lr.db.schema_check import SchemaStatus, check_schema_version
 from lr.db.session import DATABASE_URL, engine
 
 # Emergency-only override for the schema-drift gate below - same
@@ -74,6 +74,38 @@ SKIP_SCHEMA_DRIFT_CHECK_ENV = "SKIP_SCHEMA_DRIFT_CHECK"
 FRONTEND_DIR = ROOT_DIR / "frontend-next" / "dist"
 
 
+def _run_schema_check() -> SchemaStatus:
+    is_postgres = not DATABASE_URL.startswith("sqlite")
+    return check_schema_version(engine, is_postgres=is_postgres)
+
+
+def _current_schema_status(app: FastAPI):
+    """
+    Cached once healthy - a schema doesn't drift mid-process, so
+    there's nothing to gain re-checking a passing result. But
+    re-checked on every request while the cached result is FAILED,
+    so running the missing migration heals the service without a
+    restart - the entire reason this is a request-blocking
+    middleware and not a boot-time crash in the first place (see
+    that middleware's own comment). It's one SELECT, and it only
+    ever runs while already refusing requests, so the extra query
+    is free next to the outage it's ending.
+    """
+
+    status = app.state.schema_status
+
+    if status.ok:
+        return status
+
+    status = _run_schema_check()
+    app.state.schema_status = status
+
+    if status.ok:
+        Logger.success(f"Schema check recovered: {status.detail}")
+
+    return status
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -81,16 +113,12 @@ async def lifespan(app: FastAPI):
     happens on every deploy anyway, so this is the cheapest possible
     place to catch a database that's missing a migration this code
     already assumes (see lr/db/schema_check.py's module docstring
-    for why this exists). The result is cached on app.state rather
-    than re-checked per request - a schema doesn't drift mid-process,
-    only between restarts.
+    for why this exists). See _current_schema_status() for what
+    happens to this result afterward - it isn't simply cached
+    forever.
     """
 
-    is_postgres = not DATABASE_URL.startswith("sqlite")
-
-    app.state.schema_status = check_schema_version(
-        engine, is_postgres=is_postgres
-    )
+    app.state.schema_status = _run_schema_check()
 
     if app.state.schema_status.ok:
         Logger.success(f"Schema check: {app.state.schema_status.detail}")
@@ -157,14 +185,19 @@ def create_app() -> FastAPI:
     # briefly relocking during a Neon compute wake, would otherwise
     # crash-loop an already-good deployment. This way the process
     # stays up, logs stay reachable, and the fix is just running the
-    # missing migration - no forced redeploy needed. Placed after
-    # CORS/GZip so a drift response still carries CORS headers
-    # instead of the frontend seeing an opaque CORS failure on top of
-    # the real problem.
+    # missing migration - no forced redeploy needed, no restart
+    # needed either: _current_schema_status() re-checks on every
+    # request while failing, so the service starts serving again the
+    # moment the migration lands. Placed after CORS/GZip so a drift
+    # response still carries CORS headers instead of the frontend
+    # seeing an opaque CORS failure on top of the real problem.
     @app.middleware("http")
     async def block_requests_on_schema_drift(request, call_next):
 
         status = getattr(app.state, "schema_status", None)
+
+        if status is not None and not status.ok:
+            status = _current_schema_status(app)
 
         skip = os.environ.get(
             SKIP_SCHEMA_DRIFT_CHECK_ENV, ""

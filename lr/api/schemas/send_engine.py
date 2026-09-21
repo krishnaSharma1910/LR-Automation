@@ -102,9 +102,17 @@ class DeliveryLogRequest(BaseModel):
     is a safety net, not the intended order: the flow should always
     post the session first.
 
-    Every field is required as a key, even where null is allowed,
-    and unknown keys are refused: a misnamed field in the flow then
-    fails on staging instead of silently storing null.
+    Every field is required as a key EXCEPT error_detail, and unknown
+    keys are refused: a misnamed field in the flow then fails on
+    staging instead of silently storing null. error_detail is the
+    one deliberate exception (defaults to None) - a successful send
+    has no error to report, and the flow's own spec has it "omitted
+    or null" for exactly that case. Getting this distinction wrong
+    for error_detail (requiring the key even for a success) is what
+    422'd Stream B's Run 1: Pydantic v2 requires a field's KEY to be
+    present unless it has an explicit default, regardless of whether
+    its type allows None as a VALUE - `str | None` alone does not
+    imply optional the way it did in Pydantic v1.
 
     delivery_status is the lowercase string "sent"/"failed" (contract
     D38), not a Dataverse option-set integer like delivery_method on
@@ -126,7 +134,15 @@ class DeliveryLogRequest(BaseModel):
     recipient_name: str | None = Field(max_length=255)
     sent_at: datetime | None
     delivery_status: str
-    error_detail: str | None
+    # Contract bug, not a flow bug: `str | None` alone means Pydantic
+    # v2 still requires the KEY to be present (unlike v1, which
+    # inferred None as the default from the type union) - only the
+    # VALUE was allowed to be null. A successful send has no error to
+    # report, so the flow omits this key entirely, exactly as its own
+    # spec says ("omitted or null") - and every omission 422'd until
+    # this default was added. See the field-by-field optionality
+    # audit this incident prompted, reported alongside the fix.
+    error_detail: str | None = None
 
     @field_validator("delivery_status")
     @classmethod
