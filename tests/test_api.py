@@ -128,7 +128,12 @@ def test_participant():
 def test_health():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    body = response.json()
+    assert body["status"] == "ok"
+    # schema_version is None here because TestClient(app), used
+    # without a `with` block, never runs the lifespan startup event -
+    # see tests/test_schema_check.py for the check's own logic.
+    assert "schema_version" in body
 
 
 # ---------------------------------------------------------

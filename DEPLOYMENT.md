@@ -67,6 +67,49 @@ again each round:
    migration the other one had. Parity is cheaper than re-diagnosing
    the gap later.
 
+This checklist was written after the third such incident and didn't
+prevent the fourth (2026-09-21: `roster_order` shipped to production
+but not `send-engine-staging`, caught only when Stream B's first write
+against staging 500'd). A process step that's easy to skip under any
+kind of pressure isn't a real guardrail, so `lr/db/schema_check.py` now
+enforces it in code: every backend process compares its own database's
+`alembic_version` against its own deployed code's migration head at
+startup, and a request-blocking middleware (`lr/api/app.py`) returns
+`503` for every route - `/health` included - for as long as they
+disagree. Two things worth knowing about it before it surprises you:
+
+- **The whole service goes down, not just the affected write path.**
+  The `roster_order` incident only broke queries that happened to touch
+  that column; this check has no way to know which parts of the app a
+  given drifted column/table actually affects, so it refuses
+  everything rather than guess. Worse availability during a drift
+  window, in exchange for a drifted environment never again silently
+  serving broken partial functionality until someone happens to hit
+  it - given four incidents of the second kind and zero of the first,
+  that trade is accepted. The fix is always just running the missing
+  migration (see the checklist above) - never a redeploy, since the
+  process doesn't crash, it just refuses to serve until the schema
+  underneath it catches up.
+- **A drifted staging will look like a slow failure to Power Automate,
+  not an immediate one.** A flow's default retry policy retries 5xx
+  responses, so a `503` from this check reads as several minutes of
+  retries timing out before the flow itself reports failure - the
+  Render logs show the real `503` immediately, well before that. Check
+  logs first, not the flow's own status, when a run looks stuck rather
+  than cleanly failed.
+- **DB-ahead-of-code is deliberately NOT drift.** The checklist above
+  has you migrate before you push, which means there's a sanctioned
+  window where the database is one migration ahead of whichever code
+  is still running against it. The check only fails on DB-*behind*-
+  code - see the module docstring in `lr/db/schema_check.py` for why
+  that distinction needed the migration graph's ancestor chain, not a
+  plain equality check.
+
+**Emergency override**: `SKIP_SCHEMA_DRIFT_CHECK=true` in a service's
+own environment lets it boot and serve against a known-mismatched
+database anyway - read per request, so flipping it takes effect
+without a redeploy. For deliberate, known-safe situations only.
+
 All three were provisioned and configured via each platform's REST API
 directly (Render and Vercel personal access tokens, both stored in the
 gitignored `.env` — see the "Deployment tooling credentials" comment
