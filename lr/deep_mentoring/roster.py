@@ -29,6 +29,7 @@ from lr.deep_mentoring.constants import (
     ROSTER_EMAIL_COLUMN,
     ROSTER_GROUP_COLUMN,
     ROSTER_NAME_COLUMN,
+    ROSTER_ORGANIZATION_COLUMN,
     ROSTER_REFERENCE_SESSION_1_COLUMN,
     ROSTER_SHEETS,
 )
@@ -108,6 +109,7 @@ def load_roster(workbook_path) -> list[dict]:
         name_index = header.index(ROSTER_NAME_COLUMN)
         email_index = header.index(ROSTER_EMAIL_COLUMN)
         group_index = header.index(ROSTER_GROUP_COLUMN)
+        organization_index = header.index(ROSTER_ORGANIZATION_COLUMN)
 
         reference_index = (
             header.index(ROSTER_REFERENCE_SESSION_1_COLUMN)
@@ -141,11 +143,14 @@ def load_roster(workbook_path) -> list[dict]:
                     else False
                 )
 
+            organization = raw_row[organization_index]
+
             rows.append({
                 "technology": sheet_name,
                 "name": str(raw_row[name_index]).strip(),
                 "email": normalize_email(raw_row[email_index]),
                 "group": normalize_group_code(raw_row[group_index]),
+                "organization": str(organization).strip() if organization else "",
                 "reference_session_1": reference_session_1,
                 "reference_session_1_filled": reference_session_1_filled,
             })

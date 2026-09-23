@@ -15,18 +15,34 @@ Purpose:
       reviewed.
     - Match against the CHOSEN group's members only, never the
       whole roster.
-    - Email first (exact, normalized). Falls back to name only
-      when there's no email match.
+    - A linked member's IDENTITY, not just its roster email,
+      drives matching: roster_linker.py may have resolved a
+      roster row to a Postgres participant under a DIFFERENT
+      email (the roster is self-reported form data and is
+      sometimes wrong - see roster_linker.py's module docstring
+      for the concrete cases this fixes). A Zoom attendee matches
+      a member if their email equals EITHER the roster email or
+      the linked participant's email, normalized; likewise a
+      member's name-match set includes both names. Without this,
+      someone who attends Zoom with their real registered email
+      would be missed while an unrelated "unknown attendee" shows
+      up instead - wrong in both directions.
+    - Email first (exact, normalized, against either identity
+      email). Falls back to name only when there's no email
+      match.
     - Auto-match by name only when the token sets are exactly
-      equal (order/case-insensitive) - anything weaker goes to
-      Review with scored candidates, using name_similarity from
+      equal (order/case-insensitive), against either identity
+      name - anything weaker goes to Review with scored
+      candidates, using name_similarity from
       lr/reconciliation/name_reconciliation.py (reused
       directly, not through NameReconciliation.reconcile() -
       that class floors candidates at MIN_CONFIDENCE=80 and
       Phase 1 explicitly wants sub-threshold candidates shown,
       just clearly scored).
     - Dedupe after matching, per participant: two rows for the
-      same person (however named) count once, minutes summed.
+      same person (however named or addressed) count once,
+      minutes summed, keyed by the member's own roster email
+      (the stable identifier used throughout the workbook).
 
     Also produces two kinds of warnings: a group-inference
     disagreement (an attendee who Postgres-independently
@@ -112,11 +128,76 @@ def filename_mismatch_warning(group_code: str, source_filename: str) -> dict | N
     }
 
 
+def _identity_indexes(rows: list) -> tuple:
+    """
+    Builds email/name lookups covering EACH row's full identity -
+    its own roster email/name plus, when roster_linker.py linked
+    it, the participant's email/name too. Shared by group_members
+    and full_roster so both the match itself and the
+    group-inference warning see the same widened identity.
+    """
+
+    by_email = {}
+    by_token_set = {}
+
+    for row in rows:
+
+        emails = {row["email"], row.get("linked_email") or ""}
+        names = {row["name"], row.get("linked_name") or row["name"]}
+
+        for email in emails:
+
+            if email:
+                by_email[email] = row
+
+        for name in names:
+
+            tokens = normalized_token_set(name)
+
+            by_token_set.setdefault(tokens, []).append(row)
+
+    # A row whose two names produced the SAME token set must only
+    # appear once per token set (common case: unlinked, or linked
+    # to itself) - de-duplicate without disturbing row order.
+    for tokens, rows_for_tokens in by_token_set.items():
+
+        seen_ids = set()
+        deduped = []
+
+        for row in rows_for_tokens:
+
+            row_id = id(row)
+
+            if row_id not in seen_ids:
+                seen_ids.add(row_id)
+                deduped.append(row)
+
+        by_token_set[tokens] = deduped
+
+    return by_email, by_token_set
+
+
+def _best_name_score(stripped_name: str, member: dict) -> float:
+    """Scores against both the roster name and, when linked, the
+    participant's name - same identity-widening as _identity_indexes,
+    so a review candidate's score reflects whichever name is the
+    better match."""
+
+    score = name_similarity(stripped_name, member["name"])
+
+    linked_name = member.get("linked_name")
+
+    if linked_name:
+        score = max(score, name_similarity(stripped_name, linked_name))
+
+    return score
+
+
 def _top_candidates(stripped_name: str, group_members: list) -> list:
 
     scored = sorted(
         (
-            (name_similarity(stripped_name, member["name"]), member)
+            (_best_name_score(stripped_name, member), member)
             for member in group_members
         ),
         key=lambda pair: pair[0],
@@ -161,29 +242,9 @@ def match_zoom_file(
     if mismatch_warning is not None:
         outcome.warnings.append(mismatch_warning)
 
-    members_by_email = {
-        member["email"]: member for member in group_members if member["email"]
-    }
+    members_by_email, members_by_token_set = _identity_indexes(group_members)
 
-    members_by_token_set = {}
-
-    for member in group_members:
-
-        tokens = normalized_token_set(member["name"])
-
-        members_by_token_set.setdefault(tokens, []).append(member)
-
-    full_roster_by_email = {
-        row["email"]: row for row in full_roster if row["email"]
-    }
-
-    full_roster_by_token_set = {}
-
-    for row in full_roster:
-
-        tokens = normalized_token_set(row["name"])
-
-        full_roster_by_token_set.setdefault(tokens, []).append(row)
+    full_roster_by_email, full_roster_by_token_set = _identity_indexes(full_roster)
 
     name_column = DM_ZOOM_COLUMNS["name"]
     email_column = DM_ZOOM_COLUMNS["email"]

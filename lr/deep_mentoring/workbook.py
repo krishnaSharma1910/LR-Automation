@@ -10,13 +10,21 @@ Purpose:
     Deep-Mentoring-only look built from scratch with openpyxl,
     never merged into lr/exporters/learning_report.py or
     snapshot_report.py (those are the monthly Learning Report's
-    exporters and stay untouched by this program). Four kinds
-    of sheets: Main (every roster participant), one per
-    company, Review (unresolved Zoom rows with scored
+    exporters and stay untouched by this program). Five kinds of
+    sheets: Roster Links (every roster row and how it was linked
+    to a participant, if at all - see roster_linker.py), Main
+    (every roster participant), one per company, Review
+    (unresolved roster-link questions and Zoom rows, with scored
     candidates), and Warnings.
 
+    Every roster_row here is expected to already carry the
+    linked_email/linked_name/linked_company_name/
+    linked_worksheet_name/link_method/link_score fields
+    cli.py's _enrich_roster_row() adds - this module only reads
+    them, never resolves identity itself.
+
 Version:
-    v1.0.0
+    v2.0.0
 
 Author:
     Krishna Sharma
@@ -103,8 +111,6 @@ def _roster_headers(session_numbers: list) -> list:
 def _write_roster_sheet(
     worksheet,
     rows: list,
-    participant_lookup: dict,
-    roster_overrides: dict,
     session_numbers: list,
     attendance: dict,
     processed_sessions_by_group: dict,
@@ -118,15 +124,9 @@ def _write_roster_sheet(
 
     for roster_row in rows:
 
-        linked_email = roster_overrides.get(
-            roster_row["email"], roster_row["email"]
-        )
+        company_name = roster_row["linked_company_name"] or ""
 
-        participant = participant_lookup.get(linked_email)
-
-        company_name = participant["company_name"] if participant else ""
-
-        note = "" if participant else NOT_MATCHED_NOTE
+        note = "" if roster_row["link_method"] != "unlinked" else NOT_MATCHED_NOTE
 
         group = roster_row["group"]
 
@@ -171,24 +171,35 @@ def _write_roster_sheet(
 
 
 def _write_review_sheet(worksheet, review_rows: list) -> None:
+    """
+    Two kinds of rows share this sheet, distinguished by "Kind":
+    "Roster Link" (from roster_linker.py, before any Zoom file is
+    touched - answered via roster_overrides.csv) and "Zoom
+    Attendee" (from matcher.py - answered via resolutions.csv). A
+    roster-link row has no session/minutes of its own (linking
+    isn't session-specific), so those columns are blank for it.
+    """
 
     headers = [
-        "Group", "Session", "Raw Name", "Raw Email", "Minutes",
+        "Kind", "Group", "Session", "Raw Name", "Raw Email", "Minutes",
         "Candidate 1", "Candidate 1 Email", "Candidate 1 Score",
         "Candidate 2", "Candidate 2 Email", "Candidate 2 Score",
         "Candidate 3", "Candidate 3 Email", "Candidate 3 Score",
-        "Note",
+        "Reason",
     ]
 
     _write_header(worksheet, headers)
 
     row_number = 2
 
+    kind_labels = {"roster_link": "Roster Link", "zoom_attendee": "Zoom Attendee"}
+
     for review_row in review_rows:
 
         candidates = review_row.get("candidates", [])
 
         cells = [
+            kind_labels.get(review_row.get("kind"), review_row.get("kind")),
             review_row["group"], review_row["session"],
             review_row["raw_name"], review_row["raw_email"],
             review_row["minutes"],
@@ -210,7 +221,7 @@ def _write_review_sheet(worksheet, review_rows: list) -> None:
 
                 cells += [None, None, None]
 
-        cells.append(review_row.get("resolution_error", ""))
+        cells.append(review_row.get("reason", ""))
 
         for column_index, value in enumerate(cells, start=1):
 
@@ -218,6 +229,35 @@ def _write_review_sheet(worksheet, review_rows: list) -> None:
             cell.fill = REVIEW_FILL
 
         row_number += 1
+
+    _autosize(worksheet, headers)
+
+
+def _write_roster_links_sheet(worksheet, roster_rows: list) -> None:
+
+    headers = [
+        "Name", "Roster Email", "Group", "Technology",
+        "Linked Participant Name", "Linked Participant Email",
+        "Linked Company", "Link Method", "Score",
+    ]
+
+    _write_header(worksheet, headers)
+
+    for row_number, roster_row in enumerate(roster_rows, start=2):
+
+        cells = [
+            roster_row["name"], roster_row["email"], roster_row["group"],
+            roster_row["technology"], roster_row["linked_name"],
+            roster_row["linked_email"], roster_row["linked_company_name"],
+            roster_row["link_method"], roster_row["link_score"],
+        ]
+
+        for column_index, value in enumerate(cells, start=1):
+
+            cell = worksheet.cell(row=row_number, column=column_index, value=value)
+
+            if roster_row["link_method"] == "unlinked":
+                cell.fill = REVIEW_FILL
 
     _autosize(worksheet, headers)
 
@@ -239,8 +279,6 @@ def _write_warnings_sheet(worksheet, warning_rows: list) -> None:
 
 def build_workbook(
     roster_rows: list,
-    participant_lookup: dict,
-    roster_overrides: dict,
     session_numbers: list,
     attendance: dict,
     processed_sessions_by_group: dict,
@@ -249,7 +287,9 @@ def build_workbook(
     output_path,
 ) -> None:
     """
-    roster_rows: from lr.deep_mentoring.roster.load_roster().
+    roster_rows: enriched by cli.py's _enrich_roster_row() - each
+    one already carries its link result (see this module's
+    docstring), so this function never resolves identity itself.
 
     attendance: {(group, session_number): {roster_email: minutes}}
     - one entry per (group, session) actually processed.
@@ -261,32 +301,32 @@ def build_workbook(
 
     workbook = Workbook()
 
-    main_sheet = workbook.active
-    main_sheet.title = "Main"
+    roster_links_sheet = workbook.active
+    roster_links_sheet.title = "Roster Links"
+
+    _write_roster_links_sheet(roster_links_sheet, roster_rows)
+
+    taken_sheet_names = {"Roster Links"}
+
+    main_sheet = workbook.create_sheet(
+        _safe_sheet_name("Main", taken_sheet_names)
+    )
 
     _write_roster_sheet(
-        main_sheet, roster_rows, participant_lookup, roster_overrides,
-        session_numbers, attendance, processed_sessions_by_group,
+        main_sheet, roster_rows, session_numbers, attendance,
+        processed_sessions_by_group,
     )
 
     linked_rows_by_worksheet: dict = {}
 
     for roster_row in roster_rows:
 
-        linked_email = roster_overrides.get(
-            roster_row["email"], roster_row["email"]
-        )
-
-        participant = participant_lookup.get(linked_email)
-
-        if participant is None:
+        if roster_row["link_method"] == "unlinked":
             continue
 
         linked_rows_by_worksheet.setdefault(
-            participant["worksheet_name"], []
+            roster_row["linked_worksheet_name"], []
         ).append(roster_row)
-
-    taken_sheet_names = {"Main"}
 
     for worksheet_name in sorted(linked_rows_by_worksheet):
 
@@ -296,8 +336,7 @@ def build_workbook(
 
         _write_roster_sheet(
             company_sheet, linked_rows_by_worksheet[worksheet_name],
-            participant_lookup, roster_overrides, session_numbers,
-            attendance, processed_sessions_by_group,
+            session_numbers, attendance, processed_sessions_by_group,
         )
 
     review_sheet = workbook.create_sheet(

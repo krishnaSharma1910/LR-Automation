@@ -33,6 +33,12 @@ ROSTER_NAME_COLUMN = "Your Full Name"
 ROSTER_EMAIL_COLUMN = "Your Registered Email ID"
 ROSTER_GROUP_COLUMN = "DMS Group"
 
+# Free text, never shown as a participant's company (that always
+# comes from the linked Postgres record) - read only as a
+# corroborating signal when linking a roster row to a participant
+# (see roster_linker.py).
+ROSTER_ORGANIZATION_COLUMN = "Your organization Name"
+
 # The AI sheet alone has a hand-filled reference column from
 # before this pipeline existed. Read only as a cross-check on
 # Warnings (see matcher.py) - never as data to import.

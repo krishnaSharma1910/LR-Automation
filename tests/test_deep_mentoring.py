@@ -42,6 +42,7 @@ from lr.deep_mentoring.roster import (
     normalized_token_set,
     strip_trailing_parenthetical,
 )
+from lr.deep_mentoring.roster_linker import link_roster, link_roster_row
 from lr.deep_mentoring.workbook import NOT_MATCHED_NOTE, build_workbook
 
 
@@ -327,37 +328,31 @@ def test_write_attempt_raises_under_readonly_connection():
 # workbook
 # =========================================================
 
+def _enriched_row(name, email, group, linked=True, company="Acme"):
+    """Mirrors cli.py's _enrich_roster_row() output shape - the
+    only shape workbook.py ever reads."""
+
+    return {
+        "technology": "AI", "name": name, "email": email, "group": group,
+        "organization": "", "reference_session_1": None,
+        "reference_session_1_filled": False,
+        "linked_email": email if linked else None,
+        "linked_name": name if linked else None,
+        "linked_company_name": company if linked else None,
+        "linked_worksheet_name": company if linked else None,
+        "link_method": "exact_email" if linked else "unlinked",
+        "link_score": 100.0 if linked else None,
+    }
+
+
 def test_build_workbook_blank_vs_absent_and_unmatched_exclusion(tmp_path):
 
     roster_rows = [
-        {"technology": "AI", "name": "Present Person",
-         "email": "present@example.com", "group": "DM-AI-01 (B1)",
-         "reference_session_1": None},
-        {"technology": "AI", "name": "Absent Person",
-         "email": "absent@example.com", "group": "DM-AI-01 (B1)",
-         "reference_session_1": None},
-        {"technology": "AI", "name": "Other Group Person",
-         "email": "othergroup@example.com", "group": "DM-AI-02 (B1)",
-         "reference_session_1": None},
-        {"technology": "AI", "name": "Unmatched Person",
-         "email": "unmatched@example.com", "group": "DM-AI-01 (B1)",
-         "reference_session_1": None},
+        _enriched_row("Present Person", "present@example.com", "DM-AI-01 (B1)"),
+        _enriched_row("Absent Person", "absent@example.com", "DM-AI-01 (B1)"),
+        _enriched_row("Other Group Person", "othergroup@example.com", "DM-AI-02 (B1)"),
+        _enriched_row("Unmatched Person", "unmatched@example.com", "DM-AI-01 (B1)", linked=False),
     ]
-
-    participant_lookup = {
-        "present@example.com": {
-            "name": "Present Person", "email": "present@example.com",
-            "company_name": "Acme", "worksheet_name": "Acme", "is_active": True,
-        },
-        "absent@example.com": {
-            "name": "Absent Person", "email": "absent@example.com",
-            "company_name": "Acme", "worksheet_name": "Acme", "is_active": True,
-        },
-        "othergroup@example.com": {
-            "name": "Other Group Person", "email": "othergroup@example.com",
-            "company_name": "Acme", "worksheet_name": "Acme", "is_active": True,
-        },
-    }
 
     attendance = {("DM-AI-01 (B1)", 1): {"present@example.com": 30}}
     processed_sessions_by_group = {"DM-AI-01 (B1)": {1}}
@@ -365,7 +360,7 @@ def test_build_workbook_blank_vs_absent_and_unmatched_exclusion(tmp_path):
     output_path = tmp_path / "out.xlsx"
 
     build_workbook(
-        roster_rows, participant_lookup, {}, [1, 2], attendance,
+        roster_rows, [1, 2], attendance,
         processed_sessions_by_group, [], [], output_path,
     )
 
@@ -508,3 +503,184 @@ def test_load_resolutions_reads_the_acceptance_fixture():
 
     assert len(resolutions) == 4
     assert resolutions[("DM-AI-08 (B2)", 1, "Aastha", "")] == "aastha.shrivastava@csgi.com"
+
+
+# =========================================================
+# roster_linker
+# =========================================================
+
+def _roster_row(name, email, group="DM-AI-01 (B1)", organization=""):
+
+    return {
+        "technology": "AI", "name": name, "email": email, "group": group,
+        "organization": organization, "reference_session_1": None,
+        "reference_session_1_filled": False,
+    }
+
+
+def _participant(id_, name, email, company="Acme"):
+
+    return {
+        "id": id_, "name": name, "email": email,
+        "company_name": company, "worksheet_name": company,
+    }
+
+
+def test_link_exact_email_match():
+
+    roster_row = _roster_row("Aarti Sangapurkar", "aarti.sangapurkar@siemens.com")
+    participants = [_participant(1, "Aarti Abhijeet Sangapurkar", "aarti.sangapurkar@siemens.com")]
+
+    link = link_roster_row(roster_row, participants)
+
+    assert link.method == "exact_email"
+    assert link.participant["id"] == 1
+    assert not link.review
+
+
+def test_exact_email_with_clashing_name_goes_to_review():
+    """An exact email match must not be trusted blindly - someone
+    typing a colleague's address by mistake shouldn't silently
+    link to that colleague."""
+
+    roster_row = _roster_row("Totally Different Person", "shared@example.com")
+    participants = [_participant(1, "Original Owner", "shared@example.com")]
+
+    link = link_roster_row(roster_row, participants)
+
+    assert link.method == "unlinked"
+    assert link.review is True
+    assert link.participant is None
+    assert "shared@example.com" in link.review_reason or "unrelated" in link.review_reason
+
+
+def test_ambiguous_exact_name_match_is_never_auto_linked():
+    """Two active participants with the exact same name - the
+    roster row must go to review, not silently link to either."""
+
+    roster_row = _roster_row("Common Name", "unknownaddress@example.com")
+    participants = [
+        _participant(1, "Common Name", "common1@example.com"),
+        _participant(2, "Common Name", "common2@example.com"),
+    ]
+
+    link = link_roster_row(roster_row, participants)
+
+    assert link.method == "unlinked"
+    assert link.review is True
+    assert len(link.candidates) == 2
+
+
+def test_name_plus_username_corroboration_links():
+    """The real Anu Bhardwaj/Preethi Pulla case: no exact email
+    match, but the username is close enough to corroborate the
+    one exact name match."""
+
+    roster_row = _roster_row("Anu Bhardwaj", "anu.bhardwaj@in.bosch.com")
+    participants = [_participant(1, "Anu Bhardwaj", "anu.bhardwaj@bosch.com")]
+
+    link = link_roster_row(roster_row, participants)
+
+    assert link.method == "name_plus_username"
+    assert link.participant["id"] == 1
+
+
+def test_name_plus_company_corroboration_links():
+    """The real Vanaja Karankot case: the username doesn't
+    corroborate (a completely different personal-looking address),
+    but the roster's free-text organization does."""
+
+    roster_row = _roster_row(
+        "Vanaja Karankot", "vkarankot@riministreet.com",
+        organization="Rimini Street",
+    )
+    participants = [
+        _participant(1, "Vanaja Karankot", "vkvanaja01@gmail.com", company="Rimini Street"),
+    ]
+
+    link = link_roster_row(roster_row, participants)
+
+    assert link.method == "name_plus_company"
+    assert link.participant["id"] == 1
+
+
+def test_company_corroboration_is_a_loose_substring_not_an_alias_table():
+    """"BGSW" (a Bosch subsidiary code) must not match "Bosch" -
+    the corroboration is a plain substring check, not a lookup
+    table of known aliases (see roster_linker.py's docstring)."""
+
+    roster_row = _roster_row(
+        "Someone Else", "someone.else@in.bosch.com", organization="BGSW",
+    )
+    participants = [_participant(1, "Someone Else", "someone.else@bosch.com", company="Bosch")]
+
+    link = link_roster_row(roster_row, participants)
+
+    # Username IS close here ("someone.else" both sides), so this
+    # still links - but via the username rule, proving the company
+    # rule alone would not have fired for "BGSW" vs "Bosch".
+    assert link.method == "name_plus_username"
+
+
+def test_roster_overrides_beats_automatic_linking():
+
+    roster_row = _roster_row("Some Person", "wrong.email@example.com")
+    participants = [
+        _participant(1, "Some Person", "wrong.email@example.com"),
+        _participant(2, "Real Match", "real.match@example.com"),
+    ]
+
+    links = link_roster(
+        [roster_row], participants,
+        {"wrong.email@example.com": "real.match@example.com"},
+    )
+
+    assert links[0].method == "manual_override"
+    assert links[0].participant["id"] == 2
+
+
+def test_link_roster_returns_one_link_per_row():
+
+    roster_rows = [
+        _roster_row("Person A", "a@example.com"),
+        _roster_row("Person B", "b@example.com"),
+    ]
+    participants = [_participant(1, "Person A", "a@example.com")]
+
+    links = link_roster(roster_rows, participants, {})
+
+    assert len(links) == 2
+    assert links[0].method == "exact_email"
+    assert links[1].method == "unlinked"
+
+
+# =========================================================
+# matcher - identity-widened matching (roster email != the
+# email a linked member actually attends Zoom with)
+# =========================================================
+
+def test_attendee_matches_on_the_linked_participant_email_when_roster_email_differs():
+    """The bug this whole change fixes: the roster lists someone
+    under a wrong/different email, but they join Zoom with their
+    REAL registered (participant) email. Without identity-widened
+    matching this would show as an unknown attendee AND mark the
+    roster member absent - wrong in both directions."""
+
+    member = _members(("Anu Bhardwaj", "anu.bhardwaj@in.bosch.com"))[0]
+    member["linked_email"] = "anu.bhardwaj@bosch.com"
+    member["linked_name"] = "Anu Bhardwaj"
+
+    group_members = [member]
+
+    # Attends Zoom with the PARTICIPANT email, not the roster email.
+    zoom_df = _zoom_df(("Anu Bhardwaj", "anu.bhardwaj@bosch.com", 45, "Yes"))
+
+    outcome = match_zoom_file(
+        zoom_df, "DM-AI-01 (B1)", 1, group_members, group_members, {}, "test.csv"
+    )
+
+    # Keyed by the member's own roster email - the stable
+    # identifier used throughout the workbook - even though the
+    # match itself came in on the linked participant email.
+    assert outcome.present_minutes == {"anu.bhardwaj@in.bosch.com": 45}
+    assert outcome.review_rows == []

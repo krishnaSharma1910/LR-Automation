@@ -6,15 +6,17 @@ Module:
     lr/deep_mentoring/participants.py
 
 Purpose:
-    Loads participants and companies from Postgres, read-only,
-    for linking Deep Mentoring roster rows to their company and
-    for populating the output workbook's per-company sheets.
+    Loads ACTIVE participants and their companies from Postgres,
+    read-only, as the candidate pool for roster_linker.py. Only
+    active participants: a roster row must resolve to someone
+    the program actually still tracks, same rule as everywhere
+    else in this codebase (see feedback_data_correction_policy).
     Reuses the existing lr.db.models ORM classes; the read-only
     guarantee comes from the engine itself (see readonly_db.py),
     not from anything in this module.
 
 Version:
-    v1.0.0
+    v2.0.0
 
 Author:
     Krishna Sharma
@@ -28,13 +30,10 @@ from sqlalchemy.orm import Session
 from lr.db.models import Company, Participant
 
 
-def load_participant_lookup(engine: Engine) -> dict:
+def load_active_participants(engine: Engine) -> list:
     """
-    Returns {normalized_email: {"name", "email", "company_name",
-    "worksheet_name", "is_active"}} for every participant in
-    Postgres (active and inactive - Phase 0 found zero inactive
-    matches among the roster, but a fresh run shouldn't silently
-    assume that stays true).
+    Returns one dict per active participant: {"id", "name",
+    "email" (normalized), "company_name", "worksheet_name"}.
     """
 
     with Session(engine) as session:
@@ -42,15 +41,16 @@ def load_participant_lookup(engine: Engine) -> dict:
         rows = session.execute(
             select(Participant, Company)
             .join(Company, Company.id == Participant.company_id)
+            .where(Participant.is_active.is_(True))
         ).all()
 
-        return {
-            participant.email.strip().lower(): {
+        return [
+            {
+                "id": participant.id,
                 "name": participant.name,
                 "email": participant.email.strip().lower(),
                 "company_name": company.name,
                 "worksheet_name": company.worksheet_name,
-                "is_active": participant.is_active,
             }
             for participant, company in rows
-        }
+        ]

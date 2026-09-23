@@ -32,7 +32,46 @@ persistence (if any) is planned later.
 If any of these don't exist yet, copy the header row from the examples
 below and start empty.
 
-## 2. Add a new Zoom export
+## 2. How roster rows get linked to a participant (automatic)
+
+Before any Zoom file is touched, every roster row is resolved to at most
+one **active** Postgres participant. This matters for more than the
+Company column: the roster is form data people typed themselves, and its
+email is sometimes a different address of the same person (a personal
+Gmail, a work address missing a subdomain). If that goes unnoticed, a
+roster member who attends Zoom with their real registered email shows up
+as an unknown attendee AND gets marked absent — wrong in both directions.
+So linking happens first, and Zoom matching uses the linked identity
+(roster email **and** participant email, roster name **and** participant
+name) rather than the roster email alone.
+
+Three ways a row links automatically, from strongest to weakest signal:
+
+1. **Exact email match** — the roster email is exactly one active
+   participant's email, and the two names aren't wildly different
+   (below a similarity floor, it goes to Review instead — someone typing
+   a colleague's address by mistake must not silently link to that
+   colleague).
+2. **Name + email-username corroboration** — no exact email match, but
+   exactly one active participant has the exact same name, and the email
+   usernames (the part before @) are close enough to be plausibly the
+   same person under a different address.
+3. **Name + organization corroboration** — same exact-name requirement,
+   corroborated instead by the roster's free-text organization loosely
+   matching the participant's company name (a short code like "BGSW"
+   won't match "Bosch" — that case needs the username test instead).
+
+Everything else — no exact name match, more than one participant sharing
+the exact name (always ambiguous, never auto-linked), or an exact name
+match with no corroboration at all — lands on the **Review** sheet as a
+roster-link question, resolved via `roster_overrides.csv` (section 5).
+
+You don't need to do anything for this step beyond supplying the
+database connection (section 6) — it runs automatically as part of every
+`python -m lr.deep_mentoring` call. Audit the result on the **Roster
+Links** sheet (section 8) rather than authoring links by hand.
+
+## 3. Add a new Zoom export
 
 1. Drop the Zoom CSV into `data/deep_mentoring/` (any filename — the
    pipeline never parses filenames to decide anything, only to warn if
@@ -55,7 +94,7 @@ below and start empty.
    You can add several rows in one sitting — each is a separate
    (file, group, session) to process in the same run.
 
-## 3. Filling in `resolutions.csv`
+## 4. Filling in `resolutions.csv`
 
 After a run, the Review sheet lists every attendee the pipeline
 couldn't confidently match, with its top 3 candidates and scores (see
@@ -80,22 +119,28 @@ DM-AI-08 (B2),1,Suspicious Name,,reject,Krishna
 Leave a row out entirely if you're still unsure — it'll just keep
 showing up on Review next run.
 
-## 4. Filling in `roster_overrides.csv`
+## 5. Filling in `roster_overrides.csv` — an exception, not routine
 
-For roster rows that don't match any participant by email (see
-`phase0_exceptions.csv`/`phase0_candidates.csv` from the Phase 0 audit),
-add a row once you've confirmed which participant they actually are:
+Section 2's automatic linking handles the normal case now, so this file
+should usually stay header-only. It exists for the roster rows that
+still land on Review as a linking question (Kind = "Roster Link") after
+an automatic run — you're the tie-breaker only when the pipeline
+couldn't confidently decide on its own. Check the **Roster Links** sheet
+first; only touch this file for a row that's actually flagged there.
 
 ```
 roster_email,participant_email
 anu.bhardwaj@in.bosch.com,anu.bhardwaj@bosch.com
 ```
 
-This only affects which participant record supplies the person's
-company on the output sheets — it has no effect on Zoom matching, which
-always works off the roster's own name/email.
+An override here always wins over automatic linking (recorded as
+`manual_override` on the Roster Links sheet) — use it to correct a
+linking mistake, not to second-guess a row that already linked cleanly.
+It affects both the Company column AND which email/name Zoom matching
+accepts for that person (see section 2) — unlike before this change,
+it's no longer display-only.
 
-## 5. Supplying the database connection
+## 6. Supplying the database connection
 
 The pipeline reads participants and companies from production
 (Postgres, branch `production`, database `neondb`), **read-only** —
@@ -107,13 +152,13 @@ even a bug in the pipeline can't write to production.
 2. Save it as the only line in a new file, e.g.
    `data/deep_mentoring/prod.local.txt`. Anything matching
    `data/*.local.txt` is gitignored — it will never be committed.
-3. Run the command below (section 6). It reads the file at runtime; the
+3. Run the command below (section 7). It reads the file at runtime; the
    string is never printed, logged, or copied anywhere else.
 4. **Delete the file as soon as the run finishes.** It's your credential
    sitting in plaintext on disk for exactly as long as this run takes,
    never longer.
 
-## 6. Running it (PowerShell)
+## 7. Running it (PowerShell)
 
 ```powershell
 $env:DEEP_MENTORING_DATABASE_URL = Get-Content data/deep_mentoring/prod.local.txt -Raw
@@ -121,22 +166,28 @@ python -m lr.deep_mentoring
 Remove-Item data/deep_mentoring/prod.local.txt
 ```
 
-That's the whole run — it reads the roster, `sessions.csv`,
-`resolutions.csv`, `roster_overrides.csv`, connects read-only, and
-writes the workbook. All four input files default to their usual
-location under `data/deep_mentoring/`; pass `--roster`, `--sessions`,
-`--resolutions`, `--overrides`, or `--output` to point at something
-else for one run (`python -m lr.deep_mentoring --help` lists everything).
+That's the whole run — it reads the roster, links every row to a
+participant (section 2), reads `sessions.csv`, `resolutions.csv`,
+`roster_overrides.csv`, and writes the workbook. All four input files
+default to their usual location under `data/deep_mentoring/`; pass
+`--roster`, `--sessions`, `--resolutions`, `--overrides`, or `--output`
+to point at something else for one run (`python -m lr.deep_mentoring
+--help` lists everything).
 
-The console output tells you how many roster rows, review rows, and
-warnings the run produced, and where the workbook landed.
+The console output tells you how many roster rows linked (and by which
+method), how many review rows and warnings the run produced, and where
+the workbook landed.
 
-## 7. Where the output lands
+## 8. Where the output lands
 
 `data/deep_mentoring/output/Deep_Mentoring_Attendance.xlsx` (overwritten
 each run — it's always the latest full picture, not an accumulating
 history). Sheets:
 
+- **Roster Links** — every one of the 271 roster rows, its linked
+  participant (if any), which of the three rules caught it (or
+  `manual_override`/`unlinked`), and the score. This is what you audit
+  instead of authoring links by hand (section 2).
 - **Main** — every Deep Mentoring participant, one row per person,
   grouped by group. One column per session number that's been
   processed anywhere in `sessions.csv`; a cell is blank if that
@@ -144,33 +195,45 @@ history). Sheets:
   (different from Absent, which means the session happened and they
   weren't in it).
 - **One sheet per company** — same columns, that company's people only,
-  across all their groups. A roster row with no participant match
-  (see below) never appears here.
-- **Review** — attendees the pipeline couldn't confidently match. See
-  section 3 above for how to resolve these.
+  across all their groups, sourced from the LINKED participant record.
+  An unlinked roster row never appears here.
+- **Review** — two kinds of open questions, distinguished by the "Kind"
+  column: roster-link questions (from linking, section 2 — resolved via
+  `roster_overrides.csv`) and Zoom-attendee questions (from matching —
+  resolved via `resolutions.csv`, section 4).
 - **Warnings** — see below.
 
-## 8. Reading Review and Warnings — what to do with each
+## 9. Reading Review and Warnings — what to do with each
 
-**Review sheet** (one row per unresolved Zoom attendee):
+**Review sheet** — one row per open question, either kind:
 
 | Column | What it means |
 |---|---|
+| Kind | "Roster Link" (answer via `roster_overrides.csv`) or "Zoom Attendee" (answer via `resolutions.csv`). |
+| Session / Minutes | Blank for a Roster Link row — linking isn't session-specific. |
 | Candidate 1/2/3 + score | The pipeline's best guesses, ranked, scored 0-100. Scores are shown even when low (there's no cutoff) — a low score just means "weak guess, look closely." |
-| No candidates at all | Nobody in that group scored meaningfully close — likely a genuine outsider (a mentor, a wrong-link guest) rather than a mis-typed roster member. |
+| Reason | Why this row needed a human - e.g. "email matches a participant but the names look unrelated" for a Roster Link row. |
 
-**What to do:** for each row, decide whether it's really one of that
-group's roster members (usually the Candidate 1 name matches with a
-typo'd or missing email) or a genuine non-member. Either way, add a line
-to `resolutions.csv` (an email to assign, or `reject`) and re-run — the
-row disappears from Review once resolved.
+**What to do:**
+- **Roster Link rows**: decide whether Candidate 1 (or another
+  candidate) really is this roster member, then add a line to
+  `roster_overrides.csv` (section 5) and re-run.
+- **Zoom Attendee rows**: decide whether it's really one of that group's
+  roster members (usually the Candidate 1 name matches with a typo'd or
+  missing email) or a genuine non-member, then add a line to
+  `resolutions.csv` (an email to assign, or `reject`, section 4) and
+  re-run.
+
+Either way, the row disappears from Review once resolved. Leave a row
+out entirely if you're still unsure — it'll just keep showing up next
+run.
 
 **Warnings sheet** (informational — nothing here blocks the run):
 
 | Type | What it means | What to do |
 |---|---|---|
-| `no_participant_match` | A roster member has no matching participant record at all (not even a candidate to consider — that's `phase0_candidates.csv`'s job). | Confirm whether they're a genuine gap in Postgres or a typo, then fill in `roster_overrides.csv`. |
-| `group_inference_disagreement` | An attendee who wasn't matched to the chosen group instead resolves (by email or exact name) to a **different** group elsewhere in the roster. | Usually means someone joined the wrong Zoom link, or the wrong group was picked in `sessions.csv` for this file. Check both. |
+| `no_participant_match` | A roster row is still unlinked after both automatic linking and any override. | It's also on Review as a Roster Link question (or wasn't linkable at all, e.g. a genuine gap in Postgres) — check there first. |
+| `group_inference_disagreement` | An attendee who wasn't matched to the chosen group instead resolves (by email or exact name, including a linked participant's identity) to a **different** group elsewhere in the roster. | Usually means someone joined the wrong Zoom link, or the wrong group was picked in `sessions.csv` for this file. Check both. |
 | `filename_mismatch` | The Zoom filename doesn't obviously name the assigned group's technology. | A soft sanity check only — filenames are never used to choose a group. Confirm the right file was assigned to the right group in `sessions.csv`, then ignore if it's a false alarm. |
 | `reference_difference` | Only appears for AI groups' session 1. The AI sheet's hand-filled "DM Session 1" column (from before this pipeline existed) disagrees with what was just computed for one person. | Usually expected — a 1-minute attendee the hand-tally missed still counts as present here (see "Present" below). Worth a glance, not an error. |
 | `no_reference` | Also AI-session-1-only: that group's hand-filled column is entirely blank, so there was nothing to cross-check against. | Nothing to do — informational only. |
@@ -180,7 +243,7 @@ appearing in the Zoom report at all counts as present, regardless of how
 many minutes. Minutes are recorded internally but never shown on the
 workbook.
 
-## 9. Re-running a session
+## 10. Re-running a session
 
 Re-adding the same (file, group, session) combination to `sessions.csv`
 and re-running simply recomputes that column from scratch — there's no
@@ -188,14 +251,24 @@ accumulation to worry about. If a Zoom export gets re-exported with
 corrections, just re-run; the whole workbook is rebuilt from the current
 inputs every time.
 
-## 10. Something looks wrong
+## 11. Something looks wrong
 
 - **A roster row shows nobody, but you know they attended** — check
   they're actually a member of the group you assigned that file to
   (`sessions.csv`); matching only ever considers that one group's
-  members, never the whole roster.
+  members, never the whole roster. Also check the Roster Links sheet —
+  an unlinked row still matches on its own roster name/email, but not on
+  any participant identity, so if they attended under their registered
+  email and that differs from the roster email, resolve the link first.
 - **Two Zoom rows for the same person show as one row here, minutes
   added together** — expected (D2's dedupe rule), not a bug.
+- **A roster row you expected to link cleanly shows "unlinked" with a
+  low score in the Reason column** — this is the email-name-mismatch
+  check working as intended (section 2, rule 1): an exact email match
+  alone isn't enough if the two names look unrelated. Check the Roster
+  Links sheet's score; if it really is the same person (a maiden name, a
+  nickname), confirm via `roster_overrides.csv` rather than treating it
+  as a false alarm.
 - **The whole run fails with a read-only/permission error** — good,
   that's the safety net working. It means something in the pipeline
   tried to write to production; stop and report it rather than working

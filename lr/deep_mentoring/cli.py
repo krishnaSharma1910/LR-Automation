@@ -7,16 +7,17 @@ Module:
 
 Purpose:
     Orchestrates one Deep Mentoring attendance run: reads the
-    roster workbook, a sessions.csv manifest (which Zoom file
-    goes with which group and session number - the admin's
-    choice, D1/D3), an optional resolutions.csv (Krishna's
-    confirmed Review answers) and an optional
-    roster_overrides.csv (Krishna's roster-email ->
-    participant-email fixes for the 3 rows Phase 0 couldn't
-    match), reads participants/companies from Postgres
-    READ-ONLY, and writes the attendance workbook. No database
-    writes anywhere in this module - see readonly_db.py for how
-    that's enforced, not just intended.
+    roster workbook, links every roster row to at most one
+    active participant (roster_linker.py - read-only against
+    Postgres, before any Zoom matching), reads a sessions.csv
+    manifest (which Zoom file goes with which group and session
+    number - the admin's choice, D1/D3), an optional
+    resolutions.csv (Krishna's confirmed Zoom-attendee Review
+    answers) and an optional roster_overrides.csv (Krishna's
+    roster-email -> participant-email overrides, which always
+    win over automatic linking), and writes the attendance
+    workbook. No database writes anywhere in this module - see
+    readonly_db.py for how that's enforced, not just intended.
 
 Usage:
     python -m lr.deep_mentoring \\
@@ -41,9 +42,10 @@ from pathlib import Path
 
 from config.settings import DATA_DIR
 from lr.deep_mentoring.matcher import match_zoom_file
-from lr.deep_mentoring.participants import load_participant_lookup
+from lr.deep_mentoring.participants import load_active_participants
 from lr.deep_mentoring.readonly_db import build_readonly_engine
 from lr.deep_mentoring.roster import load_roster, normalize_email, normalize_group_code
+from lr.deep_mentoring.roster_linker import link_roster
 from lr.deep_mentoring.workbook import build_workbook
 from lr.deep_mentoring.zoom_export_parser import DeepMentoringZoomParser
 
@@ -209,6 +211,36 @@ def _reference_diff_warnings(roster_rows: list, attendance: dict, group: str) ->
     return warnings
 
 
+def _enrich_roster_row(link) -> dict:
+    """
+    Merges a RosterLink back onto its roster row: linked_email/
+    linked_name (used by matcher.py's identity-widened matching),
+    linked_company_name/linked_worksheet_name (used by
+    workbook.py), and link_method/link_score (for the Roster
+    Links sheet). A roster row with no link keeps None/"unlinked"
+    for all of these - matcher.py's identity indexing already
+    treats a missing linked_email/linked_name as "no widening,
+    roster identity only".
+    """
+
+    enriched = dict(link.roster_row)
+
+    participant = link.participant
+
+    enriched["linked_email"] = participant["email"] if participant else None
+    enriched["linked_name"] = participant["name"] if participant else None
+    enriched["linked_company_name"] = (
+        participant["company_name"] if participant else None
+    )
+    enriched["linked_worksheet_name"] = (
+        participant["worksheet_name"] if participant else None
+    )
+    enriched["link_method"] = link.method
+    enriched["link_score"] = link.score
+
+    return enriched
+
+
 def run(
     database_url: str,
     roster_path: Path = DEFAULT_ROSTER,
@@ -221,12 +253,7 @@ def run(
     Returns a small summary dict, mainly for tests/reporting -
     the workbook itself is the real output."""
 
-    roster_rows = load_roster(roster_path)
-
-    roster_by_group: dict = {}
-
-    for row in roster_rows:
-        roster_by_group.setdefault(row["group"], []).append(row)
+    raw_roster_rows = load_roster(roster_path)
 
     manifest = load_sessions_manifest(sessions_path)
     resolutions = load_resolutions(resolutions_path)
@@ -235,14 +262,55 @@ def run(
     engine = build_readonly_engine(database_url)
 
     try:
-        participant_lookup = load_participant_lookup(engine)
+        active_participants = load_active_participants(engine)
     finally:
         engine.dispose()
 
-    attendance: dict = {}
-    processed_sessions_by_group: dict = {}
+    links = link_roster(raw_roster_rows, active_participants, roster_overrides)
+
+    roster_rows = [_enrich_roster_row(link) for link in links]
+
+    roster_by_group: dict = {}
+
+    for row in roster_rows:
+        roster_by_group.setdefault(row["group"], []).append(row)
+
     all_review_rows: list = []
     all_warning_rows: list = []
+
+    # --- roster-link questions, before any Zoom file is touched ---
+
+    for link in links:
+
+        if link.review:
+
+            all_review_rows.append({
+                "kind": "roster_link",
+                "group": link.roster_row["group"],
+                "session": None,
+                "raw_name": link.roster_row["name"],
+                "raw_email": link.roster_row["email"],
+                "minutes": None,
+                "candidates": link.candidates,
+                "reason": link.review_reason,
+            })
+
+        if link.method == "unlinked":
+
+            all_warning_rows.append({
+                "type": "no_participant_match",
+                "group": link.roster_row["group"],
+                "detail": (
+                    f"'{link.roster_row['name']}' "
+                    f"({link.roster_row['email']}) has no linked "
+                    f"participant record - {link.review_reason}"
+                ),
+            })
+
+    # --- Zoom attendance, one manifest row at a time ---
+
+    attendance: dict = {}
+    processed_sessions_by_group: dict = {}
     session_numbers: set = set()
 
     for manifest_row in manifest:
@@ -265,6 +333,11 @@ def run(
         processed_sessions_by_group.setdefault(group, set()).add(session_number)
         session_numbers.add(session_number)
 
+        for review_row in outcome.review_rows:
+
+            review_row["kind"] = "zoom_attendee"
+            review_row["reason"] = review_row.pop("resolution_error", "")
+
         all_review_rows.extend(outcome.review_rows)
         all_warning_rows.extend(outcome.warnings)
 
@@ -274,30 +347,23 @@ def run(
                 _reference_diff_warnings(roster_rows, attendance, group)
             )
 
-    for roster_row in roster_rows:
-
-        linked_email = roster_overrides.get(roster_row["email"], roster_row["email"])
-
-        if linked_email not in participant_lookup:
-
-            all_warning_rows.append({
-                "type": "no_participant_match",
-                "group": roster_row["group"],
-                "detail": (
-                    f"'{roster_row['name']}' ({roster_row['email']}) "
-                    "has no matching participant record - see "
-                    "roster_overrides.csv."
-                ),
-            })
-
     build_workbook(
-        roster_rows, participant_lookup, roster_overrides,
-        sorted(session_numbers), attendance, processed_sessions_by_group,
-        all_review_rows, all_warning_rows, output_path,
+        roster_rows, sorted(session_numbers), attendance,
+        processed_sessions_by_group, all_review_rows, all_warning_rows,
+        output_path,
     )
 
     return {
         "roster_rows": len(roster_rows),
+        "linked": sum(1 for link in links if link.method != "unlinked"),
+        "linked_by_method": {
+            method: sum(1 for link in links if link.method == method)
+            for method in (
+                "exact_email", "name_plus_username",
+                "name_plus_company", "manual_override",
+            )
+        },
+        "unlinked": sum(1 for link in links if link.method == "unlinked"),
         "files_processed": len(manifest),
         "review_rows": len(all_review_rows),
         "warning_rows": len(all_warning_rows),
@@ -344,8 +410,9 @@ def main(argv=None) -> int:
     )
 
     print(
+        f"Linked {summary['linked']}/{summary['roster_rows']} roster rows "
+        f"({summary['linked_by_method']}), {summary['unlinked']} unlinked.\n"
         f"Processed {summary['files_processed']} file(s), "
-        f"{summary['roster_rows']} roster rows, "
         f"{summary['review_rows']} review row(s), "
         f"{summary['warning_rows']} warning(s).\n"
         f"Wrote {summary['output_path']}"
