@@ -63,7 +63,7 @@ SPOC_ONLY_GROUP_REF = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 UNKNOWN_REF = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
 
 CAMPAIGN_REFS = [
-    "c0000000-0000-4000-8000-00000000000" + str(n) for n in range(1, 6)
+    "c0000000-0000-4000-8000-00000000000" + str(n) for n in range(1, 8)
 ]
 
 EXPECTED_OPERATIONS = {
@@ -629,3 +629,83 @@ def test_error_detail_may_be_omitted_entirely(world):
     response = _post(world, body)
     assert response.status_code == 200
     assert response.json()["delivery_status"] == "sent"
+
+
+# ---------------------------------------------------------
+# Deep Mentoring's group_id/sequence_number columns (Phase 2) don't
+# interfere with the send engine's session upsert
+# ---------------------------------------------------------
+
+def test_session_upsert_is_unaffected_by_deep_mentoring_columns(world):
+    """A Deep Mentoring-shaped row (group_id/sequence_number set,
+    external_system/external_ref NULL) already exists when the
+    ordinary external_ref upsert runs - proves the new nullable
+    columns don't change create_or_update_session's behavior and the
+    two kinds of row never collide."""
+
+    session = get_session()
+    dm_row = ScheduledSession(group_id=world["ids"]["cohort"], sequence_number=1)
+    session.add(dm_row)
+    session.commit()
+    dm_row_id = dm_row.id
+    session.close()
+
+    try:
+        response = _post_session(world, _session_body(5))
+        assert response.status_code == 201, response.text
+        new_id = response.json()["session_id"]
+        assert new_id != dm_row_id
+
+        session = get_session()
+        try:
+            row = session.get(ScheduledSession, new_id)
+            assert row.group_id is None
+            assert row.sequence_number is None
+
+            dm_row_reloaded = session.get(ScheduledSession, dm_row_id)
+            assert dm_row_reloaded.external_ref is None
+            assert dm_row_reloaded.group_id == world["ids"]["cohort"]
+        finally:
+            session.close()
+    finally:
+        session = get_session()
+        session.query(ScheduledSession).filter_by(id=dm_row_id).delete()
+        session.commit()
+        session.close()
+
+
+def test_a_deep_mentoring_session_is_never_returned_by_a_send_engine_query(world):
+    """external_system/external_ref stay NULL on a Deep Mentoring row
+    (contract D17) - _session_by_ref()'s lookup is always keyed by a
+    non-null pair, so this row can never be the one an ordinary
+    Campaign external_ref POST finds or updates, however many Deep
+    Mentoring sessions already exist for the same group."""
+
+    session = get_session()
+    dm_rows = [
+        ScheduledSession(group_id=world["ids"]["cohort"], sequence_number=n)
+        for n in range(1, 4)
+    ]
+    session.add_all(dm_rows)
+    session.commit()
+    dm_ids = [row.id for row in dm_rows]
+    session.close()
+
+    try:
+        first = _post_session(world, _session_body(6))
+        assert first.status_code == 201, first.text
+        assert first.json()["session_id"] not in dm_ids
+
+        # Reposting the SAME campaign ref still updates only the
+        # Campaign-created row, never one of the Deep Mentoring rows.
+        second = _post_session(world, _session_body(6, subject="Edited"))
+        assert second.status_code == 200, second.text
+        assert second.json()["session_id"] == first.json()["session_id"]
+        assert second.json()["session_id"] not in dm_ids
+    finally:
+        session = get_session()
+        session.query(ScheduledSession).filter(
+            ScheduledSession.id.in_(dm_ids)
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.close()

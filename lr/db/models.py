@@ -75,15 +75,20 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
+    text,
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from lr.core.option_sets import (
+    DEEP_MENTORING_LINK_METHODS,
+    DEEP_MENTORING_REVIEW_KINDS,
     DELIVERY_METHODS,
     DELIVERY_STATUSES,
     GROUP_TYPES,
@@ -965,6 +970,15 @@ class ScheduledSession(Base):
     best-effort Graph lookup that can briefly lag behind the first
     call and so must tolerate staying null on an otherwise-successful
     creation.
+
+    group_id/sequence_number are Deep Mentoring Phase 2's (see
+    lr/deep_mentoring/db_import.py and DEEP_MENTORING.md) - a Deep
+    Mentoring session lives in this same table rather than a parallel
+    one, reusing scheduling/Graph-meeting-creation machinery that
+    already exists here. Both nullable and untouched by every
+    send-engine code path; a Deep Mentoring row always has
+    external_system/external_ref NULL, so it can never collide with
+    the send engine's upsert-by-external-ref (contract D17).
     """
 
     __tablename__ = "scheduled_sessions"
@@ -984,6 +998,19 @@ class ScheduledSession(Base):
         UniqueConstraint(
             "graph_online_meeting_id",
             name="uq_scheduled_sessions_graph_online_meeting_id",
+        ),
+        # A group can't hold two Deep Mentoring sessions with the
+        # same sequence number. Partial: non-Deep-Mentoring rows
+        # (group_id NULL) are exempt rather than merely tolerated by
+        # SQL's usual NULL-is-distinct behavior, so the constraint's
+        # intent stays explicit if group_id is ever made non-nullable
+        # for some other row shape later.
+        Index(
+            "uq_scheduled_sessions_group_sequence",
+            "group_id", "sequence_number",
+            unique=True,
+            postgresql_where=text("group_id IS NOT NULL"),
+            sqlite_where=text("group_id IS NOT NULL"),
         ),
     )
 
@@ -1028,6 +1055,15 @@ class ScheduledSession(Base):
     )
     graph_join_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     graph_ical_uid: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Deep Mentoring Phase 2 - see class docstring. group_id is the
+    # Mentoring Group (groups.type == 100000001) this session belongs
+    # to; sequence_number is the admin-chosen session number (D3 in
+    # DEEP_MENTORING.md), e.g. 1, 2, 3.
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("groups.id"), nullable=True
+    )
+    sequence_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
@@ -1141,3 +1177,118 @@ class CompanyEmailDomain(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
     domain: Mapped[str] = mapped_column(String(255))
+
+
+class DeepMentoringAttendance(Base):
+    """
+    One row per (scheduled_session, participant) actually seen in a
+    Deep Mentoring Zoom/Teams export - deliberately NOT keyed through
+    group_members. group_members' shape (composite PK, no surrogate
+    id) stays exactly as the send engine already relies on it; Deep
+    Mentoring membership uses it unchanged (db_import.py), and
+    attendance never versions it.
+
+    Instead, each row snapshots how the person was identified AT
+    CAPTURE TIME: roster_email/roster_name/link_method/link_score are
+    copied from that run's roster_linker.py result, not looked up
+    live. A later roster-link correction (a different email in
+    roster_overrides.csv, say) changes only rows captured after it -
+    history recorded here never gets silently reattributed to a
+    different participant it wasn't actually attributed to at the
+    time. minutes is stored for dedup/debugging; presence itself is
+    derived from row existence (D2 - appearing at all is present,
+    regardless of duration), never a stored boolean.
+    """
+
+    __tablename__ = "deep_mentoring_attendance"
+    __table_args__ = (
+        UniqueConstraint(
+            "scheduled_session_id", "participant_id",
+            name="uq_deep_mentoring_attendance_session_participant",
+        ),
+        _in_check(
+            "link_method", DEEP_MENTORING_LINK_METHODS,
+            "ck_deep_mentoring_attendance_link_method",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scheduled_session_id: Mapped[int] = mapped_column(
+        ForeignKey("scheduled_sessions.id")
+    )
+    participant_id: Mapped[int] = mapped_column(
+        ForeignKey("participants.id"), index=True
+    )
+
+    # The roster identity this row was matched under, and how -
+    # copied at capture time, not a live join (see class docstring).
+    roster_email: Mapped[str] = mapped_column(String(255))
+    roster_name: Mapped[str] = mapped_column(String(255))
+    link_method: Mapped[str] = mapped_column(String(30))
+    link_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # The Zoom/Teams export file this row came from.
+    source: Mapped[str] = mapped_column(String(255))
+    minutes: Mapped[int] = mapped_column(Integer)
+
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class DeepMentoringReviewQueue(Base):
+    """
+    Deep Mentoring's review queue - two kinds share one table, told
+    apart by kind: "roster_link" (raised by db_import.py at import
+    time, before any session exists for the group - scheduled_session_id
+    is NULL, linking isn't session-specific) and "zoom_attendee"
+    (raised when a session's export is processed, an attendee nobody
+    could confidently match). Deliberately separate from
+    unmatched_attendees: that table's shape (required
+    reporting_cycle_id/technology_id/raw_email, and a unique
+    constraint built around the monthly reporting cycle) doesn't fit
+    either Deep Mentoring question without loosening it for a second,
+    structurally different use case that has nothing to do with the
+    monthly Zoom/WWRT pipeline.
+    """
+
+    __tablename__ = "deep_mentoring_review_queue"
+    __table_args__ = (
+        _in_check(
+            "kind", DEEP_MENTORING_REVIEW_KINDS,
+            "ck_deep_mentoring_review_queue_kind",
+        ),
+        CheckConstraint(
+            "(resolved_at IS NULL) = (resolved_by IS NULL)",
+            name="ck_deep_mentoring_review_queue_resolution_pair",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
+    scheduled_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scheduled_sessions.id"), nullable=True
+    )
+
+    kind: Mapped[str] = mapped_column(String(20))
+    raw_name: Mapped[str] = mapped_column(String(255))
+    raw_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    # roster_linker.py's/matcher.py's top-3-candidates list, verbatim
+    # - {candidate_name, candidate_email, name_score, username_score,
+    # score} per entry, no confidence floor (see roster_linker.py).
+    candidates: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    resolved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resolution: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )

@@ -51,7 +51,7 @@ from lr.db.session import DATABASE_URL
 # Bump this alongside get_repo_head() whenever a new migration lands -
 # a stale value here is a signal this test needs updating, not a bug
 # in the function.
-KNOWN_REPO_HEAD = "dbd49096fa92"
+KNOWN_REPO_HEAD = "8bdf12cff0c6"
 
 # A real, known-ancestor revision from this repo's own chain (the
 # very first migration) - guaranteed to stay an ancestor forever,
