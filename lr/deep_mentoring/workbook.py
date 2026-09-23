@@ -20,7 +20,7 @@ Purpose:
     Every roster_row here is expected to already carry the
     linked_email/linked_name/linked_company_name/
     linked_worksheet_name/link_method/link_score fields
-    cli.py's _enrich_roster_row() adds - this module only reads
+    cli.py's enrich_roster_row() adds - this module only reads
     them, never resolves identity itself.
 
 Version:
@@ -295,7 +295,7 @@ def build_workbook(
     output_path,
 ) -> None:
     """
-    roster_rows: enriched by cli.py's _enrich_roster_row() - each
+    roster_rows: enriched by cli.py's enrich_roster_row() - each
     one already carries its link result (see this module's
     docstring), so this function never resolves identity itself.
 

@@ -9,12 +9,21 @@ Purpose:
     Deep Mentoring Phase 2's write path: turns roster_linker.py's
     output (one RosterLink per roster row, already resolved
     against ACTIVE participants and roster_overrides.csv) into
-    real groups/group_members rows, and any unresolved roster
-    row into a deep_mentoring_review_queue row (kind=
-    "roster_link"). This is the only place in Deep Mentoring that
-    writes to the database - lr/deep_mentoring/cli.py (Phase 1)
-    stays read-only and keeps working unchanged as the fallback
-    (see DEEP_MENTORING.md).
+    real groups/group_members rows, a deep_mentoring_roster_links
+    row per linked member (the roster-side identity - roster_email/
+    roster_name/link_method/link_score - attendance_import.py reads
+    instead of ever touching the roster workbook at request time),
+    and any unresolved roster row into a deep_mentoring_review_queue
+    row (kind="roster_link"). This is the only place in Deep
+    Mentoring that writes to the database - lr/deep_mentoring/cli.py
+    (Phase 1) stays read-only and keeps working unchanged as the
+    fallback (see DEEP_MENTORING.md).
+
+    Run as a deliberate, out-of-band step (python -m
+    lr.deep_mentoring.import_roster, from Krishna's own machine) -
+    never from a web request. Roster linking is resolved here, once,
+    at import time; attendance capture later reads what this wrote,
+    never recomputes it (see DEEP_MENTORING.md).
 
     Idempotent by design: safe to re-run against the same roster.
     A group is upserted by (external_system="deep_mentoring",
@@ -58,7 +67,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lr.core.option_sets import EXTERNAL_SYSTEM_DEEP_MENTORING
-from lr.db.models import DeepMentoringReviewQueue, Group, GroupMember, utcnow
+from lr.db.models import (
+    DeepMentoringReviewQueue,
+    DeepMentoringRosterLink,
+    Group,
+    GroupMember,
+    utcnow,
+)
 
 MENTORING_GROUP_TYPE = 100000001  # GROUP_TYPES[100000001] == "Mentoring Group"
 
@@ -128,6 +143,22 @@ def _load_existing_member_pairs(db: Session, group_ids: list) -> set:
     ).all()
 
     return {(group_id, participant_id) for group_id, participant_id in rows}
+
+
+def _load_existing_roster_links(db: Session, group_ids: list) -> dict:
+    """{(group_id, participant_id): DeepMentoringRosterLink} for
+    every roster link already on these groups."""
+
+    if not group_ids:
+        return {}
+
+    rows = db.execute(
+        select(DeepMentoringRosterLink).where(
+            DeepMentoringRosterLink.group_id.in_(group_ids)
+        )
+    ).scalars().all()
+
+    return {(row.group_id, row.participant_id): row for row in rows}
 
 
 def _load_open_reviews_by_key(db: Session, group_ids: list) -> dict:
@@ -202,14 +233,25 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
     group_ids = [group.id for group in groups_by_code.values()]
 
     existing_member_pairs = _load_existing_member_pairs(db, group_ids)
+    existing_roster_links = _load_existing_roster_links(db, group_ids)
     open_reviews_by_key = _load_open_reviews_by_key(db, group_ids)
 
     members_created = 0
     members_existing = 0
+    roster_links_created = 0
+    roster_links_updated = 0
     review_rows_created = 0
     review_rows_existing = 0
     review_rows_resolved = 0
     unlinked = 0
+
+    # Linked links only, deferred to a second pass below - a
+    # DeepMentoringRosterLink row's composite FK checks against a
+    # REAL group_members row, not one still pending in this
+    # Session's identity map, so every new GroupMember has to be
+    # flushed before any roster-link row referencing it is added.
+    # One flush for the whole batch, not one per row.
+    linked_for_roster_links = []
 
     for link in links:
 
@@ -250,11 +292,38 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
             existing_member_pairs.add(pair)
             members_created += 1
 
+        linked_for_roster_links.append((link, group, pair))
+
         for review_row in open_reviews_by_key.pop(key, []):
             review_row.resolved_at = utcnow()
             review_row.resolved_by = imported_by
             review_row.resolution = _resolution_text(link)
             review_rows_resolved += 1
+
+    if linked_for_roster_links:
+        db.flush()
+
+    for link, group, pair in linked_for_roster_links:
+
+        roster_row = link.roster_row
+        roster_link_row = existing_roster_links.get(pair)
+
+        if roster_link_row is None:
+            db.add(DeepMentoringRosterLink(
+                group_id=group.id, participant_id=link.participant["id"],
+                roster_email=roster_row["email"], roster_name=roster_row["name"],
+                link_method=link.method, link_score=link.score,
+                imported_by=imported_by, imported_at=utcnow(),
+            ))
+            roster_links_created += 1
+        else:
+            roster_link_row.roster_email = roster_row["email"]
+            roster_link_row.roster_name = roster_row["name"]
+            roster_link_row.link_method = link.method
+            roster_link_row.link_score = link.score
+            roster_link_row.imported_by = imported_by
+            roster_link_row.imported_at = utcnow()
+            roster_links_updated += 1
 
     db.commit()
 
@@ -264,6 +333,8 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
         "groups_reused": len(groups_by_code) - len(created_codes),
         "members_created": members_created,
         "members_existing": members_existing,
+        "roster_links_created": roster_links_created,
+        "roster_links_updated": roster_links_updated,
         "review_rows_created": review_rows_created,
         "review_rows_existing": review_rows_existing,
         "review_rows_resolved": review_rows_resolved,

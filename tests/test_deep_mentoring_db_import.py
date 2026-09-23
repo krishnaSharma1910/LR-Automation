@@ -32,6 +32,7 @@ from sqlalchemy import select
 from lr.db.models import (
     Company,
     DeepMentoringReviewQueue,
+    DeepMentoringRosterLink,
     Group,
     GroupMember,
     Participant,
@@ -59,6 +60,9 @@ def _cleanup() -> None:
 
     session.query(DeepMentoringReviewQueue).filter(
         DeepMentoringReviewQueue.group_id.in_(group_ids)
+    ).delete(synchronize_session=False)
+    session.query(DeepMentoringRosterLink).filter(
+        DeepMentoringRosterLink.group_id.in_(group_ids)
     ).delete(synchronize_session=False)
     session.query(GroupMember).filter(
         GroupMember.group_id.in_(group_ids)
@@ -154,6 +158,7 @@ def test_linked_row_creates_group_and_member(world):
 
     assert summary["groups_created"] == 1
     assert summary["members_created"] == 1
+    assert summary["roster_links_created"] == 1
     assert summary["unlinked"] == 0
 
     db = get_session()
@@ -171,7 +176,58 @@ def test_linked_row_creates_group_and_member(world):
         )
     ).scalar_one()
     assert member.added_by == IMPORTED_BY
+
+    roster_link = db.execute(
+        select(DeepMentoringRosterLink).where(
+            DeepMentoringRosterLink.group_id == group.id,
+            DeepMentoringRosterLink.participant_id == world["alice"],
+        )
+    ).scalar_one()
+    assert roster_link.roster_email == world["alice_email"]
+    assert roster_link.roster_name == "Alice"
+    assert roster_link.link_method == "exact_email"
+    assert roster_link.imported_by == IMPORTED_BY
     db.close()
+
+
+def test_rerun_with_a_changed_roster_name_updates_the_roster_link(world):
+    """The roster's own free-text name can change between imports
+    (a typo fixed, a name change) even though the participant it
+    resolves to doesn't - the roster link should reflect the LATEST
+    import, not the first one."""
+
+    group_code = f"{GROUP_REF_PREFIX}RENAME"
+
+    db = get_session()
+    import_roster_links(
+        db, [_linked(world["alice"], "Alice Old Name", world["alice_email"], group_code)],
+        IMPORTED_BY,
+    )
+    db.close()
+
+    db = get_session()
+    summary = import_roster_links(
+        db, [_linked(world["alice"], "Alice New Name", world["alice_email"], group_code)],
+        IMPORTED_BY,
+    )
+    db.close()
+
+    assert summary["roster_links_created"] == 0
+    assert summary["roster_links_updated"] == 1
+
+    db = get_session()
+    group = db.execute(
+        select(Group).where(Group.external_ref == group_code)
+    ).scalar_one()
+    roster_link = db.execute(
+        select(DeepMentoringRosterLink).where(
+            DeepMentoringRosterLink.group_id == group.id,
+            DeepMentoringRosterLink.participant_id == world["alice"],
+        )
+    ).scalar_one()
+    db.close()
+
+    assert roster_link.roster_name == "Alice New Name"
 
 
 def test_two_roster_rows_same_group_share_one_group_row(world):
@@ -261,12 +317,15 @@ def test_rerunning_import_creates_no_duplicates(world):
     assert first["groups_created"] == 1
     assert first["groups_reused"] == 0
     assert first["members_created"] == 1
+    assert first["roster_links_created"] == 1
     assert first["review_rows_created"] == 1
 
     assert second["groups_created"] == 0
     assert second["groups_reused"] == 1
     assert second["members_created"] == 0
     assert second["members_existing"] == 1
+    assert second["roster_links_created"] == 0
+    assert second["roster_links_updated"] == 1
     assert second["review_rows_created"] == 0
     assert second["review_rows_existing"] == 1
     assert second["review_rows_resolved"] == 0

@@ -77,6 +77,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -1278,6 +1279,11 @@ class DeepMentoringReviewQueue(Base):
     raw_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
+    # A zoom_attendee row's observed minutes (matcher.py's
+    # MatchOutcome.review_rows) - always NULL for a roster_link row,
+    # which isn't session-specific and has no minutes of its own.
+    minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     # roster_linker.py's/matcher.py's top-3-candidates list, verbatim
     # - {candidate_name, candidate_email, name_score, username_score,
     # score} per entry, no confidence floor (see roster_linker.py).
@@ -1290,5 +1296,53 @@ class DeepMentoringReviewQueue(Base):
     resolution: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class DeepMentoringRosterLink(Base):
+    """
+    Per (group_id, participant_id) - group_members' own composite
+    key, with a composite FK back to it so a roster link can never
+    exist for a non-membership - the ROSTER-SIDE identity that got
+    this pair linked: roster_email/roster_name as typed on the
+    roster form (sometimes a different address/spelling of the same
+    person than the Postgres participant record - see
+    roster_linker.py's module docstring for why), link_method/
+    link_score (how db_import.py resolved it), and who/when imported
+    it.
+
+    Exists so the attendance-upload endpoint never reads the roster
+    workbook or roster_overrides.csv, and never recomputes
+    roster-linking, at request time - a deployed server has neither
+    file. Only lr/deep_mentoring/db_import.py's deliberate,
+    out-of-band roster import writes or updates this table; see
+    attendance_import.py's docstring for the request-time read path
+    this replaces.
+    """
+
+    __tablename__ = "deep_mentoring_roster_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "participant_id"],
+            ["group_members.group_id", "group_members.participant_id"],
+            name="fk_deep_mentoring_roster_links_group_member",
+        ),
+        _in_check(
+            "link_method", DEEP_MENTORING_LINK_METHODS,
+            "ck_deep_mentoring_roster_links_link_method",
+        ),
+    )
+
+    group_id: Mapped[int] = mapped_column(primary_key=True)
+    participant_id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
+    roster_email: Mapped[str] = mapped_column(String(255))
+    roster_name: Mapped[str] = mapped_column(String(255))
+    link_method: Mapped[str] = mapped_column(String(30))
+    link_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    imported_by: Mapped[str] = mapped_column(String(255))
+    imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )

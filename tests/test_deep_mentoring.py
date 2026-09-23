@@ -329,7 +329,7 @@ def test_write_attempt_raises_under_readonly_connection():
 # =========================================================
 
 def _enriched_row(name, email, group, linked=True, company="Acme"):
-    """Mirrors cli.py's _enrich_roster_row() output shape - the
+    """Mirrors cli.py's enrich_roster_row() output shape - the
     only shape workbook.py ever reads."""
 
     return {

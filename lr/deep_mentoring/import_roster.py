@@ -132,6 +132,8 @@ def main(argv=None) -> int:
         f"{summary['groups_reused']} reused.\n"
         f"Members: {summary['members_created']} created, "
         f"{summary['members_existing']} already existed.\n"
+        f"Roster links: {summary['roster_links_created']} created, "
+        f"{summary['roster_links_updated']} updated.\n"
         f"Review rows: {summary['review_rows_created']} created, "
         f"{summary['review_rows_existing']} already open, "
         f"{summary['review_rows_resolved']} resolved this run."

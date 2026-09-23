@@ -273,3 +273,54 @@ inputs every time.
   that's the safety net working. It means something in the pipeline
   tried to write to production; stop and report it rather than working
   around it.
+
+## 12. Phase 2: persisted attendance (database-backed)
+
+Sections 1-11 above are `python -m lr.deep_mentoring` (Phase 1) — a
+stateless, read-only CLI that never writes anything, and still works
+exactly as documented. Phase 2 adds a second, separate path that
+**does** write to the database: real `groups`/`group_members` rows and
+real attendance, queried by the portal instead of a regenerated
+workbook. The two paths don't interfere; running Phase 1 never touches
+what Phase 2 wrote, and vice versa.
+
+**The roster import stays a local CLI you run, not a portal upload.**
+Importing the roster from the portal itself is a later decision, not
+made yet — for now, `python -m lr.deep_mentoring.import_roster` is the
+only thing that ever creates a group, a group membership, or a roster
+link, and you run it deliberately from your own machine, the same way
+you already run the Phase 1 CLI:
+
+```powershell
+$env:DEEP_MENTORING_WRITE_DATABASE_URL = Get-Content data/deep_mentoring/<branch>.local.txt -Raw
+python -m lr.deep_mentoring.import_roster --imported-by "your.email@nasscomfoundation.org"
+Remove-Item data/deep_mentoring/<branch>.local.txt
+```
+
+Same file-handling discipline as section 6 (host confirmed before the
+first write, connection string never printed, file deleted the moment
+the run finishes) — except this connection is write-capable, so it
+must point at a throwaway Neon branch while you're testing, never at
+`production` directly without an explicit go-ahead. It reads the same
+roster workbook and `roster_overrides.csv` as Phase 1, links every row
+exactly as section 2 describes, and is safe to re-run: an existing
+group/membership/roster-link is reused or updated in place, never
+duplicated, and a roster row that was unlinked and is now linked has
+its open review row resolved with provenance rather than left open or
+deleted.
+
+**The attendance-upload endpoint reads only the database — never a
+file.** `POST /deep-mentoring/groups/{group_id}/sessions/{sequence_number}/attendance`
+(admin-only) matches an uploaded Zoom export against
+`deep_mentoring_roster_links` (written by the import above, joined to
+`group_members`/`participants`) and writes real
+`deep_mentoring_attendance`/`deep_mentoring_review_queue` rows. It
+never reads the roster workbook or `roster_overrides.csv`, and never
+recomputes roster-linking — that's deliberate: this endpoint has to
+work on a deployed server, which has neither file, and links are meant
+to be resolved once, at import time, not re-derived on every upload
+(a later roster correction should only ever affect attendance captured
+*after* it, never rewrite what an earlier upload already recorded).
+If a roster row genuinely has no linked participant yet, it simply
+isn't in `deep_mentoring_roster_links` and can't be matched here at
+all — run the import above to resolve it first.

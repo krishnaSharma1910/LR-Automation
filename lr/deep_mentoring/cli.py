@@ -211,22 +211,25 @@ def _reference_diff_warnings(roster_rows: list, attendance: dict, group: str) ->
     return warnings
 
 
-def _enrich_roster_row(link) -> dict:
+def enrich_roster_row(link) -> dict:
     """
     Merges a RosterLink back onto its roster row: linked_email/
     linked_name (used by matcher.py's identity-widened matching),
     linked_company_name/linked_worksheet_name (used by
-    workbook.py), and link_method/link_score (for the Roster
-    Links sheet). A roster row with no link keeps None/"unlinked"
-    for all of these - matcher.py's identity indexing already
-    treats a missing linked_email/linked_name as "no widening,
-    roster identity only".
+    workbook.py), linked_participant_id (used by Phase 2's
+    attendance_import.py to write deep_mentoring_attendance rows),
+    and link_method/link_score (for the Roster Links sheet). A
+    roster row with no link keeps None/"unlinked" for all of these
+    - matcher.py's identity indexing already treats a missing
+    linked_email/linked_name as "no widening, roster identity
+    only".
     """
 
     enriched = dict(link.roster_row)
 
     participant = link.participant
 
+    enriched["linked_participant_id"] = participant["id"] if participant else None
     enriched["linked_email"] = participant["email"] if participant else None
     enriched["linked_name"] = participant["name"] if participant else None
     enriched["linked_company_name"] = (
@@ -269,7 +272,7 @@ def run(
 
     links = link_roster(raw_roster_rows, active_participants, roster_overrides)
 
-    roster_rows = [_enrich_roster_row(link) for link in links]
+    roster_rows = [enrich_roster_row(link) for link in links]
 
     roster_by_group: dict = {}
 
