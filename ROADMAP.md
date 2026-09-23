@@ -126,6 +126,18 @@ growth is in scope and data model, not the stack.
    literal infrastructure/deployment control. Worth confirming before
    building a permissions model around it.
 
+## Parked findings (not forgotten, not urgent)
+
+1. `block_requests_on_schema_drift` (`lr/api/app.py`) runs a blocking
+   SQLAlchemy query and alembic-directory parse directly inside an async
+   middleware on every request while drifted, serializing all concurrent
+   traffic behind it instead of just the failing request — should run in
+   a threadpool like every other blocking DB call in this codebase.
+2. `test_error_detail_may_be_omitted_entirely` (`tests/test_send_engine.py`)
+   only passes because an earlier test in the same module-scoped `world`
+   fixture creates the row it updates; run alone it 201s instead of 200s —
+   needs its own fixture setup, not implicit ordering.
+
 ## Suggested sequencing
 
 Don't build the whole thing at once. Prove the smallest end-to-end slice
