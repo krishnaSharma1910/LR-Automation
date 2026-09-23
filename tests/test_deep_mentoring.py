@@ -684,3 +684,90 @@ def test_attendee_matches_on_the_linked_participant_email_when_roster_email_diff
     # match itself came in on the linked participant email.
     assert outcome.present_minutes == {"anu.bhardwaj@in.bosch.com": 45}
     assert outcome.review_rows == []
+
+
+# =========================================================
+# roster_overrides.csv - the "email maps to itself" path
+# (the real Neha Seledar / Sajitha MS case: an exact-email
+# match whose name looked unrelated, confirmed by Krishna)
+# =========================================================
+
+def test_override_where_roster_email_equals_participant_email():
+    """The exact real-world case: the roster email and the
+    participant's registered email are IDENTICAL (that's WHY the
+    row had an exact_email candidate at all) - only the name
+    looked unrelated. Confirming via roster_overrides.csv maps
+    that email to itself. Must still resolve to manual_override,
+    not silently no-op."""
+
+    roster_row = _roster_row("Neha Seledar", "neha.kapoor@evernorth.com")
+    participants = [_participant(1, "Neha Kapoor", "neha.kapoor@evernorth.com")]
+
+    # Without an override: exact email match, but the name score
+    # is well under the 50 floor - flagged for review, not linked.
+    unresolved = link_roster_row(roster_row, participants)
+    assert unresolved.method == "unlinked"
+    assert unresolved.review is True
+
+    links = link_roster(
+        [roster_row], participants,
+        {"neha.kapoor@evernorth.com": "neha.kapoor@evernorth.com"},
+    )
+
+    assert links[0].method == "manual_override"
+    assert links[0].participant["id"] == 1
+
+
+def test_override_resolving_a_review_row_keeps_the_mismatch_visible():
+    """Confirming a flagged row via roster_overrides.csv must not
+    make the original discrepancy disappear without a trace - the
+    Roster Links sheet's Note column should still say why this one
+    needed a human, even though it's now linked."""
+
+    roster_row = _roster_row("Sajitha MS", "sajitha.mannarathusankaran@cognizant.com")
+    participants = [_participant(
+        1, "Sajitha Mannarathu Sankaran",
+        "sajitha.mannarathusankaran@cognizant.com",
+    )]
+
+    links = link_roster(
+        [roster_row], participants,
+        {
+            "sajitha.mannarathusankaran@cognizant.com":
+                "sajitha.mannarathusankaran@cognizant.com",
+        },
+    )
+
+    link = links[0]
+
+    assert link.method == "manual_override"
+    assert link.note is not None
+    assert "names look unrelated" in link.note
+
+
+def test_routine_override_with_no_prior_flag_has_no_note():
+    """An override on a row that had already linked cleanly (no
+    review at all - Krishna just wants to redirect it to someone
+    else) shouldn't manufacture a Note out of nothing."""
+
+    roster_row = _roster_row("Real Person", "real.person@example.com")
+    participants = [
+        _participant(1, "Real Person", "real.person@example.com"),
+        _participant(2, "Intended Target", "intended@example.com"),
+    ]
+
+    # Confirm it would have linked cleanly (exact_email, no review)
+    # without the override, so the override below is genuinely
+    # routine, not resolving a flagged row.
+    clean_link = link_roster_row(roster_row, participants)
+    assert clean_link.method == "exact_email"
+    assert clean_link.review is False
+
+    links = link_roster(
+        [roster_row], participants,
+        {"real.person@example.com": "intended@example.com"},
+    )
+
+    assert links[0].method == "manual_override"
+    assert links[0].participant["id"] == 2
+    assert links[0].note is None

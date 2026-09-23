@@ -84,6 +84,13 @@ class RosterLink:
     review: bool = False
     review_reason: str | None = None
     candidates: list = field(default_factory=list)
+    # Only set when a manual_override resolved a row that automatic
+    # linking had flagged for review (e.g. an exact-email match with
+    # a name that looked unrelated) - keeps that discrepancy visible
+    # on the Roster Links sheet instead of letting it disappear the
+    # moment Krishna confirms it. None for a routine override or a
+    # clean automatic link.
+    note: str | None = None
 
 
 def _company_loosely_matches(organization: str, company_name: str) -> bool:
@@ -249,7 +256,14 @@ def apply_roster_overrides(link: RosterLink, overrides: dict, by_email: dict) ->
             candidates=link.candidates,
         )
 
-    return RosterLink(link.roster_row, participant, "manual_override", 100.0)
+    note = (
+        f"Overrides an automatic-linking flag: {link.review_reason}"
+        if link.review_reason else None
+    )
+
+    return RosterLink(
+        link.roster_row, participant, "manual_override", 100.0, note=note
+    )
 
 
 def link_roster(roster_rows: list, active_participants: list, overrides: dict) -> list:

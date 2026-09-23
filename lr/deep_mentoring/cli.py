@@ -237,6 +237,7 @@ def _enrich_roster_row(link) -> dict:
     )
     enriched["link_method"] = link.method
     enriched["link_score"] = link.score
+    enriched["link_note"] = link.note
 
     return enriched
 

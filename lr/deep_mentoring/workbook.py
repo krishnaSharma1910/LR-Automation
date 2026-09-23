@@ -234,11 +234,18 @@ def _write_review_sheet(worksheet, review_rows: list) -> None:
 
 
 def _write_roster_links_sheet(worksheet, roster_rows: list) -> None:
+    """
+    Note carries forward what automatic linking had flagged when a
+    manual_override resolved a review row (e.g. an exact-email
+    match whose name looked unrelated) - see roster_linker.py's
+    RosterLink.note. Keeps that discrepancy visible on this sheet
+    rather than letting it disappear the moment it's confirmed.
+    """
 
     headers = [
         "Name", "Roster Email", "Group", "Technology",
         "Linked Participant Name", "Linked Participant Email",
-        "Linked Company", "Link Method", "Score",
+        "Linked Company", "Link Method", "Score", "Note",
     ]
 
     _write_header(worksheet, headers)
@@ -250,13 +257,14 @@ def _write_roster_links_sheet(worksheet, roster_rows: list) -> None:
             roster_row["technology"], roster_row["linked_name"],
             roster_row["linked_email"], roster_row["linked_company_name"],
             roster_row["link_method"], roster_row["link_score"],
+            roster_row.get("link_note") or "",
         ]
 
         for column_index, value in enumerate(cells, start=1):
 
             cell = worksheet.cell(row=row_number, column=column_index, value=value)
 
-            if roster_row["link_method"] == "unlinked":
+            if roster_row["link_method"] == "unlinked" or roster_row.get("link_note"):
                 cell.fill = REVIEW_FILL
 
     _autosize(worksheet, headers)
