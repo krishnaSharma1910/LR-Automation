@@ -683,3 +683,66 @@ reconciliation check - `session_recipients` count per session should
 equal that group's actual membership - is in `SEND_ENGINE_STAGING.md`,
 "What a green flow run does not prove." Kept there rather than
 duplicated here since it's staging-run detail, not a contract clause.
+
+---
+
+## Deep Mentoring Phase 2 shipped to production
+
+*2026-09-24. The database-backed Deep Mentoring path is live: both Neon
+databases migrated, merge `983cdf8` deployed to both Render services, 32
+groups and 271 memberships imported, and five sessions' attendance
+captured through the deployed portal.*
+
+Migrations `8bdf12cff0c6` -> `d7446aa0a5a6` -> `bf51a19fa6e8` ->
+`6b9f074bc0c6` were applied to **both** databases before the push, per
+DEPLOYMENT.md's migrate-then-push checklist: `production`/`neondb` and
+`send-engine-staging`/`lr_send_engine_staging`, both starting at
+`dbd49096fa92`. A `pre-deep-mentoring-backup` branch
+(`br-flat-king-ae4znmgz`) was cut from production immediately beforehand
+and retained as the rollback. The send engine's staging data was counted
+either side of its migration and was unchanged (5 sessions, 72
+`session_recipients`, the two deliberate Run-2 failures intact); the new
+`scheduled_sessions.group_id`/`sequence_number` columns are NULL on all
+five send-engine rows, which is the isolation the design depends on.
+
+The roster import created 32 groups, 271 memberships and 271 roster
+links, with 0 unlinked and 0 open roster-link reviews, against a
+production `groups` table that was empty beforehand - so every group in
+production is a Deep Mentoring group. No participant was created (712
+active before and after), and `attendance_records` stayed at 23,897
+across the whole sitting.
+
+First real use through the deployed portal: five Zoom files at session 1,
+giving CS-03 4, AI-15 9, AI-16 1, AI-08 9 (5 auto-matched plus 4 resolved
+in the portal) and BDA-01 3 - 26 attendance rows. Ten `zoom_attendee`
+review rows were raised and four resolved, each recording the signed-in
+account as `resolved_by`. The six left open contribute no attendance,
+which is the correct resting state for an undecided row. Phase 1's
+read-only CLI is unchanged by this work and is retained as the fallback.
+
+Two findings worth keeping:
+
+**The staging branch carries an unused `neondb` alongside
+`lr_send_engine_staging`.** Migrating the wrong one would leave the real
+staging database behind while appearing to succeed - the same shape as
+the four drift incidents this file and DEPLOYMENT.md already record. The
+check is that alembic's `target:` line ends in
+`/lr_send_engine_staging`. Now recorded in `SEND_ENGINE_STAGING.md`,
+whose own migration-head line was seven revisions stale
+(`f8c2d4e6a1b3`, actually `dbd49096fa92`) until this sitting - a reminder
+that a documented revision is a claim about the past, not a reading.
+
+**DB-ahead-of-code was verified in production, not just reasoned
+about.** After production was migrated and before the merge deployed,
+`/health` returned 200 with `schema_version 6b9f074bc0c6` while the old
+code was still serving: `lr/db/schema_check.py` treats a revision its own
+`alembic/versions/` does not contain as unrecognized rather than drift.
+That window is what makes migrate-then-push safe, and it is precisely why
+a rollback has to run the other way round - **code first, then
+database** - since DB-behind-code 503s every route including `/health`.
+
+A corollary for post-deploy checks: `/health`'s `schema_version` reports
+the *database's* revision, so it cannot on its own confirm that a
+redeploy happened. This sitting used `/openapi.json` containing
+`/deep-mentoring/review/sessions` as the proof the new code was actually
+running, and `/health` only to confirm the schema underneath it.
