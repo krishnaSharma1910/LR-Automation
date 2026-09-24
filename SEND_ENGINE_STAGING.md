@@ -4,7 +4,11 @@
 > and seed below all exist and are verified - this is no longer only a
 > runbook. Details:
 > - Neon branch `send-engine-staging` (`br-quiet-frog-aetktgpr`),
->   database `lr_send_engine_staging`, migrated to head (`f8c2d4e6a1b3`).
+>   database `lr_send_engine_staging`, migrated to head (`6b9f074bc0c6`
+>   as of 2026-09-24). Note the database name: this branch also carries
+>   an unused `neondb` copy, and migrating that one instead would leave
+>   the real staging database behind - check the `alembic target:` line
+>   ends in `/lr_send_engine_staging`.
 > - Render service `lr-automation-send-engine-staging`
 >   (`srv-dakgucgae00c73bdrsd0`) -
 >   https://lr-automation-send-engine-staging.onrender.com -
