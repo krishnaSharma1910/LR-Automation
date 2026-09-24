@@ -92,6 +92,7 @@ export type DeepMentoringGroup = Schemas['DeepMentoringGroupOut']
 export type DeepMentoringAttendanceImportResult =
   Schemas['DeepMentoringAttendanceImportOut']
 export type ReviewCandidate = Schemas['ReviewCandidateOut']
+export type ReviewSessionSummary = Schemas['ReviewSessionSummaryOut']
 export type ZoomAttendeeReview = Schemas['ZoomAttendeeReviewOut']
 export type RosterLinkReview = Schemas['RosterLinkReviewOut']
 export type ResolveZoomAttendeeRequest = Schemas['ResolveZoomAttendeeRequest']

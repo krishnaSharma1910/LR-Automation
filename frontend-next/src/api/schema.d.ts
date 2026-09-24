@@ -901,6 +901,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deep-mentoring/review/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Sessions
+         * @description Every (group, session) that has at least one open zoom_attendee
+         *     review row, so the portal can offer a picker instead of ever
+         *     asking a reviewer to type a database session id (see
+         *     session_review() below - the id in that route's path is an
+         *     implementation detail the frontend resolves through this list
+         *     or through the upload result, never by hand).
+         */
+        get: operations["review_sessions_deep_mentoring_review_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deep-mentoring/sessions/{session_id}/review": {
         parameters: {
             query?: never;
@@ -1804,6 +1829,24 @@ export interface components {
             resolved_by: string;
             /** Resolution */
             resolution: string;
+        };
+        /**
+         * ReviewSessionSummaryOut
+         * @description One (group, session) bucket with at least one open
+         *     zoom_attendee review row - lets the portal offer a picker
+         *     instead of the reviewer ever typing a database session id.
+         */
+        ReviewSessionSummaryOut: {
+            /** Session Id */
+            session_id: number;
+            /** Group Id */
+            group_id: number;
+            /** Group Name */
+            group_name: string;
+            /** Sequence Number */
+            sequence_number: number;
+            /** Open Count */
+            open_count: number;
         };
         /** RosterLinkReviewOut */
         RosterLinkReviewOut: {
@@ -3605,6 +3648,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeepMentoringGroupOut"][];
+                };
+            };
+        };
+    };
+    review_sessions_deep_mentoring_review_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSessionSummaryOut"][];
                 };
             };
         };

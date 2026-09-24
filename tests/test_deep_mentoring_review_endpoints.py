@@ -217,6 +217,33 @@ def test_list_groups_includes_ours(world, tokens):
     assert world["group_id"] in ids
 
 
+def test_review_sessions_lists_our_bucket_with_context(world, tokens):
+
+    response = client.get("/deep-mentoring/review/sessions", headers=_auth(tokens["admin"]))
+    assert response.status_code == 200, response.text
+    ours = [row for row in response.json() if row["session_id"] == world["session_id"]]
+    assert len(ours) == 1
+    assert ours[0]["group_id"] == world["group_id"]
+    assert ours[0]["group_name"] == "Pytest DM ReviewEp Group"
+    assert ours[0]["sequence_number"] == 1
+    assert ours[0]["open_count"] == 1
+
+
+def test_review_sessions_drops_a_bucket_once_fully_resolved(world, tokens):
+
+    resolve = client.post(
+        f"/deep-mentoring/review/zoom-attendee/{world['zoom_review_id']}/resolve",
+        json={"action": "reject"},
+        headers=_auth(tokens["admin"]),
+    )
+    assert resolve.status_code == 200, resolve.text
+
+    response = client.get("/deep-mentoring/review/sessions", headers=_auth(tokens["admin"]))
+    assert response.status_code == 200, response.text
+    ids = {row["session_id"] for row in response.json()}
+    assert world["session_id"] not in ids
+
+
 def test_session_review_returns_the_open_zoom_row(world, tokens):
 
     response = client.get(

@@ -367,7 +367,7 @@ create.
 | Page | URL | What you should see |
 |---|---|---|
 | Upload | `http://127.0.0.1:8000/#/deep-mentoring/upload` | A group dropdown (names like "Deep Mentoring - AI - DM-AI-15 (B2)"), a session-number field, and a drop zone for a `.csv`. A "Download workbook" button top-right. |
-| Review | `http://127.0.0.1:8000/#/deep-mentoring/review` | Empty until you pass `?session=<id>` — reached via the "Review the N unmatched attendees" link that appears on the Upload page's result card after an upload with unmatched rows. Can also be opened directly by typing a session id into the form it shows when no `?session=` is present. |
+| Review | `http://127.0.0.1:8000/#/deep-mentoring/review` | With no `?session=`, a picker: every group/session that still has unresolved Zoom attendees, with a pending count — click one instead of typing anything. Reached that way, or directly via the "Review the N unmatched attendees" link on the Upload page's result card. The `?session=<id>` in the URL is the database session id, an implementation detail neither page ever asks you to type. |
 | Roster | `http://127.0.0.1:8000/#/deep-mentoring/roster` | Any roster rows still open for a link decision, independent of session — likely empty right now since the acceptance rounds resolved what was open at the time. |
 
 **5. Data already in this branch.** Five groups already have one
@@ -385,7 +385,8 @@ safe (re-processing updates, never duplicates) and a good first test:
 
 `DM-AI-08 (B2)` at session 1 is the one with review rows expected — it
 was the "5 present, before review" acceptance case, so it's the
-better one to try first for the Review page's assign/reject flow.
+better one to try first for the Review page's assign/reject flow. It
+should show up as one of the entries in the Review page's picker.
 
 **6. Download the workbook** from the Upload page's header button and
 confirm it opens in Excel with the five sheets described in section 12

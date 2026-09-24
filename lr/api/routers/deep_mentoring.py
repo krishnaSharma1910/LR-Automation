@@ -33,7 +33,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
@@ -45,6 +45,7 @@ from lr.api.schemas.deep_mentoring import (
     ResolveRosterLinkRequest,
     ResolveZoomAttendeeRequest,
     ReviewResolutionOut,
+    ReviewSessionSummaryOut,
     RosterLinkReviewOut,
     ZoomAttendeeReviewOut,
 )
@@ -124,6 +125,66 @@ def list_groups(db: Session = Depends(get_db)):
     ).scalars().all()
 
     return groups
+
+
+@router.get("/review/sessions", response_model=list[ReviewSessionSummaryOut])
+def review_sessions(db: Session = Depends(get_db)):
+    """
+    Every (group, session) that has at least one open zoom_attendee
+    review row, so the portal can offer a picker instead of ever
+    asking a reviewer to type a database session id (see
+    session_review() below - the id in that route's path is an
+    implementation detail the frontend resolves through this list
+    or through the upload result, never by hand).
+    """
+
+    counts = db.execute(
+        select(
+            DeepMentoringReviewQueue.scheduled_session_id,
+            func.count(DeepMentoringReviewQueue.id),
+        )
+        .where(
+            DeepMentoringReviewQueue.kind == "zoom_attendee",
+            DeepMentoringReviewQueue.resolved_at.is_(None),
+        )
+        .group_by(DeepMentoringReviewQueue.scheduled_session_id)
+    ).all()
+
+    if not counts:
+        return []
+
+    session_ids = [session_id for session_id, _ in counts]
+
+    sessions_by_id = {
+        session.id: session
+        for session in db.execute(
+            select(ScheduledSession).where(ScheduledSession.id.in_(session_ids))
+        ).scalars()
+        if session.group_id is not None
+    }
+
+    group_ids = {session.group_id for session in sessions_by_id.values()}
+
+    groups_by_id = {
+        group.id: group
+        for group in db.execute(select(Group).where(Group.id.in_(group_ids))).scalars()
+    } if group_ids else {}
+
+    summaries = [
+        {
+            "session_id": session_id,
+            "group_id": sessions_by_id[session_id].group_id,
+            "group_name": groups_by_id[sessions_by_id[session_id].group_id].name,
+            "sequence_number": sessions_by_id[session_id].sequence_number,
+            "open_count": open_count,
+        }
+        for session_id, open_count in counts
+        if session_id in sessions_by_id
+    ]
+
+    summaries.sort(key=lambda summary: (summary["group_name"], summary["sequence_number"]))
+
+    return summaries
 
 
 @router.get("/sessions/{session_id}/review", response_model=list[ZoomAttendeeReviewOut])

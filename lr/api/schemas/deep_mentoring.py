@@ -49,6 +49,18 @@ class ReviewCandidateOut(BaseModel):
     score: float | None = None
 
 
+class ReviewSessionSummaryOut(BaseModel):
+    """One (group, session) bucket with at least one open
+    zoom_attendee review row - lets the portal offer a picker
+    instead of the reviewer ever typing a database session id."""
+
+    session_id: int
+    group_id: int
+    group_name: str
+    sequence_number: int
+    open_count: int
+
+
 class ZoomAttendeeReviewOut(BaseModel):
 
     id: int
