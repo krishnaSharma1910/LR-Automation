@@ -71,3 +71,25 @@ LIFECYCLE_STATUSES: frozenset[str] = frozenset(
 # send-engine routes resolve Dataverse GUIDs during the
 # transition (contract D16); nothing else sets external refs.
 EXTERNAL_SYSTEM_DATAVERSE = "dataverse"
+
+# Deep Mentoring Phase 2's own external_system value, for the
+# groups it upserts by (external_system, external_ref=<roster
+# group code>) - see lr/deep_mentoring/db_import.py. A distinct
+# value, never "dataverse": these groups have nothing to do with
+# the Campaign Send Engine transition.
+EXTERNAL_SYSTEM_DEEP_MENTORING = "deep_mentoring"
+
+# roster_linker.py's RosterLink.method values, minus "unlinked"
+# (an unlinked row never gets a deep_mentoring_attendance row -
+# see db_import.py). Not Dataverse option sets - homegrown, but
+# kept here alongside the others as the one place code and CHECK
+# constraints both read from.
+DEEP_MENTORING_LINK_METHODS: frozenset[str] = frozenset({
+    "exact_email", "name_plus_username", "name_plus_company", "manual_override",
+})
+
+# cli.py's review-row "kind" values, shared by workbook.py's
+# Review sheet and deep_mentoring_review_queue.
+DEEP_MENTORING_REVIEW_KINDS: frozenset[str] = frozenset({
+    "roster_link", "zoom_attendee",
+})

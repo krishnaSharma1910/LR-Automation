@@ -126,6 +126,34 @@ growth is in scope and data model, not the stack.
    literal infrastructure/deployment control. Worth confirming before
    building a permissions model around it.
 
+## Future: participant codes (2027 cohort)
+
+Decided: from the January 2027 cohort, participants get a human-readable
+code (e.g. `WWRT-27-0142` — programme, year, sequence). It's a display
+code alongside `participants.id`, never a replacement for it, and never
+encodes the company (companies change; the roster-linking saga this
+quarter is exactly what happens when an identifier quietly carries more
+meaning than it should). Same rule as roster linking: never a sole
+matching key — always corroborated by name or email, not trusted alone.
+
+Not yet decided, and the real first question (the code is secondary to
+this): how Forms intake establishes identity in the first place — Entra
+sign-in, or a per-participant pre-filled link — rather than asking people
+to type their own email, which is the root cause of everything Deep
+Mentoring's roster-linking step had to work around.
+
+## Parked findings (not forgotten, not urgent)
+
+1. `block_requests_on_schema_drift` (`lr/api/app.py`) runs a blocking
+   SQLAlchemy query and alembic-directory parse directly inside an async
+   middleware on every request while drifted, serializing all concurrent
+   traffic behind it instead of just the failing request — should run in
+   a threadpool like every other blocking DB call in this codebase.
+2. `test_error_detail_may_be_omitted_entirely` (`tests/test_send_engine.py`)
+   only passes because an earlier test in the same module-scoped `world`
+   fixture creates the row it updates; run alone it 201s instead of 200s —
+   needs its own fixture setup, not implicit ordering.
+
 ## Suggested sequencing
 
 Don't build the whole thing at once. Prove the smallest end-to-end slice

@@ -51,6 +51,7 @@ from lr.api.routers import (
     send_engine,
     graph_meetings,
     graph_attendance,
+    deep_mentoring,
 )
 from lr.api.services import analytics_service
 from lr.core.logger import Logger
@@ -248,6 +249,7 @@ def create_app() -> FastAPI:
     app.include_router(send_engine.router)
     app.include_router(graph_meetings.router)
     app.include_router(graph_attendance.router)
+    app.include_router(deep_mentoring.router)
 
     @app.get("/health", tags=["health"])
     def health():
