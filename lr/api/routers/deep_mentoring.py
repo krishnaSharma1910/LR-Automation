@@ -6,37 +6,60 @@ Module:
     lr/api/routers/deep_mentoring.py
 
 Purpose:
-    Deep Mentoring Phase 2's admin-only attendance-upload endpoint.
-    Matches an uploaded Zoom export against one (group, session) and
-    writes real attendance (lr/deep_mentoring/attendance_import.py).
-    Never creates a group - groups come from db_import.py's roster
-    import, run separately (see DEEP_MENTORING.md); this endpoint
-    404s on an unknown or non-Deep-Mentoring group_id.
+    Deep Mentoring Phase 2's admin-only endpoints: upload a Zoom
+    export and write real attendance
+    (lr/deep_mentoring/attendance_import.py), list groups and open
+    review rows, resolve a review row from the portal
+    (lr/deep_mentoring/review_resolution.py), and download the
+    database-backed workbook
+    (lr/deep_mentoring/db_workbook_export.py). No file reads at
+    request time anywhere in this router - see each module's own
+    docstring.
 
-    resolutions.csv isn't read here: that file lives under
-    data/deep_mentoring/ on Krishna's machine, not on a deployed
-    server, and doesn't belong in a request path. A previously
-    unresolved Zoom attendee stays unresolved across a re-upload
-    until the portal's review-resolution flow exists (step (c)) -
-    this endpoint always runs with no resolutions applied, same
-    "before review" numbers Phase 1's acceptance run reported.
+    Never creates a group - groups come from db_import.py's roster
+    import, run separately (see DEEP_MENTORING.md); the upload
+    endpoint 404s on an unknown or non-Deep-Mentoring group_id.
 
 Version:
-    v1.0.0
+    v1.1.0
 
 Author:
     Krishna Sharma
 =========================================================
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Path, UploadFile
+import tempfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from lr.api.auth import CurrentUser, require_role
 from lr.api.dependencies import get_db
-from lr.api.schemas.deep_mentoring import DeepMentoringAttendanceImportOut
+from lr.api.schemas.deep_mentoring import (
+    DeepMentoringAttendanceImportOut,
+    DeepMentoringGroupOut,
+    ResolveRosterLinkRequest,
+    ResolveZoomAttendeeRequest,
+    ReviewResolutionOut,
+    RosterLinkReviewOut,
+    ZoomAttendeeReviewOut,
+)
+from lr.core.option_sets import EXTERNAL_SYSTEM_DEEP_MENTORING
 from lr.core.roles import ADMIN
+from lr.db.models import DeepMentoringReviewQueue, Group, ScheduledSession
 from lr.deep_mentoring.attendance_import import GroupNotFoundError, import_attendance
+from lr.deep_mentoring.db_workbook_export import export_workbook
+from lr.deep_mentoring.review_resolution import (
+    AlreadyResolvedError,
+    InvalidResolutionError,
+    ReviewRowNotFoundError,
+    resolve_roster_link,
+    resolve_zoom_attendee,
+)
 from lr.deep_mentoring.zoom_export_parser import DeepMentoringZoomParser
 
 deep_mentoring_admin = require_role(ADMIN)
@@ -47,6 +70,17 @@ router = APIRouter(
     dependencies=[Depends(deep_mentoring_admin)],
 )
 
+_RESOLUTION_EXCEPTIONS = (ReviewRowNotFoundError, AlreadyResolvedError, InvalidResolutionError)
+
+
+def _resolution_exception_status(exc: Exception) -> int:
+
+    if isinstance(exc, ReviewRowNotFoundError):
+        return 404
+    if isinstance(exc, AlreadyResolvedError):
+        return 409
+    return 400  # InvalidResolutionError, ValueError (blank resolved_by)
+
 
 @router.post(
     "/groups/{group_id}/sessions/{sequence_number}/attendance",
@@ -54,8 +88,8 @@ router = APIRouter(
 )
 def upload_attendance(
     file: UploadFile,
-    group_id: int = Path(..., gt=0),
-    sequence_number: int = Path(..., gt=0),
+    group_id: int = PathParam(..., gt=0),
+    sequence_number: int = PathParam(..., gt=0),
     user: CurrentUser = Depends(deep_mentoring_admin),
     db: Session = Depends(get_db),
 ):
@@ -66,7 +100,7 @@ def upload_attendance(
 
         result = import_attendance(
             db, group_id, sequence_number, zoom_df, file.filename,
-            resolutions={}, imported_by=user.email,
+            imported_by=user.email,
         )
 
     except GroupNotFoundError as exc:
@@ -78,3 +112,157 @@ def upload_attendance(
         raise HTTPException(status_code=400, detail=str(exc))
 
     return result
+
+
+@router.get("/groups", response_model=list[DeepMentoringGroupOut])
+def list_groups(db: Session = Depends(get_db)):
+
+    groups = db.execute(
+        select(Group)
+        .where(Group.external_system == EXTERNAL_SYSTEM_DEEP_MENTORING)
+        .order_by(Group.name)
+    ).scalars().all()
+
+    return groups
+
+
+@router.get("/sessions/{session_id}/review", response_model=list[ZoomAttendeeReviewOut])
+def session_review(session_id: int = PathParam(..., gt=0), db: Session = Depends(get_db)):
+
+    session_row = db.get(ScheduledSession, session_id)
+
+    if session_row is None or session_row.group_id is None:
+        raise HTTPException(status_code=404, detail=f"No Deep Mentoring session with id {session_id}.")
+
+    group = db.get(Group, session_row.group_id)
+
+    rows = db.execute(
+        select(DeepMentoringReviewQueue).where(
+            DeepMentoringReviewQueue.scheduled_session_id == session_id,
+            DeepMentoringReviewQueue.kind == "zoom_attendee",
+            DeepMentoringReviewQueue.resolved_at.is_(None),
+        ).order_by(DeepMentoringReviewQueue.id)
+    ).scalars().all()
+
+    return [
+        {
+            "id": row.id, "group_id": group.id, "group_name": group.name,
+            "session_id": session_id, "sequence_number": session_row.sequence_number,
+            "raw_name": row.raw_name, "raw_email": row.raw_email,
+            "minutes": row.minutes, "reason": row.reason,
+            "candidates": row.candidates or [],
+        }
+        for row in rows
+    ]
+
+
+@router.post(
+    "/review/zoom-attendee/{review_id}/resolve",
+    response_model=ReviewResolutionOut,
+)
+def resolve_zoom_attendee_review(
+    body: ResolveZoomAttendeeRequest,
+    review_id: int = PathParam(..., gt=0),
+    user: CurrentUser = Depends(deep_mentoring_admin),
+    db: Session = Depends(get_db),
+):
+
+    try:
+
+        row = resolve_zoom_attendee(
+            db, review_id, body.action, body.assigned_email, user.email,
+        )
+
+    except _RESOLUTION_EXCEPTIONS as exc:
+
+        raise HTTPException(status_code=_resolution_exception_status(exc), detail=str(exc))
+
+    except ValueError as exc:
+
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return {
+        "id": row.id, "resolved_at": row.resolved_at.isoformat(),
+        "resolved_by": row.resolved_by, "resolution": row.resolution,
+    }
+
+
+@router.get("/roster-links/review", response_model=list[RosterLinkReviewOut])
+def roster_link_review(db: Session = Depends(get_db)):
+
+    rows = db.execute(
+        select(DeepMentoringReviewQueue).where(
+            DeepMentoringReviewQueue.kind == "roster_link",
+            DeepMentoringReviewQueue.resolved_at.is_(None),
+        ).order_by(DeepMentoringReviewQueue.id)
+    ).scalars().all()
+
+    group_ids = {row.group_id for row in rows}
+    groups_by_id = {
+        group.id: group
+        for group in db.execute(select(Group).where(Group.id.in_(group_ids))).scalars()
+    } if group_ids else {}
+
+    return [
+        {
+            "id": row.id, "group_id": row.group_id,
+            "group_name": groups_by_id[row.group_id].name,
+            "raw_name": row.raw_name, "raw_email": row.raw_email,
+            "reason": row.reason, "candidates": row.candidates or [],
+        }
+        for row in rows
+    ]
+
+
+@router.post(
+    "/review/roster-link/{review_id}/resolve",
+    response_model=ReviewResolutionOut,
+)
+def resolve_roster_link_review(
+    body: ResolveRosterLinkRequest,
+    review_id: int = PathParam(..., gt=0),
+    user: CurrentUser = Depends(deep_mentoring_admin),
+    db: Session = Depends(get_db),
+):
+
+    try:
+
+        row = resolve_roster_link(
+            db, review_id, body.action, body.participant_email, user.email,
+        )
+
+    except _RESOLUTION_EXCEPTIONS as exc:
+
+        raise HTTPException(status_code=_resolution_exception_status(exc), detail=str(exc))
+
+    except ValueError as exc:
+
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return {
+        "id": row.id, "resolved_at": row.resolved_at.isoformat(),
+        "resolved_by": row.resolved_by, "resolution": row.resolution,
+    }
+
+
+@router.get("/workbook")
+def download_workbook(db: Session = Depends(get_db)):
+    """
+    Builds the workbook fresh from the database on every call
+    (lr/deep_mentoring/db_workbook_export.py) into a temp file,
+    serves it, then deletes it - nothing is kept on disk between
+    requests.
+    """
+
+    handle = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
+    handle.close()
+    output_path = Path(handle.name)
+
+    export_workbook(db, output_path)
+
+    return FileResponse(
+        path=output_path,
+        filename="Deep_Mentoring_Attendance.xlsx",
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        background=BackgroundTask(output_path.unlink, missing_ok=True),
+    )

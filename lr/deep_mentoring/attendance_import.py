@@ -57,6 +57,7 @@ from lr.db.models import (
     DeepMentoringAttendance,
     DeepMentoringReviewQueue,
     DeepMentoringRosterLink,
+    DeepMentoringWarning,
     Group,
     Participant,
     ScheduledSession,
@@ -180,20 +181,45 @@ def _load_group_and_roster(db: Session, group_id: int) -> tuple:
     return group, group_code, all_roster_rows, group_roster_rows
 
 
+def _load_resolutions(db: Session, session_id: int, group_code: str, sequence_number: int) -> dict:
+    """
+    {(group, session, raw_name, raw_email): "reject" | assign_email}
+    built from this session's already-RESOLVED zoom_attendee review
+    rows (see review_resolution.py) - the database equivalent of
+    Phase 1's resolutions.csv. Always applied automatically: a
+    resolution a portal admin already made must never be re-asked
+    on a later re-upload, and matcher.py's own resolution-application
+    (present_minutes gets the assigned email, or the row is dropped
+    for "reject") is exactly what makes a re-upload update the
+    existing deep_mentoring_attendance row instead of duplicating it
+    - the unique constraint on (scheduled_session_id, participant_id)
+    does the rest.
+    """
+
+    rows = db.execute(
+        select(DeepMentoringReviewQueue).where(
+            DeepMentoringReviewQueue.scheduled_session_id == session_id,
+            DeepMentoringReviewQueue.kind == "zoom_attendee",
+            DeepMentoringReviewQueue.resolved_at.is_not(None),
+        )
+    ).scalars().all()
+
+    return {
+        (group_code, sequence_number, row.raw_name, row.raw_email or ""): row.resolution
+        for row in rows
+    }
+
+
 def import_attendance(
     db: Session,
     group_id: int,
     sequence_number: int,
     zoom_df,
     source_filename: str,
-    resolutions: dict,
     imported_by: str,
 ) -> dict:
     """
     zoom_df: a DeepMentoringZoomParser.load()'d DataFrame.
-
-    resolutions: {(group, session, raw_name, raw_email): "reject"
-    | assign_email} - same shape cli.load_resolutions() produces.
 
     imported_by: who/what ran this import - stored on every
     deep_mentoring_review_queue row this call creates, same
@@ -201,7 +227,10 @@ def import_attendance(
 
     Commits once at the end (all-or-nothing for one file) and
     returns a summary dict. No file reads and no roster-linking
-    computation happen here - see this module's docstring.
+    computation happen here - see this module's docstring. Already-
+    resolved review rows for this session are loaded from the
+    database and applied automatically (see _load_resolutions()) -
+    there's no resolutions.csv parameter any more.
     """
 
     if not imported_by or not imported_by.strip():
@@ -214,6 +243,8 @@ def import_attendance(
     session_row, session_created = _get_or_create_session(
         db, group_id, sequence_number
     )
+
+    resolutions = _load_resolutions(db, session_row.id, group_code, sequence_number)
 
     outcome = match_zoom_file(
         zoom_df, group_code, sequence_number, group_roster_rows, all_roster_rows,
@@ -309,6 +340,23 @@ def import_attendance(
             minutes=review_row["minutes"],
         ))
         review_created += 1
+
+    # Warnings are informational only, never "resolved" - replaced
+    # wholesale for this session on every upload rather than
+    # deduped/accumulated, same as Phase 1's workbook always
+    # regenerating from scratch (see DeepMentoringWarning's
+    # docstring).
+    db.query(DeepMentoringWarning).filter(
+        DeepMentoringWarning.scheduled_session_id == session_row.id
+    ).delete(synchronize_session=False)
+
+    for warning in outcome.warnings:
+        db.add(DeepMentoringWarning(
+            group_id=group_id,
+            scheduled_session_id=session_row.id,
+            type=warning["type"],
+            detail=warning["detail"],
+        ))
 
     db.commit()
 

@@ -76,3 +76,14 @@ export function reportingCyclesChanged(): void {
 export function batchUploadCompleted(): void {
   void queryClient.invalidateQueries()
 }
+
+/**
+ * Uploading a Deep Mentoring attendance file, or resolving a
+ * review row (either kind). Reaches every /deep-mentoring query -
+ * an upload can open new review rows and a resolution can close
+ * one - rather than trying to name the exact session/group
+ * affected each time.
+ */
+export function deepMentoringChanged(): void {
+  invalidate('deep-mentoring')
+}

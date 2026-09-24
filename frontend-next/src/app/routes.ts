@@ -5,8 +5,11 @@ import {
   CircleCheckBig,
   FileText,
   LayoutDashboard,
+  ListChecks,
   ShieldCheck,
+  UserCog,
   Upload,
+  UploadCloud,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -22,6 +25,9 @@ export type ViewId =
   | 'reconciliation'
   | 'upload'
   | 'reports'
+  | 'deepMentoringUpload'
+  | 'deepMentoringReview'
+  | 'deepMentoringRoster'
   | 'users'
 
 export interface ViewDefinition {
@@ -117,6 +123,33 @@ export const VIEWS: ViewDefinition[] = [
     icon: FileText,
     group: 'Workspace',
     keywords: 'download excel export workbook',
+  },
+  {
+    id: 'deepMentoringUpload',
+    path: '/deep-mentoring/upload',
+    title: 'Deep Mentoring Upload',
+    icon: UploadCloud,
+    group: 'Workspace',
+    keywords: 'deep mentoring zoom attendance session group upload',
+    requiresRole: 'admin',
+  },
+  {
+    id: 'deepMentoringReview',
+    path: '/deep-mentoring/review',
+    title: 'Deep Mentoring Review',
+    icon: ListChecks,
+    group: 'Workspace',
+    keywords: 'deep mentoring unmatched attendee review assign reject',
+    requiresRole: 'admin',
+  },
+  {
+    id: 'deepMentoringRoster',
+    path: '/deep-mentoring/roster',
+    title: 'Deep Mentoring Roster',
+    icon: UserCog,
+    group: 'Workspace',
+    keywords: 'deep mentoring roster link participant unlinked',
+    requiresRole: 'admin',
   },
   {
     id: 'users',

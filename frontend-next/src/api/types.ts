@@ -87,3 +87,13 @@ export interface Page<T> {
 /** Review states an unmatched attendee row can be in. */
 export const REVIEW_STATUSES = ['pending', 'approved', 'rejected'] as const
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number]
+
+export type DeepMentoringGroup = Schemas['DeepMentoringGroupOut']
+export type DeepMentoringAttendanceImportResult =
+  Schemas['DeepMentoringAttendanceImportOut']
+export type ReviewCandidate = Schemas['ReviewCandidateOut']
+export type ZoomAttendeeReview = Schemas['ZoomAttendeeReviewOut']
+export type RosterLinkReview = Schemas['RosterLinkReviewOut']
+export type ResolveZoomAttendeeRequest = Schemas['ResolveZoomAttendeeRequest']
+export type ResolveRosterLinkRequest = Schemas['ResolveRosterLinkRequest']
+export type ReviewResolution = Schemas['ReviewResolutionOut']

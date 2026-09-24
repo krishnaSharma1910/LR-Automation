@@ -6,18 +6,20 @@ Module:
     lr/api/schemas/deep_mentoring.py
 
 Purpose:
-    Response schema for Deep Mentoring Phase 2's attendance-upload
-    endpoint (lr/api/routers/deep_mentoring.py).
+    Request/response schemas for Deep Mentoring Phase 2's endpoints
+    (lr/api/routers/deep_mentoring.py) - attendance upload, group
+    listing, review/resolution for both review-row kinds, and the
+    workbook download.
 
 Version:
-    v1.0.0
+    v1.1.0
 
 Author:
     Krishna Sharma
 =========================================================
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DeepMentoringAttendanceImportOut(BaseModel):
@@ -30,3 +32,65 @@ class DeepMentoringAttendanceImportOut(BaseModel):
     review_created: int
     review_existing: int
     warnings: list[str]
+
+
+class DeepMentoringGroupOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    external_ref: str
+
+
+class ReviewCandidateOut(BaseModel):
+
+    candidate_name: str
+    candidate_email: str
+    score: float | None = None
+
+
+class ZoomAttendeeReviewOut(BaseModel):
+
+    id: int
+    group_id: int
+    group_name: str
+    session_id: int
+    sequence_number: int
+    raw_name: str
+    raw_email: str | None
+    minutes: int | None
+    reason: str | None
+    candidates: list[ReviewCandidateOut]
+
+
+class RosterLinkReviewOut(BaseModel):
+
+    id: int
+    group_id: int
+    group_name: str
+    raw_name: str
+    raw_email: str | None
+    reason: str | None
+    candidates: list[ReviewCandidateOut]
+
+
+class ResolveZoomAttendeeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = Field(pattern="^(assign|reject)$")
+    assigned_email: str | None = None
+
+
+class ResolveRosterLinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = Field(pattern="^(assign|reject)$")
+    participant_email: str | None = None
+
+
+class ReviewResolutionOut(BaseModel):
+
+    id: int
+    resolved_at: str
+    resolved_by: str
+    resolution: str

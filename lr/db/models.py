@@ -1346,3 +1346,35 @@ class DeepMentoringRosterLink(Base):
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
+
+
+class DeepMentoringWarning(Base):
+    """
+    One informational warning from matching one Zoom export against
+    one (group, session) - matcher.py's MatchOutcome.warnings
+    (filename_mismatch, group_inference_disagreement), persisted so
+    the database-backed workbook export has a Warnings sheet to draw
+    on. Never "resolved" like a review row - nothing needs to act on
+    one, it's context for whoever's reading the workbook.
+
+    Replaced wholesale by attendance_import.py on every upload for
+    that session (delete then re-insert) - a warning is a function
+    of the CURRENT Zoom file and CURRENT roster state, not something
+    to accumulate history for, same as Phase 1's workbook always
+    regenerating from scratch.
+    """
+
+    __tablename__ = "deep_mentoring_warnings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
+    scheduled_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scheduled_sessions.id"), nullable=True, index=True
+    )
+
+    type: Mapped[str] = mapped_column(String(50))
+    detail: Mapped[str] = mapped_column(String(1000))
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )

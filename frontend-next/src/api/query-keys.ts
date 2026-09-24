@@ -72,6 +72,7 @@ const STALE_TIME_BY_PREFIX: ReadonlyArray<readonly [string, number]> = [
   // Actively worked on - a stale queue here would have someone
   // reviewing a row a colleague already resolved.
   ['/reconciliation', 0],
+  ['/deep-mentoring', 0],
 ]
 
 export const DEFAULT_STALE_TIME = 30_000

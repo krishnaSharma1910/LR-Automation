@@ -811,6 +811,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/meeting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Meeting
+         * @description 201 for a meeting created by this call, 200 when the session
+         *     already had one - a repeat POST is a correct, idempotent no-op
+         *     (contract-equivalent item C), never a 409.
+         */
+        post: operations["create_meeting_sessions__session_id__meeting_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/attendance/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch Attendance */
+        post: operations["fetch_attendance_sessions__session_id__attendance_fetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/attendance/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Reconciliation */
+        get: operations["attendance_reconciliation_sessions__session_id__attendance_reconciliation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/groups/{group_id}/sessions/{sequence_number}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Attendance */
+        post: operations["upload_attendance_deep_mentoring_groups__group_id__sessions__sequence_number__attendance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Groups */
+        get: operations["list_groups_deep_mentoring_groups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/sessions/{session_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Session Review */
+        get: operations["session_review_deep_mentoring_sessions__session_id__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/review/zoom-attendee/{review_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Zoom Attendee Review */
+        post: operations["resolve_zoom_attendee_review_deep_mentoring_review_zoom_attendee__review_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/roster-links/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Roster Link Review */
+        get: operations["roster_link_review_deep_mentoring_roster_links_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/review/roster-link/{review_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Roster Link Review */
+        post: operations["resolve_roster_link_review_deep_mentoring_review_roster_link__review_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deep-mentoring/workbook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Workbook
+         * @description Builds the workbook fresh from the database on every call
+         *     (lr/deep_mentoring/db_workbook_export.py) into a temp file,
+         *     serves it, then deletes it - nothing is kept on disk between
+         *     requests.
+         */
+        get: operations["download_workbook_deep_mentoring_workbook_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -870,6 +1051,42 @@ export interface components {
             engagement_by_cycle: components["schemas"]["CycleEngagement"][];
             /** Attendance Status Breakdown */
             attendance_status_breakdown: components["schemas"]["StatusCount"][];
+        };
+        /** AttendanceFetchOut */
+        AttendanceFetchOut: {
+            /** Session Id */
+            session_id: number;
+            /** Reports Fetched */
+            reports_fetched: number;
+            /** Report Ids */
+            report_ids: string[];
+        };
+        /** AttendanceReconciliationOut */
+        AttendanceReconciliationOut: {
+            /** Reports Used */
+            reports_used: string[];
+            /** Raw Records */
+            raw_records: number;
+            /** Unique Participants */
+            unique_participants: number;
+            /** Registered Participants */
+            registered_participants: number;
+            /** Matched Participants */
+            matched_participants: number;
+            /** Absent Participants */
+            absent_participants: number;
+            /** Unregistered Attendees */
+            unregistered_attendees: number;
+            /** Ignored Unregistered */
+            ignored_unregistered: number;
+            /** Email Match Suggestions */
+            email_match_suggestions: number;
+            /** Still Unmatched After Email */
+            still_unmatched_after_email: number;
+            /** Name Match Suggestions */
+            name_match_suggestions: number;
+            /** Still Unmatched After Name */
+            still_unmatched_after_name: number;
         };
         /** AttendanceRecordOut */
         AttendanceRecordOut: {
@@ -1009,6 +1226,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_upload_attendance_deep_mentoring_groups__group_id__sessions__sequence_number__attendance_post */
+        Body_upload_attendance_deep_mentoring_groups__group_id__sessions__sequence_number__attendance_post: {
+            /** File */
+            file: string;
+        };
         /** CompanyEngagement */
         CompanyEngagement: {
             /** Company Name */
@@ -1058,6 +1280,34 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** DeepMentoringAttendanceImportOut */
+        DeepMentoringAttendanceImportOut: {
+            /** Session Id */
+            session_id: number;
+            /** Session Created */
+            session_created: boolean;
+            /** Present */
+            present: number;
+            /** Attendance Created */
+            attendance_created: number;
+            /** Attendance Updated */
+            attendance_updated: number;
+            /** Review Created */
+            review_created: number;
+            /** Review Existing */
+            review_existing: number;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** DeepMentoringGroupOut */
+        DeepMentoringGroupOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** External Ref */
+            external_ref: string;
+        };
         /** DeliveryLogOut */
         DeliveryLogOut: {
             /** Session Id */
@@ -1084,9 +1334,17 @@ export interface components {
          *     is a safety net, not the intended order: the flow should always
          *     post the session first.
          *
-         *     Every field is required as a key, even where null is allowed,
-         *     and unknown keys are refused: a misnamed field in the flow then
-         *     fails on staging instead of silently storing null.
+         *     Every field is required as a key EXCEPT error_detail, and unknown
+         *     keys are refused: a misnamed field in the flow then fails on
+         *     staging instead of silently storing null. error_detail is the
+         *     one deliberate exception (defaults to None) - a successful send
+         *     has no error to report, and the flow's own spec has it "omitted
+         *     or null" for exactly that case. Getting this distinction wrong
+         *     for error_detail (requiring the key even for a success) is what
+         *     422'd Stream B's Run 1: Pydantic v2 requires a field's KEY to be
+         *     present unless it has an explicit default, regardless of whether
+         *     its type allows None as a VALUE - `str | None` alone does not
+         *     imply optional the way it did in Pydantic v1.
          *
          *     delivery_status is the lowercase string "sent"/"failed" (contract
          *     D38), not a Dataverse option-set integer like delivery_method on
@@ -1112,7 +1370,7 @@ export interface components {
             /** Delivery Status */
             delivery_status: string;
             /** Error Detail */
-            error_detail: string | null;
+            error_detail?: string | null;
         };
         /** FileProcessResultOut */
         FileProcessResultOut: {
@@ -1162,6 +1420,21 @@ export interface components {
             email: string;
             /** Roles */
             roles: string[];
+        };
+        /** MeetingOut */
+        MeetingOut: {
+            /** Session Id */
+            session_id: number;
+            /** Graph Event Id */
+            graph_event_id: string;
+            /** Graph Online Meeting Id */
+            graph_online_meeting_id: string | null;
+            /** Graph Join Url */
+            graph_join_url: string;
+            /** Graph Ical Uid */
+            graph_ical_uid: string;
+            /** Created */
+            created: boolean;
         };
         /** Page[AttendanceRecordOut] */
         Page_AttendanceRecordOut_: {
@@ -1498,6 +1771,57 @@ export interface components {
              */
             created_at: string;
         };
+        /** ResolveRosterLinkRequest */
+        ResolveRosterLinkRequest: {
+            /** Action */
+            action: string;
+            /** Participant Email */
+            participant_email?: string | null;
+        };
+        /** ResolveZoomAttendeeRequest */
+        ResolveZoomAttendeeRequest: {
+            /** Action */
+            action: string;
+            /** Assigned Email */
+            assigned_email?: string | null;
+        };
+        /** ReviewCandidateOut */
+        ReviewCandidateOut: {
+            /** Candidate Name */
+            candidate_name: string;
+            /** Candidate Email */
+            candidate_email: string;
+            /** Score */
+            score?: number | null;
+        };
+        /** ReviewResolutionOut */
+        ReviewResolutionOut: {
+            /** Id */
+            id: number;
+            /** Resolved At */
+            resolved_at: string;
+            /** Resolved By */
+            resolved_by: string;
+            /** Resolution */
+            resolution: string;
+        };
+        /** RosterLinkReviewOut */
+        RosterLinkReviewOut: {
+            /** Id */
+            id: number;
+            /** Group Id */
+            group_id: number;
+            /** Group Name */
+            group_name: string;
+            /** Raw Name */
+            raw_name: string;
+            /** Raw Email */
+            raw_email: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Candidates */
+            candidates: components["schemas"]["ReviewCandidateOut"][];
+        };
         /** SessionCreateOut */
         SessionCreateOut: {
             /** Session Id */
@@ -1726,6 +2050,29 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ZoomAttendeeReviewOut */
+        ZoomAttendeeReviewOut: {
+            /** Id */
+            id: number;
+            /** Group Id */
+            group_id: number;
+            /** Group Name */
+            group_name: string;
+            /** Session Id */
+            session_id: number;
+            /** Sequence Number */
+            sequence_number: number;
+            /** Raw Name */
+            raw_name: string;
+            /** Raw Email */
+            raw_email: string | null;
+            /** Minutes */
+            minutes: number | null;
+            /** Reason */
+            reason: string | null;
+            /** Candidates */
+            candidates: components["schemas"]["ReviewCandidateOut"][];
         };
     };
     responses: never;
@@ -3109,6 +3456,296 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_meeting_sessions__session_id__meeting_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fetch_attendance_sessions__session_id__attendance_fetch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttendanceFetchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attendance_reconciliation_sessions__session_id__attendance_reconciliation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttendanceReconciliationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_attendance_deep_mentoring_groups__group_id__sessions__sequence_number__attendance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: number;
+                sequence_number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_attendance_deep_mentoring_groups__group_id__sessions__sequence_number__attendance_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeepMentoringAttendanceImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_groups_deep_mentoring_groups_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeepMentoringGroupOut"][];
+                };
+            };
+        };
+    };
+    session_review_deep_mentoring_sessions__session_id__review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoomAttendeeReviewOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_zoom_attendee_review_deep_mentoring_review_zoom_attendee__review_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveZoomAttendeeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewResolutionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    roster_link_review_deep_mentoring_roster_links_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterLinkReviewOut"][];
+                };
+            };
+        };
+    };
+    resolve_roster_link_review_deep_mentoring_review_roster_link__review_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRosterLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewResolutionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_workbook_deep_mentoring_workbook_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

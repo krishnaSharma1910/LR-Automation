@@ -87,7 +87,7 @@ class MatchOutcome:
     warnings: list = field(default_factory=list)
 
 
-def _group_technology_code(group_code: str) -> str:
+def group_technology_code(group_code: str) -> str:
     """"DM-AI-15 (B2)" -> "AI". Falls back to "" if the code
     doesn't match the expected DM-<CODE>-<NUM> shape."""
 
@@ -99,7 +99,7 @@ def _group_technology_code(group_code: str) -> str:
 def filename_mismatch_warning(group_code: str, source_filename: str) -> dict | None:
     """D1: soft cross-check only, never used to choose the group."""
 
-    technology_code = _group_technology_code(group_code)
+    technology_code = group_technology_code(group_code)
 
     aliases = TECHNOLOGY_FILENAME_ALIASES.get(technology_code, [])
 

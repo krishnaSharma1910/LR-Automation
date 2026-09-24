@@ -44,6 +44,7 @@ from lr.db.models import (
     DeepMentoringAttendance,
     DeepMentoringReviewQueue,
     DeepMentoringRosterLink,
+    DeepMentoringWarning,
     Group,
     GroupMember,
     Participant,
@@ -88,6 +89,9 @@ def _cleanup() -> None:
 
     session.query(DeepMentoringAttendance).filter(
         DeepMentoringAttendance.scheduled_session_id.in_(session_ids)
+    ).delete(synchronize_session=False)
+    session.query(DeepMentoringWarning).filter(
+        DeepMentoringWarning.group_id.in_(group_ids)
     ).delete(synchronize_session=False)
     session.query(DeepMentoringReviewQueue).filter(
         DeepMentoringReviewQueue.group_id.in_(group_ids)
@@ -191,7 +195,7 @@ def test_present_attendee_creates_attendance_row(world):
 
     db = get_session()
     result = import_attendance(
-        db, world["group_id"], 1, pd.read_csv(zoom_path), "zoom.csv", {}, IMPORTED_BY,
+        db, world["group_id"], 1, pd.read_csv(zoom_path), "zoom.csv", IMPORTED_BY,
     )
     db.close()
 
@@ -227,14 +231,14 @@ def test_reuploading_the_same_session_updates_not_duplicates(world):
 
     db = get_session()
     first = import_attendance(
-        db, world["group_id"], 2, pd.read_csv(zoom_path_1), "zoom1.csv", {},
+        db, world["group_id"], 2, pd.read_csv(zoom_path_1), "zoom1.csv",
         IMPORTED_BY,
     )
     db.close()
 
     db = get_session()
     second = import_attendance(
-        db, world["group_id"], 2, pd.read_csv(zoom_path_2), "zoom2.csv", {},
+        db, world["group_id"], 2, pd.read_csv(zoom_path_2), "zoom2.csv",
         IMPORTED_BY,
     )
     db.close()
@@ -259,6 +263,81 @@ def test_reuploading_the_same_session_updates_not_duplicates(world):
     assert rows[0].source == "zoom2.csv"
 
 
+def test_a_resolved_zoom_attendee_is_not_reasked_or_duplicated_on_reupload(world):
+    """The core guarantee review_resolution.py exists for: once an
+    unmatched attendee is resolved (assign or reject), re-uploading
+    the same session must neither re-create the review question nor
+    duplicate their attendance row."""
+
+    import pandas as pd
+    from lr.deep_mentoring.review_resolution import resolve_zoom_attendee
+
+    zoom_path = world["tmp_path"] / "zoom.csv"
+    _write_zoom_csv(zoom_path, [
+        ("Ally Snarl", "", 20, "Yes"),
+        (world["bob_name"], world["bob_email"], 5, "Yes"),
+    ])
+
+    db = get_session()
+    first = import_attendance(
+        db, world["group_id"], 6, pd.read_csv(zoom_path), "zoom.csv", IMPORTED_BY,
+    )
+    db.close()
+
+    assert first["review_created"] == 1
+
+    db = get_session()
+    review_row = db.execute(
+        select(DeepMentoringReviewQueue).where(
+            DeepMentoringReviewQueue.scheduled_session_id == first["session_id"],
+            DeepMentoringReviewQueue.raw_name == "Ally Snarl",
+        )
+    ).scalar_one()
+    resolve_zoom_attendee(
+        db, review_row.id, "assign", world["alice_email"], "pytest-resolver",
+    )
+    db.close()
+
+    db = get_session()
+    attendance_after_resolve = db.execute(
+        select(DeepMentoringAttendance).where(
+            DeepMentoringAttendance.scheduled_session_id == first["session_id"],
+            DeepMentoringAttendance.participant_id == world["alice"],
+        )
+    ).scalar_one()
+    db.close()
+    assert attendance_after_resolve.minutes == 20
+
+    # Re-upload the SAME file for the same session.
+    db = get_session()
+    second = import_attendance(
+        db, world["group_id"], 6, pd.read_csv(zoom_path), "zoom.csv", IMPORTED_BY,
+    )
+    db.close()
+
+    assert second["review_created"] == 0  # not re-asked
+    assert second["session_id"] == first["session_id"]
+
+    db = get_session()
+    alice_rows = db.execute(
+        select(DeepMentoringAttendance).where(
+            DeepMentoringAttendance.scheduled_session_id == first["session_id"],
+            DeepMentoringAttendance.participant_id == world["alice"],
+        )
+    ).scalars().all()
+    review_rows = db.execute(
+        select(DeepMentoringReviewQueue).where(
+            DeepMentoringReviewQueue.scheduled_session_id == first["session_id"],
+            DeepMentoringReviewQueue.raw_name == "Ally Snarl",
+        )
+    ).scalars().all()
+    db.close()
+
+    assert len(alice_rows) == 1  # updated in place, never duplicated
+    assert alice_rows[0].minutes == 20
+    assert len(review_rows) == 1  # the one resolved row, never a second
+
+
 def test_unmatched_attendee_creates_a_zoom_attendee_review_row(world):
 
     import pandas as pd
@@ -270,7 +349,7 @@ def test_unmatched_attendee_creates_a_zoom_attendee_review_row(world):
 
     db = get_session()
     result = import_attendance(
-        db, world["group_id"], 3, pd.read_csv(zoom_path), "zoom.csv", {},
+        db, world["group_id"], 3, pd.read_csv(zoom_path), "zoom.csv",
         IMPORTED_BY,
     )
     db.close()
@@ -304,7 +383,7 @@ def test_host_and_nasscom_domain_rows_are_skipped_entirely(world):
 
     db = get_session()
     result = import_attendance(
-        db, world["group_id"], 4, pd.read_csv(zoom_path), "zoom.csv", {},
+        db, world["group_id"], 4, pd.read_csv(zoom_path), "zoom.csv",
         IMPORTED_BY,
     )
     db.close()
@@ -324,7 +403,7 @@ def test_unknown_group_id_raises_group_not_found(world):
     try:
         with pytest.raises(GroupNotFoundError):
             import_attendance(
-                db, 999999999, 1, pd.read_csv(zoom_path), "zoom.csv", {},
+                db, 999999999, 1, pd.read_csv(zoom_path), "zoom.csv",
                 IMPORTED_BY,
             )
     finally:
@@ -342,7 +421,7 @@ def test_blank_imported_by_is_refused(world):
     try:
         with pytest.raises(ValueError):
             import_attendance(
-                db, world["group_id"], 1, pd.read_csv(zoom_path), "zoom.csv", {},
+                db, world["group_id"], 1, pd.read_csv(zoom_path), "zoom.csv",
                 "   ",
             )
     finally:
