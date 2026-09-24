@@ -324,3 +324,73 @@ to be resolved once, at import time, not re-derived on every upload
 If a roster row genuinely has no linked participant yet, it simply
 isn't in `deep_mentoring_roster_links` and can't be matched here at
 all — run the import above to resolve it first.
+
+## 13. Try it locally (Phase 2 portal)
+
+**Nothing below has been exercised in a browser.** The three pages and
+the download button were built and verified by build/typecheck/lint
+(`npm run build`, `npm run lint`) and by the backend's pytest suite
+running against a real database — never clicked through by a human or
+driven by browser automation, because none is available in this
+environment. Treat this walkthrough as untested until you've clicked
+through it yourself.
+
+**1. Point the backend at `deep-mentoring-phase2`, not production.**
+Same connection-string discipline as sections 6/12 — save the branch's
+connection string to a `data/*.local.txt` file, confirm the host with
+me before I use it, delete it the moment you're done. This one only
+needs to be set for the one PowerShell terminal you start the server
+from (it does *not* touch `.env`, so closing that terminal reverts to
+whatever `.env` already points at):
+
+```powershell
+$env:DATABASE_URL = Get-Content data/deep_mentoring/<branch>.local.txt -Raw
+python -m uvicorn lr.api.app:app --host 127.0.0.1 --port 8000 --reload
+```
+
+**2. Build the frontend once** (the server serves the built
+`frontend-next/dist/`, not live source — see QUICKSTART.md):
+
+```powershell
+cd frontend-next
+npm run build
+cd ..
+```
+
+**3. Open the app and log in.** `http://127.0.0.1:8000` — log in with
+your existing admin account. The branch was cut from production with
+data included, so your real login already works there; nothing new to
+create.
+
+**4. The three pages:**
+
+| Page | URL | What you should see |
+|---|---|---|
+| Upload | `http://127.0.0.1:8000/#/deep-mentoring/upload` | A group dropdown (names like "Deep Mentoring - AI - DM-AI-15 (B2)"), a session-number field, and a drop zone for a `.csv`. A "Download workbook" button top-right. |
+| Review | `http://127.0.0.1:8000/#/deep-mentoring/review` | Empty until you pass `?session=<id>` — reached via the "Review the N unmatched attendees" link that appears on the Upload page's result card after an upload with unmatched rows. Can also be opened directly by typing a session id into the form it shows when no `?session=` is present. |
+| Roster | `http://127.0.0.1:8000/#/deep-mentoring/roster` | Any roster rows still open for a link decision, independent of session — likely empty right now since the acceptance rounds resolved what was open at the time. |
+
+**5. Data already in this branch.** Five groups already have one
+session's worth of real attendance (written during step (b)/(c)
+acceptance) — re-uploading the same file to the same group/session is
+safe (re-processing updates, never duplicates) and a good first test:
+
+| Group code (in the dropdown's name) | Session | Source file |
+|---|---|---|
+| `DM-CS-03 (I1I2A)` | 1 | `data/deep_mentoring/Deep Mentoring- Cyber Security.csv` |
+| `DM-AI-15 (B2)` | 1 | `data/deep_mentoring/Deep Mentroing-AI-.csv` |
+| `DM-AI-16 (I1)` | 1 | `data/deep_mentoring/Deep Mentoring-AI.csv` |
+| `DM-AI-08 (B2)` | 1 | `data/deep_mentoring/Deep Mentoring-Artificial Intelligence.csv` |
+| `DM-BDA-01 (B1B2)` | 1 | `data/deep_mentoring/Deep Mentoring- Big Data.csv` |
+
+`DM-AI-08 (B2)` at session 1 is the one with review rows expected — it
+was the "5 present, before review" acceptance case, so it's the
+better one to try first for the Review page's assign/reject flow.
+
+**6. Download the workbook** from the Upload page's header button and
+confirm it opens in Excel with the five sheets described in section 12
+above (Main, per-company, Review, Warnings, Roster Links).
+
+**When you're done:** stop the server (`Ctrl+C`), delete the
+`data/*.local.txt` connection file you saved for this, and let me know
+what broke, if anything, before we talk about step (d).
