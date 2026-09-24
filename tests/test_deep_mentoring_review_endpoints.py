@@ -52,6 +52,7 @@ COMPANY_NAME = "Pytest Deep Mentoring Review Endpoint Company"
 GROUP_REF = "PYTEST-DM-REVIEWEP-AI-01"
 ACCOUNT_EMAIL_PREFIX = "pytest.dmreviewep.acct."
 PASSWORD = "PytestDmReviewEpOnly123!"
+ADMIN_EMAIL = f"{ACCOUNT_EMAIL_PREFIX}admin@nasscomfoundation.org"
 
 
 def _cleanup() -> None:
@@ -109,7 +110,7 @@ def tokens():
     previous_switch = os.environ.get(ENABLED_ENV)
 
     accounts = {
-        "admin": f"{ACCOUNT_EMAIL_PREFIX}admin@nasscomfoundation.org",
+        "admin": ADMIN_EMAIL,
         "send_engine": f"{ACCOUNT_EMAIL_PREFIX}sendengine@nasscomfoundation.org",
     }
     result = {}
@@ -267,6 +268,12 @@ def test_resolve_zoom_attendee_via_http(world, tokens):
     assert response.status_code == 200, response.text
     assert response.json()["resolution"] == "reject"
 
+    # Provenance: resolved_by is the actual signed-in account, read
+    # from the bearer token - never a constant like "admin" or "api" -
+    # same rule as resolutions.csv's resolved_by and the roster
+    # import's imported_by.
+    assert response.json()["resolved_by"] == ADMIN_EMAIL
+
     again = client.get(
         f"/deep-mentoring/sessions/{world['session_id']}/review",
         headers=_auth(tokens["admin"]),
@@ -302,6 +309,7 @@ def test_resolve_roster_link_via_http(world, tokens):
     )
     assert response.status_code == 200, response.text
     assert response.json()["resolution"] == "reject"
+    assert response.json()["resolved_by"] == ADMIN_EMAIL
 
 
 def test_resolve_unknown_review_id_is_404(world, tokens):

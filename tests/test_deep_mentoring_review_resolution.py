@@ -218,6 +218,72 @@ def test_assign_to_a_non_member_is_refused(world):
         db.close()
 
 
+def test_assign_to_a_member_of_a_different_group_is_refused(world):
+    """
+    Matching is group-scoped by design - a resolution must not be
+    able to escape that scope by naming someone who is a perfectly
+    valid roster-linked member, just of a DIFFERENT Deep Mentoring
+    group. This is the sharper version of the non-member test above:
+    it proves the WHERE group_id == row.group_id clause in
+    review_resolution.py actually bites, not just that an unknown
+    email is refused.
+    """
+
+    other_group_ref = f"{GROUP_REF}-OTHER"
+    other_participant_email = f"{EMAIL_PREFIX}othergroup@example-test.com"
+
+    db = get_session()
+    other_participant = Participant(
+        company_id=db.execute(
+            select(Company.id).where(Company.name == COMPANY_NAME)
+        ).scalar_one(),
+        name="Pytest DM Other Group Member",
+        email=other_participant_email,
+    )
+    db.add(other_participant)
+    db.flush()
+
+    other_group = Group(
+        name="Pytest DM Resolve Other Group", type=100000001,
+        external_system="deep_mentoring", external_ref=other_group_ref,
+    )
+    db.add(other_group)
+    db.flush()
+
+    db.add(GroupMember(
+        group_id=other_group.id, participant_id=other_participant.id, added_by="pytest",
+    ))
+    db.flush()
+    db.add(DeepMentoringRosterLink(
+        group_id=other_group.id, participant_id=other_participant.id,
+        roster_email=other_participant.email, roster_name=other_participant.name,
+        link_method="exact_email", link_score=100.0, imported_by="pytest",
+    ))
+    db.commit()
+    other_group_id = other_group.id
+    other_participant_id = other_participant.id
+    db.close()
+
+    try:
+        db = get_session()
+        try:
+            with pytest.raises(InvalidResolutionError):
+                resolve_zoom_attendee(
+                    db, world["zoom_review_id"], "assign",
+                    other_participant_email, RESOLVED_BY,
+                )
+        finally:
+            db.close()
+    finally:
+        db = get_session()
+        db.query(DeepMentoringRosterLink).filter_by(group_id=other_group_id).delete()
+        db.query(GroupMember).filter_by(group_id=other_group_id).delete()
+        db.query(Group).filter_by(id=other_group_id).delete()
+        db.query(Participant).filter_by(id=other_participant_id).delete()
+        db.commit()
+        db.close()
+
+
 def test_resolving_twice_is_refused(world):
 
     db = get_session()
