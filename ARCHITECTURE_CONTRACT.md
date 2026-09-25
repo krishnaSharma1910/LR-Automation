@@ -780,3 +780,34 @@ A durable fix - `roster_sync`'s deactivation step should never touch an
 tracked in `ROADMAP.md`, filtered on email domain rather than `is_spoc`
 since real company SPOCs are themselves sourced from the roster file and
 must stay subject to normal deactivation.
+
+---
+
+## Production send-engine dry run, 2026-09-25
+
+*Run at ~15:56 IST (10:26 UTC) by Stream B against production, using a
+copy of the flow truncated right after Get Participants (Login -> Get
+Groups -> Get Participants), with `SEND_ENGINE_ENABLED=true` on
+`lr-automation-api` and the `sendengine-prod@nasscomfoundation.org`
+account. The flows were restored afterwards.*
+
+Target: the pilot group (id `33`), Dataverse Campaign Group GUID
+`9d1d06ea-04b8-f111-aaae-7ced8dbb341e`. Result, from Render's log for
+`lr-automation-api`:
+
+    send-engine: group 33 ('WWRT Pilot - Send Engine Dry Run',
+    ref=9d1d06ea-04b8-f111-aaae-7ced8dbb341e) resolved 1 recipient(s),
+    include_spocs=True, caller=sendengine-prod@nasscomfoundation.org
+
+N = 1, as expected. The only `send-engine` request in the window was the
+one `GET /send-engine/groups/by-external-ref/.../participants` (200);
+no `POST /send-engine/sessions` or `/deliveries` was made.
+
+The truncated flow wrote nothing. Production counts, read from the Neon
+`production`/`neondb` database before and after, were identical:
+`scheduled_sessions` 5, `session_recipients` 0, `groups` 33,
+`group_members` 272, participant `1419` `is_active` true. That is the
+read-only property `SEND_ENGINE_STAGING.md` section 7 claims from the
+code, now confirmed against a live run. Still open before a real
+Campaign: the untruncated flow (Create Session, Log Delivery) has not
+been run against production.
