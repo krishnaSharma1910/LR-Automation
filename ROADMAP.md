@@ -153,6 +153,17 @@ Mentoring's roster-linking step had to work around.
    only passes because an earlier test in the same module-scoped `world`
    fixture creates the row it updates; run alone it 201s instead of 200s —
    needs its own fixture setup, not implicit ordering.
+3. `roster_sync` must never deactivate `@nasscomfoundation.org`
+   participants. `sync_participants()`'s deactivation step
+   (`lr/db/roster_sync.py:433-438`) marks any active participant absent
+   from that month's master roster file `is_active = False`, with no
+   exception — it will flip the send-engine pilot participant
+   (`krishna@nasscomfoundation.org`, see
+   [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md)) at every monthly
+   run, since that address is never in the roster file by design. Filter
+   on **email domain**, not `is_spoc` — real company SPOCs are themselves
+   sourced from the roster and must stay subject to normal deactivation;
+   only an internal `@nasscomfoundation.org` address should be exempt.
 
 ## Suggested sequencing
 

@@ -746,3 +746,37 @@ the *database's* revision, so it cannot on its own confirm that a
 redeploy happened. This sitting used `/openapi.json` containing
 `/deep-mentoring/review/sessions` as the proof the new code was actually
 running, and `/health` only to confirm the schema underneath it.
+
+---
+
+## Send-engine pilot participant is deactivated by every roster sync
+
+*2026-09-25. The send-engine dry-run pilot participant, id `1419`
+(`krishna@nasscomfoundation.org`, company id 30, "NASSCOM Foundation
+(Internal)"), is not a real program participant and will never appear in
+the monthly master roster file. `sync_participants()`
+(`lr/db/roster_sync.py`) marks any active participant absent from that
+file `is_active = False` - absence, not presence, is what triggers it
+(`roster_sync.py:433-438`). This participant will be deactivated at the
+next monthly roster sync, and every one after.*
+
+Set up: the participant was created through the portal (SPOC ticked, so
+it's already excluded from tallies), `program_phase` set to `'Pilot'` by
+direct SQL since the portal cannot set that field, and added as the sole
+member of group id `33` ("WWRT Pilot - Send Engine Dry Run",
+`external_system='dataverse'`, `external_ref` the Dataverse Campaign GUID
+Stream B supplied, stored lowercase).
+
+This is expected, not a send-engine bug. Before any send-engine run
+against this group, check `participants.is_active` for id `1419` and
+reactivate through the portal if it has been flipped -
+`list_recipients()` (`lr/api/services/send_engine_service.py:114`)
+requires `is_active.is_(True)`, so a deactivated pilot participant
+resolves to zero recipients with no error, not a failure that announces
+itself.
+
+A durable fix - `roster_sync`'s deactivation step should never touch an
+`@nasscomfoundation.org` address regardless of roster presence - is
+tracked in `ROADMAP.md`, filtered on email domain rather than `is_spoc`
+since real company SPOCs are themselves sourced from the roster file and
+must stay subject to normal deactivation.

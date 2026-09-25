@@ -162,15 +162,39 @@ Before approving, confirm:
   their GUIDs, via the participant reconciliation (contract D16)
 - the production `send_engine` account exists
 
-## 7. Production dry run, delivery disabled (item 7)
+## 7. Production dry run, no writes at all (item 7)
+
+Not "delivery disabled" - **delivery unreachable**. Stream B runs a copy
+of the flow truncated right after Get Participants: Login -> Get Groups
+(Dataverse-side, unchanged) -> Get Participants
+(`GET /send-engine/groups/by-external-ref/{external_ref}/participants`).
+It never reaches Create Session or Log Delivery, so it cannot write a
+`scheduled_sessions` or `session_recipients` row - there is no flag on
+those steps to disable, because the copy doesn't include them.
+
+This is provable from the code, not just the flow design: of the four
+`send-engine` routes (`lr/api/routers/send_engine.py`), only
+`POST /send-engine/sessions` and `POST /send-engine/deliveries` write
+anything - `create_or_update_session()` and `record_delivery()` are the
+only two functions in `send_engine_service.py` that call `db.commit()`.
+Both `GET .../participants` routes call `list_recipients()`, which is a
+single `SELECT` plus a log line - no `db.add()`, no commit. A truncated
+flow that stops after Get Participants is a read, full stop.
 
 1. Set `SEND_ENGINE_ENABLED=true` on production.
-2. Run the flow against production **with its delivery action
-   disabled**.
-3. Read the `send-engine: ... resolved N recipient(s)` lines in
-   Render's logs. N must be what the target groups should contain.
-   This is the step that catches "the endpoint works but resolves 712
-   people."
+2. Run the truncated flow against the pilot group - group id 33,
+   external_ref `9d1d06ea-04b8-f111-aaae-7ced8dbb341e` ("WWRT Pilot -
+   Send Engine Dry Run"), one member.
+3. Read the `send-engine: group 33 ('WWRT Pilot - Send Engine Dry Run',
+   ref=9d1d06ea-...) resolved N recipient(s)` line in Render's logs. N
+   must be **1** - the pilot group's only member is the send-engine test
+   participant (id 1419), which `roster_sync` deactivates monthly and
+   must be reactivated through the portal before this step if it has
+   dropped (see `ARCHITECTURE_CONTRACT.md`, "Send-engine pilot
+   participant is deactivated by every roster sync"). Any other N means
+   the wrong group resolved, or the pilot participant's membership/active
+   state isn't what's expected - stop and check before running the
+   untruncated flow against a real Campaign.
 
 ## 8. First real production Campaign (item 8)
 
