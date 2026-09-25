@@ -17,9 +17,15 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+// The full set of roles lr/core/roles.py defines - not just the two
+// human tiers. service/send_engine are machine accounts (Campaign
+// intake relay, Campaign Send Engine) that also only ever get created
+// here, since there is no self-service signup.
 const ROLE_OPTIONS = [
   { value: 'admin', label: 'Admin' },
   { value: 'super_admin', label: 'Super Admin' },
+  { value: 'service', label: 'Service' },
+  { value: 'send_engine', label: 'Send engine' },
 ]
 
 /** Super-Admin-only: creates a new login account directly - no
