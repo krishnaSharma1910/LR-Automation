@@ -37,6 +37,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from lr.exporters.excel_safety import write_cell
 from lr.exporters.excel_styles import REVIEW_FILL
 
 HEADER_FILL = PatternFill(
@@ -79,7 +80,7 @@ def _write_header(worksheet, headers: list) -> None:
 
     for column_index, header in enumerate(headers, start=1):
 
-        cell = worksheet.cell(row=1, column=column_index, value=header)
+        cell = write_cell(worksheet, 1, column_index, header)
 
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
@@ -160,7 +161,7 @@ def _write_roster_sheet(
 
         for column_index, value in enumerate(cells, start=1):
 
-            cell = worksheet.cell(row=row_number, column=column_index, value=value)
+            cell = write_cell(worksheet, row_number, column_index, value)
 
             if note and column_index == len(headers):
                 cell.fill = REVIEW_FILL
@@ -225,7 +226,7 @@ def _write_review_sheet(worksheet, review_rows: list) -> None:
 
         for column_index, value in enumerate(cells, start=1):
 
-            cell = worksheet.cell(row=row_number, column=column_index, value=value)
+            cell = write_cell(worksheet, row_number, column_index, value)
             cell.fill = REVIEW_FILL
 
         row_number += 1
@@ -262,7 +263,7 @@ def _write_roster_links_sheet(worksheet, roster_rows: list) -> None:
 
         for column_index, value in enumerate(cells, start=1):
 
-            cell = worksheet.cell(row=row_number, column=column_index, value=value)
+            cell = write_cell(worksheet, row_number, column_index, value)
 
             if roster_row["link_method"] == "unlinked" or roster_row.get("link_note"):
                 cell.fill = REVIEW_FILL
@@ -278,9 +279,9 @@ def _write_warnings_sheet(worksheet, warning_rows: list) -> None:
 
     for row_number, warning in enumerate(warning_rows, start=2):
 
-        worksheet.cell(row=row_number, column=1, value=warning.get("type"))
-        worksheet.cell(row=row_number, column=2, value=warning.get("group"))
-        worksheet.cell(row=row_number, column=3, value=warning.get("detail"))
+        write_cell(worksheet, row_number, 1, warning.get("type"))
+        write_cell(worksheet, row_number, 2, warning.get("group"))
+        write_cell(worksheet, row_number, 3, warning.get("detail"))
 
     _autosize(worksheet, headers)
 

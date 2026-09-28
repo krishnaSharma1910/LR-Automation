@@ -66,6 +66,7 @@ from lr.db.models import (
     Technology,
 )
 from lr.db.roster_snapshot import SnapshotInvalidatedError, get_current_snapshot_rows
+from lr.exporters.excel_safety import write_cell
 from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
 from lr.reports.company_report import CompanyReport
@@ -306,19 +307,14 @@ def write_roster_rows(worksheet, participants: list) -> None:
 
         row_number = _SCAFFOLD_ROW + index
 
-        worksheet.cell(row=row_number, column=sno_column).value = index + 1
-        worksheet.cell(row=row_number, column=name_column).value = (
-            participant.name
-        )
-        worksheet.cell(row=row_number, column=email_column).value = (
-            participant.email
-        )
-        worksheet.cell(row=row_number, column=org_column).value = (
-            participant.company_name
-        )
-        worksheet.cell(row=row_number, column=phase_column).value = (
-            participant.program_phase
-        )
+        # Name, email, company and phase come from the roster, i.e.
+        # from people - written as text so one starting with "="
+        # can never become a formula (see lr/exporters/excel_safety.py).
+        write_cell(worksheet, row_number, sno_column, index + 1)
+        write_cell(worksheet, row_number, name_column, participant.name)
+        write_cell(worksheet, row_number, email_column, participant.email)
+        write_cell(worksheet, row_number, org_column, participant.company_name)
+        write_cell(worksheet, row_number, phase_column, participant.program_phase)
 
 
 def _worksheet_names_by_company_id(session: Session) -> dict:
