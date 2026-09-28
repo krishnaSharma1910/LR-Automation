@@ -105,6 +105,16 @@ disagree. Two things worth knowing about it before it surprises you:
   that distinction needed the migration graph's ancestor chain, not a
   plain equality check.
 
+- **An unreachable database is a different 503.** If the check can't
+  connect to the database at all, the 503 body says
+  `"status": "database_unreachable"` - not `"schema_drift"`, and
+  never "never migrated". That's a connection problem (compute
+  down, wrong `DATABASE_URL`), not a missing migration, and the
+  service recovers on its own once the database answers. The check
+  gives up connecting after `SCHEMA_CHECK_CONNECT_TIMEOUT_SECONDS`
+  (default 5, optional) rather than hanging; the full driver error
+  is in the Render log, not in the response.
+
 **Emergency override**: `SKIP_SCHEMA_DRIFT_CHECK=true` in a service's
 own environment lets it boot and serve against a known-mismatched
 database anyway - read per request, so flipping it takes effect

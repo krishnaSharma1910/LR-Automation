@@ -25,8 +25,10 @@ Author:
 =========================================================
 """
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -34,6 +36,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from config.settings import ROOT_DIR
 
@@ -55,8 +59,8 @@ from lr.api.routers import (
 )
 from lr.api.services import analytics_service
 from lr.core.logger import Logger
-from lr.db.schema_check import SchemaStatus, check_schema_version
-from lr.db.session import DATABASE_URL, engine
+from lr.db.schema_check import SchemaStatus, build_check_engine, check_schema_version
+from lr.db.session import DATABASE_URL
 
 # Emergency-only override for the schema-drift gate below - same
 # per-request env-var-read pattern as SEND_ENGINE_ENABLED
@@ -75,9 +79,24 @@ SKIP_SCHEMA_DRIFT_CHECK_ENV = "SKIP_SCHEMA_DRIFT_CHECK"
 FRONTEND_DIR = ROOT_DIR / "frontend-next" / "dist"
 
 
+@lru_cache(maxsize=1)
+def _schema_check_engine():
+    """Built on first use, not at import - see build_check_engine()
+    for why the check has its own engine (connect timeout, no pool)."""
+
+    return build_check_engine(DATABASE_URL)
+
+
 def _run_schema_check() -> SchemaStatus:
+    """Blocking: talks to the database. Only ever called through
+    run_in_threadpool() - never directly from async code."""
+
     is_postgres = not DATABASE_URL.startswith("sqlite")
-    return check_schema_version(engine, is_postgres=is_postgres)
+
+    if not is_postgres:
+        return check_schema_version(None, is_postgres=False)
+
+    return check_schema_version(_schema_check_engine(), is_postgres=True)
 
 
 def _current_schema_status(app: FastAPI):
@@ -107,6 +126,35 @@ def _current_schema_status(app: FastAPI):
     return status
 
 
+async def _recheck_schema_status(app: FastAPI) -> SchemaStatus:
+    """
+    Re-runs the failing check off the event loop. Single-flight:
+    while one re-check is running, every other request that arrives
+    awaits that same result instead of starting its own - during an
+    outage the database sees at most one check at a time, however
+    many requests are queued, and none of them blocks the event
+    loop meanwhile (the old middleware ran the query directly on
+    it, so one slow connect froze every in-flight request).
+
+    No time-based cache on a FAILED result on purpose: healing on
+    the very next request after the migration lands is the point
+    (see _current_schema_status), and single-flight already bounds
+    the load. A healthy result is cached for the life of the
+    process, as before.
+    """
+
+    loop = asyncio.get_running_loop()
+    inflight = getattr(app.state, "schema_check_inflight", None)
+
+    if inflight is None or inflight.done() or inflight.get_loop() is not loop:
+        inflight = loop.create_task(run_in_threadpool(_current_schema_status, app))
+        app.state.schema_check_inflight = inflight
+
+    # shield: a client disconnecting mid-check cancels its own
+    # request, not the check other requests are waiting on.
+    return await asyncio.shield(inflight)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -119,7 +167,7 @@ async def lifespan(app: FastAPI):
     forever.
     """
 
-    app.state.schema_status = _run_schema_check()
+    app.state.schema_status = await run_in_threadpool(_run_schema_check)
 
     if app.state.schema_status.ok:
         Logger.success(f"Schema check: {app.state.schema_status.detail}")
@@ -159,6 +207,56 @@ def create_app() -> FastAPI:
         if origin.strip()
     ]
 
+    # Refuses every request - /health included - while the database
+    # this process is connected to is behind the migration this code
+    # was deployed with (see lr/db/schema_check.py), or can't be
+    # reached at all. Deliberately not a boot-time crash: a bug in the
+    # check itself, or the database briefly relocking during a Neon
+    # compute wake, would otherwise crash-loop an already-good
+    # deployment. This way the process stays up, logs stay reachable,
+    # and the fix is just running the missing migration (or the
+    # database coming back) - no forced redeploy needed, no restart
+    # needed either: the check re-runs on every request while failing
+    # (off the event loop - see _recheck_schema_status()), so the
+    # service starts serving again the moment it passes.
+    #
+    # Registered FIRST, before CORSMiddleware: Starlette wraps each
+    # later-added middleware around the earlier ones, so this sits
+    # inside CORS and its 503 carries the same CORS headers as any
+    # other response - otherwise the browser hides the 503 and the
+    # frontend sees an opaque network error on top of the real
+    # problem. (It used to be registered after CORS, which made it
+    # the outer layer despite a comment saying the opposite.)
+    async def block_requests_on_schema_drift(request, call_next):
+
+        status = getattr(app.state, "schema_status", None)
+
+        if status is not None and not status.ok:
+            status = await _recheck_schema_status(app)
+
+        skip = os.environ.get(
+            SKIP_SCHEMA_DRIFT_CHECK_ENV, ""
+        ).strip().lower() == "true"
+
+        if status is not None and not status.ok and not skip:
+
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": (
+                        "database_unreachable" if status.unreachable
+                        else "schema_drift"
+                    ),
+                    "detail": status.detail,
+                    "repo_head": status.repo_head,
+                    "db_version": status.db_version,
+                },
+            )
+
+        return await call_next(request)
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=block_requests_on_schema_drift)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -178,45 +276,6 @@ def create_app() -> FastAPI:
     # skips the tiny responses where the compression header would
     # cost more than it saves.
     app.add_middleware(GZipMiddleware, minimum_size=500)
-
-    # Refuses every request - /health included - while the database
-    # this process is connected to is behind the migration this code
-    # was deployed with (see lr/db/schema_check.py). Deliberately not
-    # a boot-time crash: a bug in the check itself, or the database
-    # briefly relocking during a Neon compute wake, would otherwise
-    # crash-loop an already-good deployment. This way the process
-    # stays up, logs stay reachable, and the fix is just running the
-    # missing migration - no forced redeploy needed, no restart
-    # needed either: _current_schema_status() re-checks on every
-    # request while failing, so the service starts serving again the
-    # moment the migration lands. Placed after CORS/GZip so a drift
-    # response still carries CORS headers instead of the frontend
-    # seeing an opaque CORS failure on top of the real problem.
-    @app.middleware("http")
-    async def block_requests_on_schema_drift(request, call_next):
-
-        status = getattr(app.state, "schema_status", None)
-
-        if status is not None and not status.ok:
-            status = _current_schema_status(app)
-
-        skip = os.environ.get(
-            SKIP_SCHEMA_DRIFT_CHECK_ENV, ""
-        ).strip().lower() == "true"
-
-        if status is not None and not status.ok and not skip:
-
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "status": "schema_drift",
-                    "detail": status.detail,
-                    "repo_head": status.repo_head,
-                    "db_version": status.db_version,
-                },
-            )
-
-        return await call_next(request)
 
     # The analytics overview is cached (it's the most expensive read
     # in the app and its inputs change rarely), so something has to

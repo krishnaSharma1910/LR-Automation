@@ -41,24 +41,38 @@ Purpose:
     branched - means the database is actually behind what this
     code expects. That's the one case that's unsafe.
 
+    A database that can't be reached at all is reported as exactly
+    that (SchemaStatus.unreachable), never as "never migrated" or
+    "behind" - those send whoever is on call looking for a missing
+    migration when the real problem is the connection. The check
+    connects through its own engine (build_check_engine()) with a
+    connect timeout, so a database that accepts a TCP connection
+    but never answers can't hang it indefinitely.
+
 Version:
-    v1.0.0
+    v1.1.0
 
 Author:
     Krishna Sharma
 =========================================================
 """
 
+import os
 from dataclasses import dataclass
+from functools import lru_cache
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import NullPool
 
 from config.settings import ROOT_DIR
 from lr.core.logger import Logger
+
+CONNECT_TIMEOUT_ENV = "SCHEMA_CHECK_CONNECT_TIMEOUT_SECONDS"
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -67,6 +81,69 @@ class SchemaStatus:
     repo_head: str | None
     db_version: str | None
     detail: str
+    # True only when the check couldn't talk to the database at all -
+    # a different problem from drift, reported differently (see
+    # lr/api/app.py's 503 body).
+    unreachable: bool = False
+
+
+class _DatabaseUnreachable(Exception):
+    pass
+
+
+def connect_timeout_seconds() -> int:
+    """libpq's connect_timeout, in whole seconds - libpq treats any
+    value under 2 as 2."""
+
+    raw = os.environ.get(CONNECT_TIMEOUT_ENV, "").strip()
+
+    try:
+        value = int(raw) if raw else DEFAULT_CONNECT_TIMEOUT_SECONDS
+    except ValueError:
+        value = DEFAULT_CONNECT_TIMEOUT_SECONDS
+
+    return max(2, value)
+
+
+def build_check_engine(database_url: str) -> Engine:
+    """
+    The schema check's own engine: a connect timeout, so an
+    unresponsive database fails the check in seconds instead of
+    hanging it, and no pool (NullPool), since while healthy the
+    check doesn't run at all and while failing it runs at most one
+    at a time - there's nothing to reuse, and a pooled connection
+    to a database that just went away is exactly what shouldn't be
+    handed back.
+    """
+
+    return create_engine(
+        database_url,
+        connect_args={"connect_timeout": connect_timeout_seconds()},
+        poolclass=NullPool,
+    )
+
+
+def _script_directory() -> ScriptDirectory:
+
+    config = Config(str(ROOT_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+
+    return ScriptDirectory.from_config(config)
+
+
+@lru_cache(maxsize=1)
+def _migration_graph() -> tuple[str, frozenset[str]]:
+    """(head, every known revision) - read from this deployment's own
+    alembic/versions/ once per process. Those files never change
+    under a running process, and re-parsing them on every re-check
+    was pure overhead."""
+
+    script = _script_directory()
+
+    return (
+        script.get_current_head(),
+        frozenset(revision.revision for revision in script.walk_revisions()),
+    )
 
 
 def get_repo_head() -> str:
@@ -78,24 +155,31 @@ def get_repo_head() -> str:
     answers from this function; that's the whole point.
     """
 
-    config = Config(str(ROOT_DIR / "alembic.ini"))
-    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
-
-    return ScriptDirectory.from_config(config).get_current_head()
+    return _migration_graph()[0]
 
 
 def _get_db_version(engine: Engine) -> str | None:
     """
-    None means no alembic_version row exists yet - a database that
-    has never been migrated at all. Deliberately not conflated with
+    None means no alembic_version table or row - a database that
+    has never been migrated. Deliberately not conflated with
     "behind": an empty database gets its own message (run the
     migrations), not "drift" phrasing that implies it once matched
     and fell behind.
+
+    Raises _DatabaseUnreachable when the database can't be reached
+    or stops answering. The table's existence is checked explicitly
+    rather than inferred from an error, because SQLite and Postgres
+    report a missing table with different exception types - and
+    Postgres reports an unreachable server with the same type
+    (OperationalError) SQLite uses for a missing table.
     """
 
     try:
 
         with engine.connect() as connection:
+
+            if not inspect(connection).has_table("alembic_version"):
+                return None
 
             row = connection.execute(
                 text("SELECT version_num FROM alembic_version")
@@ -103,18 +187,18 @@ def _get_db_version(engine: Engine) -> str | None:
 
             return row[0] if row else None
 
-    except (ProgrammingError, OperationalError):
+    except DBAPIError as exc:
 
-        # alembic_version itself doesn't exist - genuinely unmigrated,
-        # not a real error condition worth surfacing as one.
-        return None
+        raise _DatabaseUnreachable(type(exc.orig or exc).__name__) from exc
 
 
 def check_schema_version(engine: Engine, *, is_postgres: bool) -> SchemaStatus:
     """
     The one function both app startup and tests call. Never raises -
     the caller decides what an unsafe SchemaStatus means for serving
-    requests (see the startup-time 503 middleware in lr/api/app.py).
+    requests (see the 503 middleware in lr/api/app.py). Blocking
+    (it talks to the database): lr/api/app.py runs it in a
+    threadpool, never on the event loop.
     """
 
     if not is_postgres:
@@ -123,8 +207,22 @@ def check_schema_version(engine: Engine, *, is_postgres: bool) -> SchemaStatus:
             detail="schema-drift check skipped (not Postgres)",
         )
 
-    repo_head = get_repo_head()
-    db_version = _get_db_version(engine)
+    repo_head, known_revisions = _migration_graph()
+
+    try:
+        db_version = _get_db_version(engine)
+    except _DatabaseUnreachable as exc:
+        # The driver's message can carry the host name - fine for the
+        # server log, not for a 503 body anyone can read.
+        Logger.error(f"Schema check: database unreachable - {exc.__cause__}")
+        return SchemaStatus(
+            ok=False, repo_head=repo_head, db_version=None, unreachable=True,
+            detail=(
+                f"Database unreachable - the schema check could not connect to "
+                f"or query it ({exc}). Check the database is up and DATABASE_URL is "
+                f"right; the service recovers on its own once it answers."
+            ),
+        )
 
     if db_version is None:
         return SchemaStatus(
@@ -140,12 +238,6 @@ def check_schema_version(engine: Engine, *, is_postgres: bool) -> SchemaStatus:
             ok=True, repo_head=repo_head, db_version=db_version,
             detail=f"Schema at repo head ({repo_head}).",
         )
-
-    config = Config(str(ROOT_DIR / "alembic.ini"))
-    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
-    script = ScriptDirectory.from_config(config)
-
-    known_revisions = {revision.revision for revision in script.walk_revisions()}
 
     if db_version in known_revisions:
         return SchemaStatus(
