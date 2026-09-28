@@ -63,7 +63,7 @@ SPOC_ONLY_GROUP_REF = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
 UNKNOWN_REF = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
 
 CAMPAIGN_REFS = [
-    "c0000000-0000-4000-8000-00000000000" + str(n) for n in range(1, 8)
+    "c0000000-0000-4000-8000-00000000000" + str(n) for n in range(1, 9)
 ]
 
 EXPECTED_OPERATIONS = {
@@ -622,12 +622,22 @@ def test_error_detail_may_be_omitted_entirely(world):
     flow's spec describes ("omitted or null") and exactly the shape
     Dataverse itself already uses elsewhere in this contract (see
     SessionCreateRequest's docstring on session_type).
+
+    Uses its own campaign ref (CAMPAIGN_REFS[7], not shared with any
+    other test) rather than campaign 0 like the tests above it - this
+    test previously only passed because
+    test_a_repeat_report_counts_the_attempt_and_never_undelivers
+    happens to run first in file order and already creates the
+    (campaign 0, "regular") row, making this a 200 update instead of
+    a 201 create. Run alone, or with the module reordered
+    (pytest-randomly), it 201'd instead (F14). A dedicated ref makes
+    the outcome the same regardless of execution order.
     """
 
-    body = _delivery(world, 0)
+    body = _delivery(world, 7)
     del body["error_detail"]
     response = _post(world, body)
-    assert response.status_code == 200
+    assert response.status_code == 201, response.text
     assert response.json()["delivery_status"] == "sent"
 
 
