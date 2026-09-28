@@ -60,10 +60,11 @@ COMPANY_GROUP_REF = "0e5a3f4c-7b1d-4c2e-9f80-aa11bb22cc33"
 RETIRED_GROUP_REF = "5b9d0e2a-1c3f-4a6b-8d7e-ff00ee11dd22"
 EMPTY_GROUP_REF = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 SPOC_ONLY_GROUP_REF = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+LONELY_GROUP_REF = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
 UNKNOWN_REF = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
 
 CAMPAIGN_REFS = [
-    "c0000000-0000-4000-8000-00000000000" + str(n) for n in range(1, 9)
+    f"c0000000-0000-4000-8000-{n:012d}" for n in range(1, 14)
 ]
 
 EXPECTED_OPERATIONS = {
@@ -262,9 +263,26 @@ def test_response_is_exactly_the_agreed_fields(world):
 
 
 def test_one_participant_can_be_in_several_groups(world):
+    """regular belongs to company_group (dataverse) and cohort (not
+    dataverse, type=100000001) - resolvable through the dataverse
+    group. cohort itself is no longer reachable by id at all after
+    F8 (test_a_non_dataverse_group_is_a_404_by_id below); this test
+    used to query it directly, which was the same overreach F8
+    fixes, just demonstrated with a native group instead of a Deep
+    Mentoring one."""
     ids = world["ids"]
-    response = _get(world, f"/send-engine/groups/{ids['cohort']}/participants?include_spocs=false")
-    assert _ids(response) == {ids["regular"], ids["cohort_only"]}
+    response = _get(world, f"/send-engine/groups/{ids['company_group']}/participants?include_spocs=false")
+    assert ids["regular"] in _ids(response)
+
+
+def test_a_non_dataverse_group_is_a_404_by_id(world):
+    """F8: group_by_id only resolves Dataverse-linked groups now. A
+    send_engine credential can no longer walk arbitrary ids into a
+    group that has nothing to do with it - cohort here stands in for
+    any native group, Deep Mentoring's included (its own groups are
+    external_system='deep_mentoring', same "not dataverse" shape)."""
+    ids = world["ids"]
+    assert _get(world, f"/send-engine/groups/{ids['cohort']}/participants?include_spocs=true").status_code == 404
 
 
 def test_unknown_and_inactive_groups_are_refused_not_empty(world):
@@ -323,7 +341,9 @@ def test_the_same_group_of_only_spocs_succeeds_when_spocs_are_included(world):
 
 def test_an_inactive_only_group_is_409(world):
     """A group whose only member has since been deactivated - the
-    same silent-no-op risk as having no members at all."""
+    same silent-no-op risk as having no members at all. Dataverse-
+    linked (F8), so this exercises the 409-empty-result path
+    specifically, distinct from the 404-not-dataverse path above."""
 
     session = get_session()
     solo_inactive = Participant(
@@ -332,7 +352,10 @@ def test_an_inactive_only_group_is_409(world):
     )
     session.add(solo_inactive)
     session.flush()
-    lonely = Group(name=f"{GROUP_PREFIX}Lonely", type=100000002)
+    lonely = Group(
+        name=f"{GROUP_PREFIX}Lonely", type=100000002,
+        external_system="dataverse", external_ref=LONELY_GROUP_REF,
+    )
     session.add(lonely)
     session.flush()
     session.add(GroupMember(group_id=lonely.id, participant_id=solo_inactive.id, added_by="pytest"))
@@ -465,6 +488,32 @@ def test_start_and_end_are_required_on_the_session_post(world):
     assert _post_session(world, body).status_code == 422
 
 
+def test_blank_session_fields_become_null_not_a_422(world):
+    """F12: Stream B's Create Session body always sends all six keys,
+    built by string interpolation - a blank Dataverse field arrives
+    as "" (never a missing key, never JSON null). Every key stays
+    required (test_start_and_end_are_required_on_the_session_post
+    above still 422s on a genuinely missing key); this proves the
+    other half - present-but-blank must not 422 or 500 either."""
+
+    response = _post_session(world, _session_body(
+        11, subject="", webinar_title="", start_time_utc="",
+        end_time_utc="", delivery_method="",
+    ))
+    assert response.status_code == 201, response.text
+
+    session = get_session()
+    try:
+        row = session.get(ScheduledSession, response.json()["session_id"])
+        assert row.subject is None
+        assert row.webinar_title is None
+        assert row.starts_at is None
+        assert row.ends_at is None
+        assert row.delivery_method is None
+    finally:
+        session.close()
+
+
 # ---------------------------------------------------------
 # Delivery log (D17, narrowed by D23)
 # ---------------------------------------------------------
@@ -487,6 +536,24 @@ def _post(world, body):
         "/send-engine/deliveries", json=body,
         headers=_auth(world["tokens"]["send_engine"]),
     )
+
+
+def _recipient_row(session, world, campaign: int, participant_id: int | None = None):
+    """DeliveryLogOut doesn't return sent_at - reads the real row
+    back for the tests that need to check it."""
+
+    participant_id = participant_id or world["ids"]["regular"]
+    scheduled = session.execute(
+        select(ScheduledSession).where(
+            ScheduledSession.external_ref == CAMPAIGN_REFS[campaign]
+        )
+    ).scalar_one()
+    return session.execute(
+        select(SessionRecipient).where(
+            SessionRecipient.session_id == scheduled.id,
+            SessionRecipient.participant_id == participant_id,
+        )
+    ).scalar_one()
 
 
 def test_a_delivery_with_no_prior_session_post_creates_a_bare_stub(world):
@@ -557,23 +624,41 @@ def test_a_repeat_report_counts_the_attempt_and_never_undelivers(world):
     assert failed.json()["attempt_count"] == 2
     assert failed.json()["delivery_status"] == "sent"
 
+    # The row's real sent_at (from the original successful post) must
+    # survive the later failed report untouched - "never undelivers"
+    # means the timestamp stays too, not just the status string.
+    session = get_session()
+    try:
+        row = _recipient_row(session, world, 0)
+        assert row.sent_at is not None
+    finally:
+        session.close()
+
 
 def test_delivery_status_is_normalized_to_lowercase(world):
     """Stream B's spec sends lowercase already; this is defensive,
     not load-bearing - same normalization style as an email address
-    elsewhere in this codebase."""
+    elsewhere in this codebase. Uses its own campaign (8) with an
+    eligible participant: the inactive participant this used to
+    exercise is no longer a valid send_engine recipient at all after
+    F8 (see test_an_inactive_participant_delivery_is_a_404), so it
+    can't stay here without conflating the two findings."""
 
     response = _post(world, _delivery(
-        world, 4, participant_id=world["ids"]["inactive"], delivery_status="SENT",
+        world, 8, delivery_status="SENT",
     ))
     assert response.status_code == 201, response.text
     assert response.json()["delivery_status"] == "sent"
 
 
 def test_a_failure_then_a_success_records_the_success(world):
-    # Same campaign as the tests above, a participant none of them
-    # touch - one row, no interference with their assertions.
-    body = _delivery(world, 0, participant_id=world["ids"]["cohort_only"])
+    # Its own campaign (9) with spoc - a participant/session pair
+    # none of the tests around it touch, so this row has no
+    # interference with their assertions. cohort_only used to serve
+    # this role, but is no longer an eligible send_engine recipient
+    # at all after F8 (see
+    # test_a_non_dataverse_only_member_delivery_is_a_404).
+    body = _delivery(world, 9, participant_id=world["ids"]["spoc"])
     _post(world, {**body, "delivery_status": "failed", "sent_at": None, "error_detail": "x" * 5000})
     retried = _post(world, body)
     assert retried.json()["delivery_status"] == "sent"
@@ -582,6 +667,57 @@ def test_a_failure_then_a_success_records_the_success(world):
 
 def test_an_unknown_participant_is_a_404(world):
     assert _post(world, _delivery(world, 0, participant_id=999999999)).status_code == 404
+
+
+# ---------------------------------------------------------
+# F8: send_engine delivery scope - active member of some
+# Dataverse-linked group, not any participant id in the database
+# ---------------------------------------------------------
+
+def test_a_non_dataverse_only_member_delivery_is_a_404(world):
+    """cohort_only belongs only to cohort, which has no
+    external_system at all - the same "not dataverse" shape as a
+    Deep Mentoring cohort. A delivery for them must be refused, not
+    silently accepted for a group send_engine was never scoped to."""
+
+    ids = world["ids"]
+    assert _post(world, _delivery(world, 0, participant_id=ids["cohort_only"])).status_code == 404
+
+
+def test_an_inactive_participant_delivery_is_a_404(world):
+    """inactive is a real member of company_group (dataverse, active)
+    but is_active=false on the participant - the same is_active gate
+    list_recipients() already enforces for reads must hold for
+    deliveries too."""
+
+    ids = world["ids"]
+    assert _post(world, _delivery(world, 0, participant_id=ids["inactive"])).status_code == 404
+
+
+# ---------------------------------------------------------
+# sent_at never records a failed attempt as delivered
+# ---------------------------------------------------------
+
+def test_a_new_failed_delivery_never_gets_a_sent_at(world):
+    """The flow itself sends its own attempt-time as sent_at even on
+    a failed send (it never had a real send to time) - the fix is on
+    this side, not a change nobody could rely on the flow making. A
+    truthy sent_at in the payload must never survive into a failed
+    row."""
+
+    response = _post(world, _delivery(
+        world, 10, delivery_status="failed",
+        sent_at="2026-09-28T05:00:00Z", error_detail="mailbox full",
+    ))
+    assert response.status_code == 201, response.text
+
+    session = get_session()
+    try:
+        row = _recipient_row(session, world, 10)
+        assert row.delivery_status == "failed"
+        assert row.sent_at is None
+    finally:
+        session.close()
 
 
 @pytest.mark.parametrize("overrides", [
@@ -639,6 +775,28 @@ def test_error_detail_may_be_omitted_entirely(world):
     response = _post(world, body)
     assert response.status_code == 201, response.text
     assert response.json()["delivery_status"] == "sent"
+
+
+def test_blank_delivery_fields_become_null_not_a_422(world):
+    """F12: both loggers always send recipient_name and sent_at as
+    keys - a not-yet-available value arrives as "" rather than a
+    missing key. Distinct from test_error_detail_may_be_omitted_entirely
+    above: error_detail's default handles a genuinely OMITTED key;
+    this is the present-but-blank case for the two fields that stay
+    required."""
+
+    response = _post(world, _delivery(
+        world, 12, recipient_name="", sent_at="",
+    ))
+    assert response.status_code == 201, response.text
+
+    session = get_session()
+    try:
+        row = _recipient_row(session, world, 12)
+        assert row.recipient_name is None
+        assert row.sent_at is None
+    finally:
+        session.close()
 
 
 # ---------------------------------------------------------

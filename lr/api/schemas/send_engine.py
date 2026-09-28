@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lr.core.option_sets import DELIVERY_METHODS, DELIVERY_STATUSES
 
@@ -8,6 +9,43 @@ GUID_PATTERN = (
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+
+
+def _blank_strings_to_none(data: Any, fields: frozenset[str]) -> Any:
+    """
+    F12 (Batch E): Stream B's flow builds every request body by
+    string interpolation, so a blank Dataverse field or a
+    not-yet-sent value arrives as the key present with value "" -
+    never a missing key, never a JSON null. Every key stays required
+    (the misnamed-field guard this contract already relies on), but
+    an empty string must not have to survive type validation as a
+    datetime or an int on its way to meaning "no value". Runs before
+    field validation (mode="before") so "" never reaches a datetime
+    or int parser at all.
+
+    Deliberately narrow: only touches the field names the caller
+    lists, and only an exact "" - a real value, however short, is
+    left untouched.
+    """
+
+    if not isinstance(data, dict):
+        return data
+
+    return {
+        key: (None if key in fields and value == "" else value)
+        for key, value in data.items()
+    }
+
+
+# Module-level, not class attributes: a leading-underscore attribute
+# assigned a plain value on a BaseModel subclass is auto-wrapped by
+# Pydantic as a PrivateAttr, so `cls._SOME_SET` inside a classmethod
+# validator would return the ModelPrivateAttr descriptor, not the set.
+SESSION_BLANK_TO_NONE_FIELDS = frozenset({
+    "subject", "webinar_title", "start_time_utc", "end_time_utc",
+    "delivery_method",
+})
+DELIVERY_BLANK_TO_NONE_FIELDS = frozenset({"recipient_name", "sent_at"})
 
 
 class RecipientOut(BaseModel):
@@ -57,6 +95,17 @@ class SessionCreateRequest(BaseModel):
     null rather than sending a real value, and nothing in Postgres
     reads it yet. Do not add it back to plug that gap - see
     ScheduledSession's docstring in lr/db/models.py.
+
+    F12 (Batch E): every key here stays required - Stream B confirmed
+    the Create Session body always sends all six, built by string
+    interpolation, so a blank Dataverse field arrives as "" rather
+    than a missing key or a null. start_time_utc/end_time_utc are
+    widened to accept null (matching scheduled_sessions.starts_at/
+    ends_at, already nullable for the D23 fallback stub) so a blank
+    "" - turned into None by _blank_to_none before either field is
+    parsed as a datetime - can't 422. Nothing here relaxes the
+    genuinely-missing-key case: deleting a key entirely still 422s
+    (see test_start_and_end_are_required_on_the_session_post).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -64,9 +113,14 @@ class SessionCreateRequest(BaseModel):
     campaign_external_ref: str = Field(pattern=GUID_PATTERN)
     subject: str | None = Field(max_length=500)
     webinar_title: str | None = Field(max_length=500)
-    start_time_utc: datetime
-    end_time_utc: datetime
+    start_time_utc: datetime | None
+    end_time_utc: datetime | None
     delivery_method: int | None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_to_none(cls, data: Any) -> Any:
+        return _blank_strings_to_none(data, SESSION_BLANK_TO_NONE_FIELDS)
 
     @field_validator("delivery_method")
     @classmethod
@@ -77,7 +131,7 @@ class SessionCreateRequest(BaseModel):
 
     @field_validator("start_time_utc", "end_time_utc")
     @classmethod
-    def _utc(cls, value: datetime) -> datetime:
+    def _utc(cls, value: datetime | None) -> datetime | None:
         return _as_utc(value)
 
 
@@ -125,6 +179,14 @@ class DeliveryLogRequest(BaseModel):
     as sent, in the same column that already only ever held "sent" or
     "failed" (this was previously an integer here despite the stored
     value always being the translated string - see D38).
+
+    F12 (Batch E): recipient_name and sent_at stay required keys too -
+    Stream B confirmed both loggers always send them, built the same
+    way as the Create Session body. A blank "" ("no name yet", "not
+    sent yet") is turned into None before either field is parsed, so
+    it can't 422 as an invalid datetime, and can't be conflated with
+    the genuinely-missing-key case error_detail's own default exists
+    to distinguish from (see above).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -134,6 +196,12 @@ class DeliveryLogRequest(BaseModel):
     recipient_name: str | None = Field(max_length=255)
     sent_at: datetime | None
     delivery_status: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_to_none(cls, data: Any) -> Any:
+        return _blank_strings_to_none(data, DELIVERY_BLANK_TO_NONE_FIELDS)
+
     # Contract bug, not a flow bug: `str | None` alone means Pydantic
     # v2 still requires the KEY to be present (unlike v1, which
     # inferred None as the default from the type union) - only the
