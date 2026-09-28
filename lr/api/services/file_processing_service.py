@@ -54,6 +54,12 @@ class UnsupportedFileTypeError(Exception):
     pass
 
 
+class DuplicateUploadNameError(Exception):
+    """Two files in one batch share a display name. Refused, not
+    resolved: which of the two should count is the uploader's
+    decision, not something to settle by sort order."""
+
+
 def _stage_path(directory: Path, suffix: str, rank: int = 0) -> Path:
     """
     Where an upload is written: a generated name inside `directory`,
@@ -147,6 +153,43 @@ def process_uploaded_file(filename: str, content: bytes) -> dict:
         staging_path.unlink(missing_ok=True)
 
 
+def _refuse_duplicate_names(filenames: list[str | None]) -> None:
+    """
+    Before PR #1's generated staging names, two same-named uploads
+    were written to the same path and the second silently replaced
+    the first, so only one was ever processed. With unique staged
+    names both would now reach the pipeline. Attendance rows are
+    upserts per (participant, technology, cycle), so a repeated
+    file cannot add minutes twice - but two DIFFERENT files with
+    one name would still be processed in sort order with the later
+    one silently winning, and each would get its own batch-history
+    row. Compared on the display name (path stripped) and
+    case-insensitively, since a Windows upload of Report.csv and
+    report.csv is the same mistake.
+    """
+
+    seen = set()
+    duplicates = []
+
+    for filename in filenames:
+
+        name = display_name(filename)
+        key = name.casefold()
+
+        if key in seen and name not in duplicates:
+            duplicates.append(name)
+
+        seen.add(key)
+
+    if duplicates:
+        raise DuplicateUploadNameError(
+            "Two or more files in this batch share a name: "
+            + ", ".join(duplicates)
+            + ". Rename or remove the extra copies and upload again - "
+            "nothing was processed."
+        )
+
+
 def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], list[dict]]:
     """
     The multi-file equivalent of process_uploaded_file() -
@@ -177,6 +220,8 @@ def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], 
     """
 
     import main as pipeline
+
+    _refuse_duplicate_names([filename for filename, _ in files])
 
     batch_dir = UPLOAD_DIR / f"batch_{uuid.uuid4().hex}"
     batch_dir.mkdir(parents=True, exist_ok=True)

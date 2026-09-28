@@ -11,7 +11,10 @@ from lr.api.schemas.batch import (
     BatchUploadResultOut,
 )
 from lr.api.services import batch_service, file_processing_service
-from lr.api.services.file_processing_service import UnsupportedFileTypeError
+from lr.api.services.file_processing_service import (
+    DuplicateUploadNameError,
+    UnsupportedFileTypeError,
+)
 from lr.api.upload_limits import UnsafeSpreadsheetError
 
 router = APIRouter(
@@ -98,7 +101,7 @@ def process_file_batch(files: list[UploadFile] = File(...)):
 
     try:
         results, reporting_cycles = file_processing_service.process_uploaded_batch(payload)
-    except UnsafeSpreadsheetError as exc:
+    except (UnsafeSpreadsheetError, DuplicateUploadNameError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     succeeded = sum(1 for r in results if r["status"] == "success")

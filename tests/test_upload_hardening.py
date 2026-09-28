@@ -267,6 +267,75 @@ def test_original_names_still_reach_results_and_batch_history(auth):
 
 
 # ---------------------------------------------------------
+# Same name twice in one batch - refused, not processed twice
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("second_name", [
+    "attendance.csv",
+    "Attendance.CSV",
+    "C:\\Users\\someone\\attendance.csv",
+    "../elsewhere/attendance.csv",
+], ids=["identical", "case-variant", "windows-path", "relative-path"])
+def test_two_files_with_one_name_in_a_batch_are_a_400(auth, monkeypatch, second_name):
+    """Since uploads are staged under generated names, two files
+    called the same thing would BOTH reach run_batch() - before that
+    they overwrote each other on disk and only the second was ever
+    processed. Attendance rows are upserts so a repeat can't add
+    minutes twice, but two different files sharing a name would be
+    resolved silently by sort order, so the batch is refused whole:
+    nothing staged, nothing processed, no batch-history row."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("run_batch must not be reached for a duplicate-name batch")
+
+    monkeypatch.setattr(pipeline, "run_batch", refuse)
+
+    session = get_session()
+    runs_before = session.query(BatchRun).count()
+    session.close()
+    before = _upload_dir_contents()
+
+    response = client.post(
+        "/batch/files/process-batch", headers=auth,
+        files=[
+            ("files", ("attendance.csv", CSV_BYTES, "text/csv")),
+            ("files", (second_name, b"col_a,col_b\n9,9\n", "text/csv")),
+        ],
+    )
+
+    assert response.status_code == 400, response.text
+    assert "attendance" in response.json()["detail"].lower()
+    assert "nothing was processed" in response.json()["detail"]
+    assert _upload_dir_contents() == before
+
+    session = get_session()
+    assert session.query(BatchRun).count() == runs_before
+    session.close()
+
+
+def test_the_same_name_in_two_separate_batches_is_fine(auth, monkeypatch):
+    """The refusal is per batch: re-uploading a file with the same
+    name later (or the next month) is an ordinary, separate request."""
+
+    calls = []
+
+    def fake_run_batch(folder, display_names=None):
+        calls.append(sorted((display_names or {}).values()))
+        return []
+
+    monkeypatch.setattr(pipeline, "run_batch", fake_run_batch)
+
+    for _ in range(2):
+        response = client.post(
+            "/batch/files/process-batch", headers=auth,
+            files=[("files", ("attendance.csv", CSV_BYTES, "text/csv"))],
+        )
+        assert response.status_code == 200, response.text
+
+    assert calls == [["attendance.csv"], ["attendance.csv"]]
+
+
+# ---------------------------------------------------------
 # F4 - size limit on every upload endpoint
 # ---------------------------------------------------------
 
