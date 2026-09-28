@@ -85,7 +85,26 @@ def _usable(group: Group | None, label: str) -> Group:
 
 
 def group_by_id(db: Session, group_id: int) -> Group:
-    return _usable(db.get(Group, group_id), f"group with id {group_id}")
+    """
+    F8: scoped to Dataverse-linked groups only, same as
+    group_by_external_ref below - a bare db.get(Group, group_id)
+    let a send_engine credential walk every group in the table by
+    id, including Deep Mentoring cohorts that have nothing to do
+    with the send engine. A group that exists but isn't
+    dataverse-linked is refused the same way a nonexistent id is
+    (via _usable's GroupNotFoundError -> 404), not with a
+    different error - so the response can't be used to tell "no
+    such id" apart from "that id is a Deep Mentoring group".
+    """
+
+    group = db.execute(
+        select(Group).where(
+            Group.id == group_id,
+            Group.external_system == EXTERNAL_SYSTEM_DATAVERSE,
+        )
+    ).scalar_one_or_none()
+
+    return _usable(group, f"group with id {group_id}")
 
 
 def group_by_external_ref(db: Session, external_ref: str) -> Group:
@@ -236,6 +255,39 @@ def _recipient(db: Session, session_id: int, participant_id: int):
     ).scalar_one_or_none()
 
 
+def _is_eligible_recipient(db: Session, participant: Participant) -> bool:
+    """
+    F8: the same scope list_recipients() already enforces, applied
+    here too - a participant is only a legitimate send_engine
+    delivery target if they're active AND a member of at least one
+    active Dataverse-linked group. Without this, /deliveries would
+    accept any participant_id in the database, including someone
+    who has never been reachable through any recipient list this
+    credential can read.
+
+    Deliberately "some" group, not "the" group this campaign
+    targets: nothing in the schema links a Campaign
+    (campaign_external_ref) to the Group it was sent to - group_id
+    on ScheduledSession is Deep Mentoring's own field, always NULL
+    here. Tightening this further needs a schema change; this is
+    the real ceiling without one.
+    """
+
+    if not participant.is_active:
+        return False
+
+    return db.execute(
+        select(GroupMember.participant_id)
+        .join(Group, Group.id == GroupMember.group_id)
+        .where(
+            GroupMember.participant_id == participant.id,
+            Group.external_system == EXTERNAL_SYSTEM_DATAVERSE,
+            Group.active.is_(True),
+        )
+        .limit(1)
+    ).first() is not None
+
+
 def record_delivery(db: Session, payload) -> tuple[dict, bool]:
     """
     Returns (result, created). A repeat report for the same session
@@ -247,7 +299,12 @@ def record_delivery(db: Session, payload) -> tuple[dict, bool]:
 
     participant = db.get(Participant, payload.participant_id)
 
-    if participant is None:
+    # Same exception, same message shape, as "no such participant"
+    # below - a participant who exists but isn't an eligible
+    # send_engine recipient must be indistinguishable from one who
+    # doesn't exist at all. Two different errors here would trade
+    # F8's existence-oracle problem for a smaller version of itself.
+    if participant is None or not _is_eligible_recipient(db, participant):
         raise ParticipantNotFoundError(
             f"No participant with id {payload.participant_id}"
         )
@@ -279,7 +336,11 @@ def record_delivery(db: Session, payload) -> tuple[dict, bool]:
                     recipient_email=participant.email,
                     delivery_status=status,
                     error_detail=error_detail,
-                    sent_at=payload.sent_at,
+                    # Never the flow's attempt-time on a failure: the
+                    # flow's own send never happened, so recording a
+                    # timestamp for it would say otherwise. See the
+                    # matching comment on the update branch below.
+                    sent_at=payload.sent_at if status == "sent" else None,
                     attempt_count=1,
                     last_attempt_at=now,
                 )
@@ -295,7 +356,13 @@ def record_delivery(db: Session, payload) -> tuple[dict, bool]:
 
         if not (recipient.delivery_status == "sent" and status == "failed"):
             recipient.delivery_status = status
-            recipient.sent_at = payload.sent_at
+            # Same rule as the create branch above: a failed report
+            # never sets sent_at. The sent-then-failed case that
+            # WOULD otherwise clobber a real sent_at is already
+            # excluded by the "if" above - this line only runs for
+            # every other transition, where "failed" always means
+            # nothing has been delivered yet.
+            recipient.sent_at = payload.sent_at if status == "sent" else None
             recipient.error_detail = error_detail
             recipient.recipient_name = payload.recipient_name
             recipient.recipient_email = participant.email

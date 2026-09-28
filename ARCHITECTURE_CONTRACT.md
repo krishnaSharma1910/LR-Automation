@@ -811,3 +811,82 @@ read-only property `SEND_ENGINE_STAGING.md` section 7 claims from the
 code, now confirmed against a live run. Still open before a real
 Campaign: the untruncated flow (Create Session, Log Delivery) has not
 been run against production.
+
+---
+
+## Batch E (F8, F12): send-engine scope and the blank-string contract
+
+*2026-09-28. `REVIEW_2026-09.md`'s findings, branch
+`claude/full-code-security-review-519j3v` (not yet merged into `main`
+as of this entry - recorded here rather than in that file, since this
+branch doesn't carry it). Built on `batch-e-send-engine-contract`,
+branched from `main` after Batch 1 (F13/F14) merged as `b5d7321`.*
+
+**F8 - send_engine scope, closed without a migration.**
+`group_by_id` (`lr/api/services/send_engine_service.py`) now requires
+`external_system = 'dataverse'`, the same filter `group_by_external_ref`
+already had - a group that exists but isn't Dataverse-linked is refused
+exactly like a nonexistent id (404 via `GroupNotFoundError`), not a
+different error, so the response can't distinguish "no such id" from
+"that id is some other kind of group". `record_delivery` now requires
+the participant to be `is_active` **and** a member of at least one
+active `external_system='dataverse'` group (`_is_eligible_recipient`);
+an ineligible participant raises the same `ParticipantNotFoundError` as
+a genuinely unknown id, for the same reason - closing the scope gap
+without opening a new "exists but ineligible" oracle. Deliberately
+"some" dataverse group, not "the" group a campaign targets: nothing in
+the schema links `campaign_external_ref` to a `Group` id (`group_id` on
+`scheduled_sessions` is Deep Mentoring's own field, always null on
+send-engine rows), so "some" is the real ceiling without a schema
+change. Two pre-existing tests turned out to exercise this exact
+overreach with a native (non-Dataverse) test group standing in for a
+Deep Mentoring one, and needed adjusting once it was closed:
+`test_one_participant_can_be_in_several_groups` and
+`test_an_inactive_only_group_is_409` (see `tests/test_send_engine.py`).
+
+**The `sent_at` value bug.** `record_delivery` stored the flow's own
+attempt-time as `sent_at` even when `delivery_status='failed'` - a
+failed send has no real sent time, so this recorded delivery that never
+happened as if it had. Fixed at both call sites: `sent_at` is now
+`payload.sent_at if status == "sent" else None`. The one existing
+guard (an already-`"sent"` row receiving a later `"failed"` report
+skips the whole field-update block) already protected the one case
+this fix must not touch - a real `sent_at` on a row that really was
+delivered - so nothing here can clobber that value; confirmed by a new
+assertion in `test_a_repeat_report_counts_the_attempt_and_never_undelivers`
+that the original `sent_at` survives the later failed report.
+
+**F12 decision: keep every key required; add blank-to-None, not
+defaults.** Evidence from Stream B: the Create Session body always
+sends all six keys (`campaign_external_ref`, `subject`,
+`webinar_title`, `start_time_utc`, `end_time_utc`, `delivery_method`),
+and both loggers always send `campaign_external_ref`, `participant_id`,
+`recipient_name`, `sent_at`, `delivery_status` (the failed logger also
+sends `error_detail`) - every body is built by string interpolation, so
+a blank Dataverse field or a not-yet-available value arrives as the key
+present with value `""`, never a missing key and never a JSON null.
+
+Given that, F12's own suggested fix - add `= None` defaults so an
+omitted key doesn't 422 - doesn't match what actually happens: no field
+is ever omitted here, unlike `error_detail`, which genuinely is (D38's
+incident). Adding defaults anyway would only widen the misnamed-field
+guard's blind spot for a failure mode that doesn't occur.
+
+**Decision:** every key in `SessionCreateRequest` and
+`DeliveryLogRequest` stays required, unchanged. A new
+`model_validator(mode="before")` on each turns an exact `""` into
+`None` for the fields that can legitimately be blank - `subject`,
+`webinar_title`, `start_time_utc`, `end_time_utc`, `delivery_method` on
+the session; `recipient_name`, `sent_at` on the delivery - before type
+validation runs, so `""` never has to survive being parsed as a
+`datetime` or an `int`. `start_time_utc`/`end_time_utc` are widened
+from `datetime` to `datetime | None` to accept the resulting null
+(matching `scheduled_sessions.starts_at`/`ends_at`, already nullable
+for the D23 fallback stub); the other five fields were nullable
+already. A key deleted outright still 422s, unchanged - this only
+changes what happens to a key that is *present* with an empty string.
+Tested per field: `test_blank_session_fields_become_null_not_a_422`
+and `test_blank_delivery_fields_become_null_not_a_422`.
+
+Full suite after all three changes: 450 passed (up from 444 on `main`
+before this batch - 6 new tests, no regressions).
