@@ -58,6 +58,7 @@ from lr.api.routers import (
     deep_mentoring,
 )
 from lr.api.services import analytics_service
+from lr.api.upload_limits import UploadSizeLimitMiddleware
 from lr.core.logger import Logger
 from lr.db.schema_check import SchemaStatus, build_check_engine, check_schema_version
 from lr.db.session import DATABASE_URL
@@ -256,6 +257,15 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=block_requests_on_schema_drift)
+
+    # Caps every multipart upload at MAX_UPLOAD_MB before its body
+    # is read (see lr/api/upload_limits.py). Added before
+    # CORSMiddleware on purpose: Starlette wraps later-added
+    # middleware around earlier ones, so this sits INSIDE CORS and
+    # its 413 still carries CORS headers - without them the
+    # frontend would only see an opaque network error instead of
+    # the "upload too large" message.
+    app.add_middleware(UploadSizeLimitMiddleware)
 
     app.add_middleware(
         CORSMiddleware,
