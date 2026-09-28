@@ -164,6 +164,9 @@ Mentoring's roster-linking step had to work around.
    on **email domain**, not `is_spoc` — real company SPOCs are themselves
    sourced from the roster and must stay subject to normal deactivation;
    only an internal `@nasscomfoundation.org` address should be exempt.
+4. Flow pre-send validation: after the guard, check the campaign has
+   start/end time and every field its template needs; if not, set a
+   failure status and stop before any send.
 
 ## Suggested sequencing
 

@@ -311,6 +311,28 @@ firm shape rather than re-deriving one, same as attendance retrieval
 was specified before it was built (see ARCHITECTURE_CONTRACT.md's
 Graph-direct entries).
 
+## Operator notes: real sends
+
+**A campaign stuck on Sending means a run crashed partway.** Do NOT set
+it back to Pending, because that re-sends to everyone. Check
+`session_recipients` to see who was sent, and ask before retrying. (The
+guard described in `ARCHITECTURE_CONTRACT.md`, "Send-engine duplicate-run
+guard", is what makes Sending mean this.)
+
+**"Campaign Send Engine - PROD DRY RUN"** is the intentionally truncated
+dry-run copy (section 7) and must never be used for real sends. The
+production flow is to be created as a fresh copy of the guarded original
+flow, pointed at the production API.
+
+**Pre-send checklist for real campaigns:**
+- Every field the template uses, including the registration link, is
+  filled.
+- The flow is the guarded version (trigger concurrency 1, trigger
+  condition status = Pending, re-read and terminate unless still
+  Pending, then status Sending before any send).
+- Participant 1419 is active.
+- Send one test to yourself first.
+
 ## Rolling back
 
 Unset `SEND_ENGINE_ENABLED` on production (or set it to anything but

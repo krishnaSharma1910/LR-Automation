@@ -890,3 +890,41 @@ and `test_blank_delivery_fields_become_null_not_a_422`.
 
 Full suite after all three changes: 450 passed (up from 444 on `main`
 before this batch - 6 new tests, no regressions).
+
+---
+
+## Send-engine duplicate-run guard, 2026-09-28
+
+*Found during Stream B's staging Run 2 repeat. The fix is in the flow
+only; the backend is unchanged.*
+
+**Incident (Run 2b).** One status change on a Campaign fired two
+complete flow runs, and recipients were emailed twice. Dataverse
+delivered the webhook twice. Exactly one callback registration exists,
+so this is at-least-once delivery, not a misconfiguration. The backend
+upsert kept the rows correct (`attempt_count` 2 on each recipient), but
+an upsert cannot un-send an email: nothing on the backend side can
+prevent a duplicate send, so the guard has to live in the flow.
+
+**Fix (flow only).**
+- Trigger concurrency set to 1.
+- Trigger condition: status = Pending.
+- The first actions re-read the Campaign and terminate ("Campaign no
+  longer Pending") unless it is still Pending, then set status to
+  Sending (100000005) before any send.
+
+**Amendment to clause 17's Send Status list:** Sending = 100000005. The
+full list is now Draft 100000000, Pending 100000001, Sent 100000002,
+Invalidated 100000003, Sent (v2) 100000004, Sending 100000005, Sent with
+Errors 805530001. Recorded here because clauses are not rewritten in
+place.
+
+**Verified (Run 2d).** One run, 18 of 18 sent, `attempt_count` 1, final
+status Sent. A Resubmit replay of the same trigger terminated at the
+guard with nothing sent.
+
+**Run 2c side finding.** A Campaign created through the Web API without
+`new_starttime` / `new_endtime` fails every recipient at Merge-Date.
+Both fields are Business Required (ApplicationRequired), which only
+enforces on the form, not on API writes. Tracked in `ROADMAP.md` as
+flow pre-send validation.
