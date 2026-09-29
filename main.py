@@ -908,7 +908,7 @@ def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_sessi
     )
 
 
-def run_batch(folder):
+def run_batch(folder, display_names=None):
     """
     Processes every .csv/.xlsx report found in folder
     automatically, one at a time - no manual copying into
@@ -924,7 +924,17 @@ def run_batch(folder):
     LMS requires an existing output file for this cycle,
     which only exists once a Zoom-based technology has
     already been processed.
+
+    display_names maps an on-disk filename to the name to show
+    in logs, results and BatchRunFile history. The API stores
+    uploads under generated names (never the client's filename -
+    see lr/api/services/file_processing_service.py) and passes
+    the original names here; the CLI passes nothing and sees
+    its files' real names.
     """
+
+    def label(file_path):
+        return (display_names or {}).get(file_path.name, file_path.name)
 
     folder = Path(folder)
 
@@ -963,7 +973,7 @@ def run_batch(folder):
         report_type = detect_report_type(file_path)
 
         batch_run_files[file_path] = write_path.create_batch_run_file(
-            db_session, batch_run, file_path.name, report_type
+            db_session, batch_run, label(file_path), report_type
         )
 
         if report_type == "zoom":
@@ -973,7 +983,7 @@ def run_batch(folder):
         else:
 
             Logger.warning(
-                f"{file_path.name}: doesn't look like a Zoom report or "
+                f"{label(file_path)}: doesn't look like a Zoom report or "
                 f"an LMS export - skipping."
             )
 
@@ -985,7 +995,7 @@ def run_batch(folder):
             )
 
             results.append({
-                "file": file_path.name,
+                "file": label(file_path),
                 "status": "skipped",
                 "detail": "Unrecognized file type (not a Zoom report or LMS export)"
             })
@@ -1015,7 +1025,7 @@ def run_batch(folder):
     for index, file_path in enumerate(batch_files, start=1):
 
         Logger.info(
-            f"[{index}/{len(batch_files)}] Processing {file_path.name}"
+            f"[{index}/{len(batch_files)}] Processing {label(file_path)}"
         )
 
         batch_run_file = batch_run_files[file_path]
@@ -1052,11 +1062,11 @@ def run_batch(folder):
 
                 Logger.success(
                     f"[{index}/{len(batch_files)}] "
-                    f"{file_path.name}: SUCCESS"
+                    f"{label(file_path)}: SUCCESS"
                 )
 
                 results.append({
-                    "file": file_path.name,
+                    "file": label(file_path),
                     "status": "success",
                     "detail": None
                 })
@@ -1065,11 +1075,11 @@ def run_batch(folder):
 
                 Logger.warning(
                     f"[{index}/{len(batch_files)}] "
-                    f"{file_path.name}: SKIPPED (see log above for reason)"
+                    f"{label(file_path)}: SKIPPED (see log above for reason)"
                 )
 
                 results.append({
-                    "file": file_path.name,
+                    "file": label(file_path),
                     "status": "skipped",
                     "detail": "See log above for reason"
                 })
@@ -1091,11 +1101,11 @@ def run_batch(folder):
 
             Logger.error(
                 f"[{index}/{len(batch_files)}] "
-                f"{file_path.name}: FAILED - {exc}"
+                f"{label(file_path)}: FAILED - {exc}"
             )
 
             results.append({
-                "file": file_path.name,
+                "file": label(file_path),
                 "status": "failed",
                 "detail": str(exc)
             })

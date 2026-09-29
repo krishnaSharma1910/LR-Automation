@@ -312,14 +312,20 @@ def download_workbook(db: Session = Depends(get_db)):
     Builds the workbook fresh from the database on every call
     (lr/deep_mentoring/db_workbook_export.py) into a temp file,
     serves it, then deletes it - nothing is kept on disk between
-    requests.
+    requests. That includes a failed export: the temp file is
+    created before export_workbook() runs, so it is removed here if
+    the export raises, not only after a successful download.
     """
 
     handle = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
     handle.close()
     output_path = Path(handle.name)
 
-    export_workbook(db, output_path)
+    try:
+        export_workbook(db, output_path)
+    except BaseException:
+        output_path.unlink(missing_ok=True)
+        raise
 
     return FileResponse(
         path=output_path,
