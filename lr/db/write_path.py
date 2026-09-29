@@ -560,13 +560,19 @@ def promote_reconciliation_suggestions(
         ).scalars()
     )
 
-    participant_id_by_email = dict(
-        session.execute(
+    # A comprehension, not dict(result): a SQLAlchemy Result has a
+    # .keys() method, so dict() treats it as a mapping and fails
+    # with "'ChunkedIteratorResult' object is not subscriptable".
+    # That failure was swallowed by the pipeline's old catch-all
+    # (F3 in REVIEW_2026-09.md) from 2026-09-21 until this fix.
+    participant_id_by_email = {
+        email: participant_id
+        for email, participant_id in session.execute(
             select(Participant.email, Participant.id).where(
                 Participant.email.in_(registered_emails)
             )
         )
-    )
+    }
 
     # Mirrors the old row-by-row loop's incidental behavior: SQLAlchemy's
     # autoflush meant a same-batch duplicate zoom_email would see its

@@ -1,6 +1,9 @@
 import argparse
 import csv
+import os
 import re
+import shutil
+import tempfile
 from datetime import datetime
 
 import pandas as pd
@@ -16,7 +19,8 @@ from lr.core.logger import Logger
 from lr.parsers.zoom_parser import ZoomParser
 from lr.parsers.lms_parser import LMSParser
 
-from lr.db.session import get_session
+from lr.db.models import BatchRunFile
+from lr.db.session import get_pipeline_session, get_session
 from lr.db.repository import load_participants, load_reconciliation_mappings
 from lr.db import write_path
 from lr.reports.company_report import normalize_text
@@ -93,80 +97,38 @@ def detect_report_type(file_path: Path) -> str:
     return "unknown"
 
 
-def run_reconciliation_and_report(
+def _reconcile_and_report(
     attendance_df,
     technology,
     output_path,
     cycle_info,
-    batch_run_file=None,
-    db_session=None
+    batch_run_file,
+    db_session,
 ):
     """
-    Takes a cleaned, deduplicated, rule-applied attendance
-    dataframe (Email + minutes, Zoom-parser-shaped) through
-    participant mapping, business classification, email
-    reconciliation, and report generation.
-
-    Shared by both the Zoom and LMS pipelines once each has
-    produced attendance_df in this common shape - everything
-    from here on (which report to update, who's registered,
-    who needs review) works identically regardless of where
-    the attendance came from.
-
-    cycle_info (cohort/phase/month/year) is required, not
-    optional: report generation reads this cycle's roster from
-    its frozen ReportingCycleParticipant snapshot (see
-    ROSTER_SNAPSHOTS.md), so there is no longer a meaningful way
-    to generate a report without a reporting cycle to attach that
-    snapshot to. Both real callers (process_zoom_report,
-    process_lms_report) already always build and pass one.
-
-    Resolving the reporting cycle and its roster snapshot is a
-    LOAD-BEARING step, done early and deliberately outside the
-    try/except below: if the database can't be reached, this
-    fails loudly and no report is generated at all, rather than
-    silently falling back to today's live roster (which would
-    produce a wrong, non-reproducible report and defeat the
-    entire point of a frozen snapshot). This is not a new
-    fragility introduced by this change - load_participants()
-    a few lines down has always made database availability a
-    hard requirement for this function; resolving the cycle/
-    snapshot here simply makes that same requirement apply one
-    step earlier.
-
-    batch_run_file and db_session are still optional. Once the
-    cycle/snapshot above are resolved, everything else -
-    attendance and reconciliation resolutions persisted to the
-    database (the write-path) alongside the Excel report - stays
-    wrapped in its own try/except, so a bug or edge case
-    specifically in that PERIPHERAL bookkeeping (audit trail,
-    reconciliation promotion, unmatched-attendee tracking) can
-    never destroy an Excel report that already generated
-    successfully.
-
-    db_session, when given (batch runs pass their own), is
-    reused rather than opened fresh - batch_run_file was
-    created against that same session, and mutating it through
-    a second, independent session wouldn't actually persist
-    (SQLAlchemy tracks pending changes per-session). Standalone
-    callers (no batch in progress) leave this None and get a
-    session opened and closed here as before.
+    The pipeline itself, from participant mapping to report
+    generation and the database write-path. Called only by
+    run_reconciliation_and_report(), which owns the transaction:
+    db_session here is always a PipelineSession, so every
+    commit() below (and inside write_path / roster_snapshot) is
+    only a flush, and nothing becomes durable unless the whole
+    run succeeds. Returns True when a report was generated and
+    everything was written, False when the run was skipped for a
+    known, already-logged reason. Raises on anything else -
+    nothing here swallows an exception any more (F3 in
+    REVIEW_2026-09.md).
     """
-
-    owns_session = db_session is None
-
-    if owns_session:
-        db_session = get_session()
 
     # =====================================================
     # STEP 5.5 : Resolve reporting cycle + roster snapshot
     # =====================================================
     #
-    # Deliberately UNPROTECTED (no try/except) - see this
-    # function's docstring. If either of these raises (e.g. the
-    # database is unreachable), the whole run fails here, before
-    # any Excel file is written and before the more expensive
-    # reconciliation steps below even start.
+    # If either of these raises (e.g. the database is unreachable),
+    # the whole run fails here, before any Excel file is written
+    # and before the more expensive reconciliation steps below even
+    # start - and, like any failure in this function, nothing it
+    # wrote so far (a just-created cycle, its snapshot) survives:
+    # run_reconciliation_and_report() rolls the run back.
     #
     # A snapshot is captured ONLY when this call just created the
     # cycle (is_new_cycle) - never for an existing one, even if it
@@ -238,9 +200,6 @@ def run_reconciliation_and_report(
             "`python -m lr.db.backfill` at least once to load the "
             "roster."
         )
-
-        if owns_session:
-            db_session.close()
 
         return False
 
@@ -518,8 +477,7 @@ def run_reconciliation_and_report(
 
     Logger.info(f"Report output : {output_path}")
 
-    # LOAD-BEARING, same as STEP 5.5 above - not wrapped in the
-    # try/except below. Reads this cycle's roster from
+    # LOAD-BEARING, same as STEP 5.5 above. Reads this cycle's roster from
     # roster_snapshot (captured above), never from the live
     # participant table - see ROSTER_SNAPSHOTS.md. Builds the
     # slimmed, layout-only template once, lazily, the first time
@@ -546,104 +504,214 @@ def run_reconciliation_and_report(
     # STEP 10 : Persist to database (write-path)
     # =====================================================
     #
-    # reporting_cycle/roster_snapshot were already resolved in
-    # STEP 5.5 (load-bearing, unprotected) - everything below is
-    # PERIPHERAL bookkeeping around an Excel report that has
-    # already been generated successfully, wrapped in its own
-    # try/except so a problem here can never destroy that result.
+    # Part of the same unit of work as everything above: a
+    # failure here raises, run_reconciliation_and_report() rolls
+    # the whole run back and restores the report file, and the
+    # caller sees a failure. This used to be wrapped in a
+    # catch-all that logged the error and still returned True,
+    # leaving attendance written but the rest missing (F3 in
+    # REVIEW_2026-09.md).
+
+    write_path.set_reporting_cycle_output_filename(
+        db_session, reporting_cycle, Path(output_path).name
+    )
+
+    technology_lookup = write_path.build_technology_lookup(
+        db_session
+    )
+
+    # Scoped to this cycle's SNAPSHOT, not every currently-
+    # active participant - otherwise an AttendanceRecord could
+    # exist for someone with no ReportingCycleParticipant row
+    # in this cycle (e.g. added to the roster after this
+    # cycle's snapshot froze), a mismatch between the two
+    # tables that would defeat the point of freezing a roster.
+    # SPOCs are already excluded from roster_snapshot itself
+    # (capture_snapshot() excludes them, same as inactive
+    # participants), so they're correctly excluded here too -
+    # consistent with SPOCs never appearing in a report row or
+    # an analytics query either.
+    #
+    # A cycle that predates this feature (June/July/August
+    # 2026 - is_new_cycle was False and it has NO snapshot at
+    # all, by design) is a different situation, not a "snapshot
+    # empty, so scope to nothing" bug: there is no snapshot for
+    # it, ever, so there is nothing to be strict about relative
+    # to. Falling back to the full live roster there is exactly
+    # PRE-cutover behavior, preserved on purpose - not a
+    # snapshot being silently overridden or replaced, since one
+    # never existed for that cycle to begin with.
+    if roster_snapshot:
+        snapshot_scoped_participant_df = participant_df[
+            participant_df["participant_id"].isin(snapshot_participant_ids)
+        ]
+    else:
+        snapshot_scoped_participant_df = participant_df
+
+    write_path.write_attendance(
+        db_session,
+        participant_df=snapshot_scoped_participant_df,
+        final_attendance_df=final_attendance_df,
+        review_candidates_df=name_suggestions_df,
+        ignored_df=ignored_df,
+        suggestions_df=suggestions_df,
+        technology_name=technology,
+        technology_lookup=technology_lookup,
+        reporting_cycle=reporting_cycle,
+        batch_run_file=batch_run_file
+    )
+
+    write_path.promote_reconciliation_suggestions(
+        db_session,
+        suggestions_df,
+        approved_by="auto: username match"
+    )
+
+    write_path.write_unmatched_attendees(
+        db_session,
+        ignored_df=ignored_df,
+        name_unmatched_df=name_unmatched_df,
+        name_suggestions_df=name_suggestions_df,
+        technology_name=technology,
+        technology_lookup=technology_lookup,
+        reporting_cycle=reporting_cycle,
+        batch_run_file=batch_run_file
+    )
+
+    if batch_run_file is not None:
+
+        write_path.finish_batch_run_file(
+            db_session,
+            # This run's own copy of the row: the success status
+            # commits or rolls back together with the data it
+            # describes, never separately.
+            db_session.get(BatchRunFile, batch_run_file.id),
+            status="success",
+            reporting_cycle=reporting_cycle,
+            technology=technology_lookup.get(
+                normalize_text(technology)
+            ),
+            detected_label=technology
+        )
+
+    return True
+
+
+def run_reconciliation_and_report(
+    attendance_df,
+    technology,
+    output_path,
+    cycle_info,
+    batch_run_file=None,
+    db_session=None
+):
+    """
+    Runs one file's attendance through the pipeline
+    (_reconcile_and_report() below) as a single unit of work.
+
+    All or nothing (F3 in REVIEW_2026-09.md): every database write
+    the run makes - the reporting cycle, its roster snapshot, the
+    report filename, attendance, promoted reconciliation mappings,
+    unmatched attendees, and this file's batch-history success
+    status - goes through one PipelineSession and is committed
+    once, at the end. If anything fails, or the run is skipped
+    (returns False), all of it is rolled back and the report file
+    is put back exactly as it was before the run (or removed, if
+    this run created it), so the database and the file never
+    disagree. The exception is re-raised; run_batch() records the
+    file as failed in batch history.
+
+    Nothing about a successful run changes: the same steps run in
+    the same order and write the same rows and the same file.
+
+    cycle_info (cohort/phase/month/year) is required: report
+    generation reads this cycle's roster from its frozen
+    ReportingCycleParticipant snapshot (see ROSTER_SNAPSHOTS.md).
+
+    db_session, when given (batch runs pass their own), is the
+    caller's session - used here only to pick the database to run
+    against and to refresh batch_run_file afterwards. The run
+    itself always uses its own PipelineSession, so batch history
+    the caller records (the BatchRun, a failed file) is never
+    rolled back along with a failed run.
+    """
+
+    run_session = get_pipeline_session(
+        db_session.get_bind() if db_session is not None else None
+    )
+
+    report_file = _ReportFileGuard(output_path)
 
     try:
 
-        write_path.set_reporting_cycle_output_filename(
-            db_session, reporting_cycle, Path(output_path).name
+        succeeded = _reconcile_and_report(
+            attendance_df,
+            technology,
+            output_path,
+            cycle_info,
+            batch_run_file,
+            run_session,
         )
 
-        technology_lookup = write_path.build_technology_lookup(
-            db_session
-        )
-
-        # Scoped to this cycle's SNAPSHOT, not every currently-
-        # active participant - otherwise an AttendanceRecord could
-        # exist for someone with no ReportingCycleParticipant row
-        # in this cycle (e.g. added to the roster after this
-        # cycle's snapshot froze), a mismatch between the two
-        # tables that would defeat the point of freezing a roster.
-        # SPOCs are already excluded from roster_snapshot itself
-        # (capture_snapshot() excludes them, same as inactive
-        # participants), so they're correctly excluded here too -
-        # consistent with SPOCs never appearing in a report row or
-        # an analytics query either.
-        #
-        # A cycle that predates this feature (June/July/August
-        # 2026 - is_new_cycle was False and it has NO snapshot at
-        # all, by design) is a different situation, not a "snapshot
-        # empty, so scope to nothing" bug: there is no snapshot for
-        # it, ever, so there is nothing to be strict about relative
-        # to. Falling back to the full live roster there is exactly
-        # PRE-cutover behavior, preserved on purpose - not a
-        # snapshot being silently overridden or replaced, since one
-        # never existed for that cycle to begin with.
-        if roster_snapshot:
-            snapshot_scoped_participant_df = participant_df[
-                participant_df["participant_id"].isin(snapshot_participant_ids)
-            ]
+        if succeeded:
+            run_session.commit_run()
         else:
-            snapshot_scoped_participant_df = participant_df
+            run_session.rollback()
+            report_file.restore()
 
-        write_path.write_attendance(
-            db_session,
-            participant_df=snapshot_scoped_participant_df,
-            final_attendance_df=final_attendance_df,
-            review_candidates_df=name_suggestions_df,
-            ignored_df=ignored_df,
-            suggestions_df=suggestions_df,
-            technology_name=technology,
-            technology_lookup=technology_lookup,
-            reporting_cycle=reporting_cycle,
-            batch_run_file=batch_run_file
-        )
+    except BaseException:
 
-        write_path.promote_reconciliation_suggestions(
-            db_session,
-            suggestions_df,
-            approved_by="auto: username match"
-        )
+        run_session.rollback()
+        report_file.restore()
+        raise
 
-        write_path.write_unmatched_attendees(
-            db_session,
-            ignored_df=ignored_df,
-            name_unmatched_df=name_unmatched_df,
-            name_suggestions_df=name_suggestions_df,
-            technology_name=technology,
-            technology_lookup=technology_lookup,
-            reporting_cycle=reporting_cycle,
-            batch_run_file=batch_run_file
-        )
+    finally:
 
-        if batch_run_file is not None:
+        run_session.close()
+        report_file.discard_backup()
 
-            write_path.finish_batch_run_file(
-                db_session,
-                batch_run_file,
-                status="success",
-                reporting_cycle=reporting_cycle,
-                technology=technology_lookup.get(
-                    normalize_text(technology)
-                ),
-                detected_label=technology
-            )
+    if succeeded and batch_run_file is not None and db_session is not None:
+        # The caller's copy still says "running" - the success
+        # status was committed through the run's own session.
+        db_session.refresh(batch_run_file)
 
-    except Exception as exc:
+    return succeeded
 
-        Logger.error(
-            f"Database write-path failed (Excel report was still "
-            f"generated successfully): {exc}"
-        )
 
-    if owns_session:
-        db_session.close()
+class _ReportFileGuard:
+    """
+    Remembers what the report file looked like before a run, so a
+    failed run can put it back. A copy of the existing file is
+    kept in the system temp directory (never next to the report,
+    where the LMS step's Learning_Report_Cohort*.xlsx glob could
+    pick it up); a file that didn't exist yet is simply removed on
+    restore.
+    """
 
-    return True
+    def __init__(self, output_path):
+
+        self.path = Path(output_path)
+        self.existed = self.path.is_file()
+        self.backup = None
+
+        if self.existed:
+            handle, name = tempfile.mkstemp(suffix=".xlsx")
+            os.close(handle)
+            self.backup = Path(name)
+            shutil.copy2(self.path, self.backup)
+
+    def restore(self):
+
+        if self.backup is not None:
+            shutil.copy2(self.backup, self.path)
+        else:
+            self.path.unlink(missing_ok=True)
+
+    def discard_backup(self):
+
+        if self.backup is not None:
+            self.backup.unlink(missing_ok=True)
+            self.backup = None
 
 
 def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):

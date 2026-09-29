@@ -27,9 +27,9 @@ Purpose:
     - A participant who drops out after a cycle's snapshot froze
       still appears correctly if that cycle is read/regenerated
       again later.
-    - The STEP 10 write-path failure boundary still isolates a
-      peripheral bookkeeping problem from an already-successfully-
-      generated Excel report.
+    - A STEP 10 write-path failure fails the whole run and rolls
+      it back, report file included (F3 in REVIEW_2026-09.md) -
+      it used to be swallowed, leaving the database half-written.
     - A GRANDFATHERED cycle (one that already existed before this
       feature shipped, with zero snapshot rows - e.g. the real
       June/July/August 2026 cycles) never gets a snapshot
@@ -202,14 +202,21 @@ def test_cutover_never_leaks_live_roster_into_a_frozen_cycle(tmp_path):
     session.close()
 
 
-def test_step_10_failure_does_not_destroy_a_generated_excel_report(tmp_path, monkeypatch):
+def test_step_10_failure_rolls_back_the_run_and_restores_the_report(tmp_path, monkeypatch):
     """
-    The preserved failure boundary: if the peripheral write-path
-    bookkeeping raises, the run still returns True and the Excel
-    file is still exactly what generation produced.
+    Replaces the old "preserved failure boundary", which caught a
+    write-path failure, logged it, and still returned True with the
+    new report on disk and the database half-written - F3 in
+    REVIEW_2026-09.md. A write-path failure now fails the run: the
+    exception reaches the caller, nothing the run wrote survives
+    (not even the cycle and snapshot it created), and the report
+    file is back to how it was - here, absent, since this run would
+    have created it. See tests/test_pipeline_transaction.py for the
+    same guarantee at every stage.
     """
 
     from lr.db import write_path as write_path_module
+    from lr.db.models import ReportingCycle
 
     def boom(*args, **kwargs):
         raise RuntimeError("simulated write-path bug")
@@ -219,21 +226,19 @@ def test_step_10_failure_does_not_destroy_a_generated_excel_report(tmp_path, mon
     session = get_sandbox_session()
     output_path = tmp_path / "output.xlsx"
 
-    succeeded = main.run_reconciliation_and_report(
-        attendance_df=_attendance_df({"asha.menon@aon-seed.example": 45}),
-        technology="Cloud Computing",
-        output_path=output_path,
-        cycle_info={"cohort": "6", "phase": "2", "month": "June", "year": "2026"},
-        db_session=session,
-    )
+    with pytest.raises(RuntimeError, match="simulated write-path bug"):
+        main.run_reconciliation_and_report(
+            attendance_df=_attendance_df({"asha.menon@aon-seed.example": 45}),
+            technology="Cloud Computing",
+            output_path=output_path,
+            cycle_info={"cohort": "6", "phase": "2", "month": "June", "year": "2026"},
+            db_session=session,
+        )
 
-    assert succeeded is True
-    assert output_path.is_file()
-
-    workbook = load_workbook(output_path)
-    column_map = CompanyReport.get_column_mapping(workbook["Aon"])
-    participant_rows = CompanyReport.get_participant_rows(workbook["Aon"], column_map)
-    assert "asha.menon@aon-seed.example" in participant_rows
+    assert not output_path.exists()
+    assert session.query(ReportingCycle).count() == 0
+    assert session.query(ReportingCycleParticipant).count() == 0
+    assert session.query(AttendanceRecord).count() == 0
 
     session.close()
 
