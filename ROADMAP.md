@@ -167,6 +167,22 @@ Mentoring's roster-linking step had to work around.
 4. Flow pre-send validation: after the guard, check the campaign has
    start/end time and every field its template needs; if not, set a
    failure status and stop before any send.
+5. A reporting cycle can be `snapshot_status='frozen'` with
+   `output_filename` set in the database, and still 404 on the
+   portal's Download button. `generate_from_snapshot()` (the path
+   that writes a report file) is only ever called from `main.py`,
+   run locally wherever it's run — never from `lr/api`, which only
+   reads `output_filename` back off its OWN disk
+   (`lr/api/routers/reporting_cycles.py`'s `/download` route).
+   Nothing in this codebase uploads a locally-generated report onto
+   the server. `lr-automation-api` also has no persistent disk
+   (Render free plan), so even the one path that DOES write a file
+   server-side — the Regenerate route, via
+   `reporting_cycle_service.regenerate_cycle_report()` — only
+   produces something downloadable until the next deploy wipes it.
+   September 2026 (cycle 237) hit exactly this: frozen, filename
+   recorded, the actual file only ever existed on the machine that
+   generated it.
 
 ## Suggested sequencing
 

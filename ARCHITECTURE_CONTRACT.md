@@ -928,3 +928,86 @@ guard with nothing sent.
 Both fields are Business Required (ApplicationRequired), which only
 enforces on the form, not on API writes. Tracked in `ROADMAP.md` as
 flow pre-send validation.
+
+---
+
+## Merged-cells fix in write_roster_rows()/slim_template(), 2026-09-29
+
+*Flagged by the cloud reviewer during batch 3 (a stray merge below
+Grand Total hiding participant data on the real template); the real
+scope turned out larger than the original report.*
+
+**Bug.** `write_roster_rows()`'s `insert_rows()` and `slim_template()`'s
+`delete_rows()` each only relocated Grand Total's own merge - openpyxl
+shifts cell VALUES on both operations but never merge-range
+DEFINITIONS, so any OTHER merge at or below the shifted rows (every
+real sheet's disclaimer-area merge, one row after Grand Total) was
+left behind. Once enough participants were written to reach that
+merge's row, it hid that participant's non-anchor cell values.
+Reproduced directly against the real template: the trigger ranges
+from 3 participants (HAVISOLUTIONS, Reckitt Benckiser) to 229 (Bosch)
+depending on the sheet - exactly the headcount each company's raw
+template had baked in before slimming, since `slim_template()`'s
+matching bug left that same merge frozen at its own stale row too.
+
+**Fix.** `_unmerge_ranges_from()`/`_remerge_ranges_shifted()` replace
+the old single-row-only helpers: every merge at or below the row
+being shifted is captured, unmerged, and re-merged at its new
+position - Grand Total is no longer a special case, just one range in
+the set. `slim_template()`'s delete path additionally discards (does
+not re-merge) any span that falls entirely inside the block of rows
+being deleted, rather than leaving it dangling at a row number new
+content later occupies - found and fixed while writing its own test.
+
+**Cache.** `data/master/Company_Layout_Template.slim.xlsx` is
+committed to git (Render never has the raw, PII-bearing template -
+see its `.gitignore` exception) and is built once, cached, and reused
+by both `main.py` and the Regenerate route
+(`reporting_cycle_service.regenerate_cycle_report()`).
+`ensure_slim_template()`'s only staleness check used to be "does a
+file exist at this path" - so the committed cache kept every one of
+the pre-fix stray merges regardless of the fix above, until someone
+remembered to rebuild and recommit it by hand; October's reports and
+any Regenerate press on the production portal would otherwise have
+kept using it exactly as-is. Now stamped
+(`_slim_template_stamp()`: a hash of the raw template plus
+`_SLIM_TEMPLATE_FORMAT_VERSION`, embedded in the slim file's document
+properties) and self-invalidating wherever the raw source is
+available to check against - never on Render itself, which only ever
+has the committed slim copy (see `ensure_slim_template()`'s
+docstring). Rebuilt and recommitted with the fix; verified directly
+that all 25 sheets now have Grand Total at row 3 and their
+disclaimer-area merge(s) at row 4, nothing stray below. A test
+regression-checks the committed file's stamp against current code
+directly, so a future edit to the master template or another
+slim_template() logic change can't go uncommitted-cache-rebuilt
+unnoticed again.
+
+**The committed slim file IS production's template - not a fallback,
+not a dev convenience.** `reporting_cycle_service.regenerate_cycle_report()`
+runs inside the deployed `lr-automation-api` on Render, and its call
+to `ensure_slim_template()` finds `Company_Layout_Template.slim.xlsx`
+already present there (git-committed) before it ever needs the raw
+source - so pressing Regenerate on the live portal builds a real
+report from whatever is currently committed at that path, on Render's
+own disk. There is no separate "production copy" of the layout
+anywhere else. Consequence: any change to the master template's
+layout - a new column, a re-styled Grand Total row, anything - has no
+effect on production until someone rebuilds
+`Company_Layout_Template.slim.xlsx` locally (where the raw source
+exists) and commits the result; editing the raw file alone, or
+deploying without that rebuild, changes nothing production-facing.
+
+**September 2026 (cycle 237, `snapshot_status='frozen'`) checked
+against the real, already-sent file** - three distributed copies
+found (Downloads, two in OneDrive Teams Chat Files), all three hashed
+as genuinely different revisions, all three scanned read-only: zero
+merges overlap a participant row in any sheet, zero hidden values in
+any of the three. **But every company's actual September headcount
+sat 1-2 participants under its own trigger threshold** - not by
+chance; the raw template's baked-in counts were close to current
+rosters at the time it was last authored. Unfixed, the very next
+participant added to almost any company's roster would have hit this
+for real, in a report that goes out to that company.
+
+Full suite across both fixes: 496 -> 519 passed, 0 failed.
