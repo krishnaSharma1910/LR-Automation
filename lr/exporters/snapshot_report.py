@@ -204,16 +204,34 @@ def slim_template(source_path, dest_path) -> None:
             continue
 
         if grand_total_row > _SCAFFOLD_ROW + 1:
-            deleted_count = grand_total_row - _SCAFFOLD_ROW - 1
-            # Boundary is grand_total_row itself, not the first row
-            # being deleted: everything strictly between the scaffold
-            # and Grand Total is a data row about to be removed
-            # entirely, never something to re-merge afterward. Grand
-            # Total's own merge and anything below it (e.g. the
-            # disclaimer row) are what need to move.
-            merge_spans = _unmerge_ranges_from(worksheet, grand_total_row)
-            worksheet.delete_rows(_SCAFFOLD_ROW + 1, deleted_count)
-            _remerge_ranges_shifted(worksheet, merge_spans, -deleted_count)
+            deletion_start = _SCAFFOLD_ROW + 1
+            deleted_count = grand_total_row - deletion_start
+
+            # Capture from the deletion's FIRST row, not from
+            # grand_total_row - a baked-in data row about to be
+            # deleted could in principle carry its own merge (e.g. a
+            # per-row note), and delete_rows() leaves a merge's
+            # definition exactly where it was even when the rows it
+            # covered no longer exist - it does NOT quietly drop it.
+            # Confirmed directly: without this, a merge inside the
+            # deleted block survived delete_rows() unmerged-from and
+            # unshifted, and ended up squatting on whatever new
+            # content the next slimming step placed at that same row
+            # number - the identical stray-merge bug this whole fix
+            # is for, just from the other row-operation.
+            merge_spans = _unmerge_ranges_from(worksheet, deletion_start)
+            worksheet.delete_rows(deletion_start, deleted_count)
+
+            # Only spans that started AT OR AFTER grand_total_row
+            # survive the deletion and get shifted up. Anything that
+            # started strictly inside [deletion_start, grand_total_row)
+            # was one of the rows just deleted - there is nothing
+            # left to re-merge, so it's dropped rather than
+            # re-created at a row it never belonged to.
+            surviving_spans = [
+                span for span in merge_spans if span[0] >= grand_total_row
+            ]
+            _remerge_ranges_shifted(worksheet, surviving_spans, -deleted_count)
 
         for column in range(1, worksheet.max_column + 1):
             original_style = worksheet.cell(
