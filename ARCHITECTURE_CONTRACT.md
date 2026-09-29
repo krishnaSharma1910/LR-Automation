@@ -781,6 +781,15 @@ tracked in `ROADMAP.md`, filtered on email domain rather than `is_spoc`
 since real company SPOCs are themselves sourced from the roster file and
 must stay subject to normal deactivation.
 
+*Superseded 2026-09-29:* `sync_participants()` now skips the deactivation
+step for any participant whose email domain is listed in
+`ROSTER_SYNC_EXEMPT_DOMAINS` (default `nasscomfoundation.org`; exact
+domain, case-insensitive), and logs and returns them as
+`exempt_not_deactivated` / `exempt_participant_ids`. Once that is
+deployed, id `1419` is no longer flipped by a sync. The check above is
+still needed if it was already deactivated, because the fix doesn't
+reactivate anyone.
+
 ---
 
 ## Production send-engine dry run, 2026-09-25
