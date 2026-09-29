@@ -69,3 +69,41 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 def get_session() -> Session:
     return SessionLocal()
+
+
+class PipelineSession(Session):
+    """
+    One pipeline run's unit of work (F3 in REVIEW_2026-09.md).
+
+    The pipeline's steps - get_or_create_reporting_cycle(),
+    capture_snapshot(), write_attendance(), and the rest of
+    lr/db/write_path.py - each call session.commit(), because
+    they are also used on their own by the API and CLI tools,
+    where committing is right. Inside a pipeline run those
+    commits must not make anything durable: a failure in a later
+    step has to leave the database exactly as it was before the
+    run started. So here commit() only flushes (rows get ids and
+    constraints are checked, nothing is committed), and
+    commit_run() is the one real commit, made by the caller once
+    the whole run has succeeded. Closing the session without
+    commit_run() rolls every step back.
+
+    Flushing instead of using SAVEPOINTs keeps this identical on
+    Postgres and SQLite: pysqlite releases the outermost
+    SAVEPOINT as a real COMMIT, which would quietly break the
+    guarantee on the sandbox database the pipeline tests use.
+    """
+
+    def commit(self) -> None:
+        self.flush()
+
+    def commit_run(self) -> None:
+        super().commit()
+
+
+def get_pipeline_session(bind=None) -> PipelineSession:
+    """bind defaults to this process's engine; pass another
+    session's bind (session.get_bind()) to run against the same
+    database it uses - the sandbox, in tests."""
+
+    return PipelineSession(bind=bind or engine, expire_on_commit=False)

@@ -444,6 +444,19 @@ existing requirement apply one step earlier. Concretely:
   `finish_batch_run_file`. The redundant second `get_or_create_reporting_
   cycle()` call that used to live inside this block is gone (the cycle
   resolved in STEP 5.5 is reused).
+
+  > **Superseded 2026-09-29 (F3 in REVIEW_2026-09.md).** STEP 10's
+  > `try/except` is gone. It logged a write-path failure and still
+  > returned True, leaving the database half-written behind a
+  > "successful" run - and from 2026-09-21 it was hiding a real bug
+  > (`promote_reconciliation_suggestions()` failing on every run with
+  > a username-match suggestion). A pipeline run is now one unit of
+  > work: `main.run_reconciliation_and_report()` runs every step,
+  > STEP 5.5's cycle and snapshot included, through one
+  > `PipelineSession` (`lr/db/session.py`) and commits once at the
+  > end. Any failure rolls the whole run back, restores the report
+  > file to how it was before the run, and is re-raised to the
+  > caller. See `tests/test_pipeline_transaction.py`.
 - **`write_attendance`'s `participant_df` is now scoped to the snapshot**,
   not every currently-active participant - this was a real gap found
   during verification (see below), not something explicitly planned in
