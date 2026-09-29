@@ -1,5 +1,44 @@
 # Moving off the shared Neon root credential
 
+> **Status, 2026-09-29: a second exposure, rotation deferred by
+> decision.** `neondb_owner`'s password entered this project's own
+> session transcript again today, via a Neon branch connection string
+> used to validate PR #4 (branch `pr4-validation`, forked from
+> production, deleted afterward along with the local file that held the
+> string). Same exposure shape as 2026-09-16 below, same underlying
+> cause: Neon branches inherit the parent's role passwords at fork time,
+> so a "just a validation branch" credential is production's actual live
+> password.
+>
+> **Decision: rotation is deferred, not skipped.** Krishna is currently
+> the sole person with access to the portal, Render, Neon, and this
+> repo - the exposure sits in a transcript only he can read, so the
+> practical risk today doesn't warrant an immediate production password
+> reset. This is an accepted risk, not an oversight.
+>
+> **Trigger: rotate before any other person is given access** to the
+> portal, Render, Neon, or the repo - at that point the transcript
+> exposure stops being self-contained. When that happens, run the
+> rotation in this order (per-branch - a Neon password reset does not
+> propagate across branches that already forked from the reset one):
+>
+> 1. Reset `neondb_owner`'s password on the `send-engine-staging`
+>    branch, update `lr-automation-send-engine-staging`'s `DATABASE_URL`
+>    on Render, verify (`/health`, forged-login 401).
+> 2. Reset `neondb_owner`'s password on the `production` branch, update
+>    `lr-automation-api`'s `DATABASE_URL` on Render, verify the same
+>    way, plus one real authenticated read and an unchanged
+>    `alembic_version`.
+> 3. Update the local `DEEP_MENTORING_DATABASE_URL` and
+>    `DEEP_MENTORING_WRITE_DATABASE_URL` environment variables (used by
+>    `lr/deep_mentoring/cli.py` and `db_import.py`) to the new password -
+>    easy to forget, since neither is a Render env var and nothing
+>    exercises them by default.
+>
+> Tracked as a go-live gate - see
+> [ROADMAP.md](ROADMAP.md#go-live-gates), alongside the `lr_app`
+> least-privilege role below.
+
 > **Status, 2026-09-16: blocked, abandoned. `neondb_owner`'s password
 > was reset directly instead.** The `lr_app` role described below was
 > created on both branches, and deleted once this was found: the

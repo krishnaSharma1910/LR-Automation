@@ -6,6 +6,31 @@ planning discussion (2026-09) so it isn't lost. Two-tier roles (Super
 Admin/Admin) have since been built — marked below — everything else here
 is still just a plan.
 
+## Go-live gates
+
+Not urgent while Krishna is the only person with access to the portal,
+Render, Neon, and this repo. Both items below must be done before that
+stops being true - giving anyone else access changes what "accepted
+risk" means for each.
+
+1. **Rotate `neondb_owner`'s password.** Exposed in this project's own
+   session transcripts twice (2026-09-16, 2026-09-29), both times via a
+   Neon connection string used for validation work. See
+   [CREDENTIAL_ROTATION.md](CREDENTIAL_ROTATION.md) for the incident
+   record, the decision to defer, and the exact per-branch reset order
+   to run when the trigger below is hit.
+   - **Trigger:** before any other person is given access to the
+     portal, Render, Neon, or the repo.
+2. **Create a genuine least-privilege `lr_app` role**, instead of the
+   app running as `neondb_owner` (Postgres's root role) in production.
+   Attempted 2026-09-16 and blocked - see
+   [CREDENTIAL_ROTATION.md](CREDENTIAL_ROTATION.md) for why. Worth
+   revisiting: a 2026-09-29 read-only check found `neondb_owner` is now
+   a member of `neon_superuser` on production, which it was not on
+   2026-09-16 - the privilege that blocked the ownership-transfer step
+   before may no longer be missing. Not verified end to end; a real
+   retry is a separate exercise from rotating the password itself.
+
 ## The pivot
 
 Today this is an internal reporting tool: staff process attendance files,
