@@ -79,55 +79,67 @@ from lr.reports.company_report import CompanyReport
 _SCAFFOLD_ROW = 2
 
 
-def _unmerge_row_before_shift(worksheet, row: int):
+def _unmerge_ranges_from(worksheet, boundary_row: int) -> list:
     """openpyxl's insert_rows()/delete_rows() do not shift merged-cell
     ranges - a label's merge (e.g. Grand Total's A12:D12) stays
     anchored at its OLD row after delete_rows()/insert_rows() moves
-    the label text to a new row, leaving the new row unmerged.
-    Unmerged, "Grand Total" has nowhere to overflow into at column
-    A's default ~8-character width and renders visibly clipped
-    ("Grand Tota"). Call this BEFORE the row operation, while the
-    merge's cells still exist at their real position -
-    unmerge_cells() touches those cells directly and raises if they've
-    already been shifted/deleted by delete_rows()/insert_rows() first.
-    Returns the (min_col, max_col) span to re-merge afterward at the
-    new row via _remerge_row_after_shift(), or None if this row had
-    no merge to begin with."""
+    the label text to a new row, leaving the new row unmerged (and,
+    if some OTHER row's data ends up on the old row instead, that
+    row's cells silently hidden underneath the stranded merge - the
+    2026-09 review's finding, one row below Grand Total).
 
-    stale_range = next(
+    Generic version: captures EVERY merged range whose top row is at
+    or below `boundary_row` - not just Grand Total's own - so a
+    template can carry any number of merges below the row being
+    shifted (a disclaimer, a signature line, ...) and every one of
+    them moves with it. A range entirely above `boundary_row` is
+    left untouched - insert_rows()/delete_rows() only affect rows
+    from `boundary_row` down, and unmerging something above it would
+    just be undoing formatting the shift never touched.
+
+    Call this BEFORE the row operation, while each merge's cells
+    still exist at their real position - unmerge_cells() touches
+    those cells directly and raises if they've already been
+    shifted/deleted by delete_rows()/insert_rows() first. Returns the
+    captured (min_row, max_row, min_col, max_col) spans, to be passed
+    to _remerge_ranges_shifted() afterward - an empty list if there
+    was nothing at or below `boundary_row` to begin with.
+    """
+
+    spans = [
         (
-            merged_range
-            for merged_range in list(worksheet.merged_cells.ranges)
-            if merged_range.min_row == row and merged_range.max_row == row
-        ),
-        None,
-    )
+            merged_range.min_row,
+            merged_range.max_row,
+            merged_range.min_col,
+            merged_range.max_col,
+        )
+        for merged_range in list(worksheet.merged_cells.ranges)
+        if merged_range.min_row >= boundary_row
+    ]
 
-    if stale_range is None:
-        return None
+    for min_row, max_row, min_col, max_col in spans:
+        worksheet.unmerge_cells(
+            start_row=min_row, start_column=min_col,
+            end_row=max_row, end_column=max_col,
+        )
 
-    min_col, max_col = stale_range.min_col, stale_range.max_col
-
-    worksheet.unmerge_cells(
-        start_row=row, start_column=min_col, end_row=row, end_column=max_col
-    )
-
-    return (min_col, max_col)
+    return spans
 
 
-def _remerge_row_after_shift(worksheet, row: int, span) -> None:
-    """Companion to _unmerge_row_before_shift() - re-merges the
-    captured column span at the row the label actually ended up on
-    after the row operation. No-op if there was nothing to re-merge."""
+def _remerge_ranges_shifted(worksheet, spans: list, shift: int) -> None:
+    """Companion to _unmerge_ranges_from() - re-merges every captured
+    span at its row plus `shift` (positive after an insert, negative
+    after a delete). No-op for an empty list. Every span passed here
+    is expected to still exist after the shift - the two call sites
+    below only ever hand this ranges that sit entirely at or after
+    the row operation's boundary, never ranges the operation deleted
+    outright."""
 
-    if span is None:
-        return
-
-    min_col, max_col = span
-
-    worksheet.merge_cells(
-        start_row=row, start_column=min_col, end_row=row, end_column=max_col
-    )
+    for min_row, max_row, min_col, max_col in spans:
+        worksheet.merge_cells(
+            start_row=min_row + shift, start_column=min_col,
+            end_row=max_row + shift, end_column=max_col,
+        )
 
 
 def slim_template(source_path, dest_path) -> None:
@@ -192,11 +204,34 @@ def slim_template(source_path, dest_path) -> None:
             continue
 
         if grand_total_row > _SCAFFOLD_ROW + 1:
-            merge_span = _unmerge_row_before_shift(worksheet, grand_total_row)
-            worksheet.delete_rows(
-                _SCAFFOLD_ROW + 1, grand_total_row - _SCAFFOLD_ROW - 1
-            )
-            _remerge_row_after_shift(worksheet, _SCAFFOLD_ROW + 1, merge_span)
+            deletion_start = _SCAFFOLD_ROW + 1
+            deleted_count = grand_total_row - deletion_start
+
+            # Capture from the deletion's FIRST row, not from
+            # grand_total_row - a baked-in data row about to be
+            # deleted could in principle carry its own merge (e.g. a
+            # per-row note), and delete_rows() leaves a merge's
+            # definition exactly where it was even when the rows it
+            # covered no longer exist - it does NOT quietly drop it.
+            # Confirmed directly: without this, a merge inside the
+            # deleted block survived delete_rows() unmerged-from and
+            # unshifted, and ended up squatting on whatever new
+            # content the next slimming step placed at that same row
+            # number - the identical stray-merge bug this whole fix
+            # is for, just from the other row-operation.
+            merge_spans = _unmerge_ranges_from(worksheet, deletion_start)
+            worksheet.delete_rows(deletion_start, deleted_count)
+
+            # Only spans that started AT OR AFTER grand_total_row
+            # survive the deletion and get shifted up. Anything that
+            # started strictly inside [deletion_start, grand_total_row)
+            # was one of the rows just deleted - there is nothing
+            # left to re-merge, so it's dropped rather than
+            # re-created at a row it never belonged to.
+            surviving_spans = [
+                span for span in merge_spans if span[0] >= grand_total_row
+            ]
+            _remerge_ranges_shifted(worksheet, surviving_spans, -deleted_count)
 
         for column in range(1, worksheet.max_column + 1):
             original_style = worksheet.cell(
@@ -286,11 +321,18 @@ def write_roster_rows(worksheet, participants: list) -> None:
 
     if extra_rows_needed > 0:
 
-        merge_span = _unmerge_row_before_shift(worksheet, grand_total_row)
+        # Boundary is the insertion row itself: Grand Total's own
+        # merge AND every merge below it (e.g. the disclaimer row) -
+        # ANY merge that starts at or below where rows are about to
+        # be inserted - moves down by the same amount. This used to
+        # only capture Grand Total's own merge, leaving a merge on
+        # the very next row (the real template's disclaimer)
+        # stranded at its old row number once enough participants
+        # were inserted to reach it - hiding that row's other
+        # values underneath the stray merge (2026-09 review finding).
+        merge_spans = _unmerge_ranges_from(worksheet, _SCAFFOLD_ROW + 1)
         worksheet.insert_rows(_SCAFFOLD_ROW + 1, amount=extra_rows_needed)
-        _remerge_row_after_shift(
-            worksheet, grand_total_row + extra_rows_needed, merge_span
-        )
+        _remerge_ranges_shifted(worksheet, merge_spans, extra_rows_needed)
 
         for offset in range(extra_rows_needed):
             _copy_row_style(
