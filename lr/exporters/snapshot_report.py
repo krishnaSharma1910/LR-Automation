@@ -49,6 +49,7 @@ Author:
 =========================================================
 """
 
+import hashlib
 from copy import copy
 from pathlib import Path
 from shutil import copy2
@@ -77,6 +78,48 @@ from lr.reports.company_report import CompanyReport
 # written (see write_roster_rows()). Never itself a data row in
 # the master template.
 _SCAFFOLD_ROW = 2
+
+# Bump this by hand whenever slim_template()'s own logic changes in
+# a way that changes what it produces (the 2026-09 merge-shift fix
+# is exactly such a change - a slim template built by the code
+# before it is quietly wrong forever after, no matter how many times
+# the function itself gets fixed, unless someone remembers to delete
+# and rebuild the cached file too). ensure_slim_template() embeds
+# this alongside a hash of the raw source template in every slim
+# file it builds (see _slim_template_stamp()) and rebuilds whenever
+# either one no longer matches - a stale cache stops being something
+# a human has to remember to notice.
+_SLIM_TEMPLATE_FORMAT_VERSION = 1
+
+
+def _slim_template_stamp(source_path) -> str:
+    """
+    Identifies exactly what a cached slim template was built FROM:
+    the raw source's own content (it carries no reliable version
+    marker of its own, so its bytes are hashed directly) plus
+    _SLIM_TEMPLATE_FORMAT_VERSION. Embedded into every slim file
+    slim_template() writes (see its properties.keywords assignment)
+    and compared against on every ensure_slim_template() call - see
+    that function's docstring for the one place (Render) this
+    comparison can't happen and why that's fine.
+    """
+
+    digest = hashlib.sha256(Path(source_path).read_bytes()).hexdigest()
+    return f"slim-cache-v{_SLIM_TEMPLATE_FORMAT_VERSION}:{digest}"
+
+
+def _cached_stamp(dest_path) -> str | None:
+    """The stamp embedded in an existing cached slim file, or None if
+    it can't be read - either a corrupt/unreadable file, or a cache
+    built before this stamping existed (both are treated identically
+    by ensure_slim_template(): a plain string never equals None, so
+    either one is correctly seen as not matching the current stamp
+    once a real source is available to rebuild from)."""
+
+    try:
+        return load_workbook(dest_path, read_only=True).properties.keywords
+    except Exception:
+        return None
 
 
 def _unmerge_ranges_from(worksheet, boundary_row: int) -> list:
@@ -240,6 +283,9 @@ def slim_template(source_path, dest_path) -> None:
             del worksheet._cells[(_SCAFFOLD_ROW, column)]
             worksheet.cell(row=_SCAFFOLD_ROW, column=column)._style = original_style
 
+    # Stamped BEFORE save so the file on disk always carries what it
+    # was actually built from - see _slim_template_stamp().
+    workbook.properties.keywords = _slim_template_stamp(source_path)
     workbook.save(dest_path)
 
     Logger.success(f"Slimmed layout template written to {dest_path.name}")
@@ -247,15 +293,42 @@ def slim_template(source_path, dest_path) -> None:
 
 def ensure_slim_template(source_path, dest_path) -> Path:
     """
-    Builds dest_path via slim_template() once, lazily, if it
-    doesn't already exist - idempotent and cheap to call before
-    every report generation.
+    Builds dest_path via slim_template() once, lazily, if it doesn't
+    already exist - idempotent and cheap to call before every report
+    generation. Also rebuilds it if the cached file is stale: its
+    embedded stamp (see _slim_template_stamp()) no longer matches
+    the CURRENT raw source's content plus _SLIM_TEMPLATE_FORMAT_
+    VERSION - so editing the master template, or shipping a fix to
+    slim_template() itself (like the 2026-09 merge-shift fix), no
+    longer needs a human to remember to delete the old cache by hand.
+
+    Staleness can only be checked when source_path actually exists
+    to compare against. It never does on Render - see the .gitignore
+    comment on data/master/Company_Layout_Template.slim.xlsx: only
+    the already-built slim copy is committed and deployed there, by
+    design, because the real (PII-bearing) raw template never is.
+    So an existing dest_path with no source_path to check it against
+    is always trusted as-is, exactly as before this staleness check
+    existed - there is no way to detect a stale cache without the
+    thing it was supposed to be built from, and nothing here can
+    rebuild it there either way. Fixing a stale cache still means:
+    rebuild it somewhere the raw source exists (locally - see
+    test_slim_cache_invalidation.py's test on the committed file
+    itself), then commit the new slim file, same as always - this
+    only makes that automatic and self-detecting in the one place
+    (local dev) it structurally can be.
     """
 
+    source_path = Path(source_path)
     dest_path = Path(dest_path)
 
     if not dest_path.exists():
         slim_template(source_path, dest_path)
+        return dest_path
+
+    if source_path.exists():
+        if _cached_stamp(dest_path) != _slim_template_stamp(source_path):
+            slim_template(source_path, dest_path)
 
     return dest_path
 
