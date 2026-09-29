@@ -164,6 +164,11 @@ Mentoring's roster-linking step had to work around.
    on **email domain**, not `is_spoc` — real company SPOCs are themselves
    sourced from the roster and must stay subject to normal deactivation;
    only an internal `@nasscomfoundation.org` address should be exempt.
+   *Fixed 2026-09-29:* absent participants on a domain listed in
+   `ROSTER_SYNC_EXEMPT_DOMAINS` (default `nasscomfoundation.org`, exact
+   and case-insensitive) are no longer deactivated, and each sync reports
+   them separately (`exempt_not_deactivated`). The fix does not
+   reactivate anyone already deactivated.
 4. Flow pre-send validation: after the guard, check the campaign has
    start/end time and every field its template needs; if not, set a
    failure status and stop before any send.

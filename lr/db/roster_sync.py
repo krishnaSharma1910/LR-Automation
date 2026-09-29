@@ -31,6 +31,14 @@ Purpose:
     roster gets marked is_active=False rather than deleted -
     their historical AttendanceRecords stay intact either way.
 
+    Internal participants - an email on a domain listed in
+    ROSTER_SYNC_EXEMPT_DOMAINS (default nasscomfoundation.org),
+    such as the send-engine pilot participant - are never in the
+    master roster file by design, so they are exempt from that
+    "absent, so deactivate" step. Everything else about the sync
+    applies to them as usual, including updates when they do
+    appear in the roster.
+
 Usage:
     python -m lr.db.roster_sync
 
@@ -42,6 +50,7 @@ Author:
 =========================================================
 """
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -69,6 +78,44 @@ from lr.db.models import (
 
 
 CANONICAL_ALIAS_PAIRS = {"PLS": ["Role Model"]}
+
+# Comma-separated email domains whose participants a roster sync
+# never deactivates for being absent from the master roster file.
+# Read on every sync, not at import, so a change takes effect on
+# the next run.
+EXEMPT_DOMAINS_ENV = "ROSTER_SYNC_EXEMPT_DOMAINS"
+DEFAULT_EXEMPT_DOMAINS = "nasscomfoundation.org"
+
+
+def exempt_domains() -> frozenset[str]:
+    """
+    The configured exempt domains, lower-cased. Unset means the
+    default; set to an empty string, no domain is exempt.
+    """
+
+    raw = os.environ.get(EXEMPT_DOMAINS_ENV)
+
+    if raw is None:
+        raw = DEFAULT_EXEMPT_DOMAINS
+
+    return frozenset(
+        domain.strip().lower().lstrip("@")
+        for domain in raw.split(",")
+        if domain.strip().strip("@")
+    )
+
+
+def is_exempt_from_deactivation(email: str | None, domains) -> bool:
+    """
+    True only when the part after the last "@" is exactly one of
+    `domains`, ignoring case - "x@nasscomfoundation.org.evil.com"
+    and "x@mail.nasscomfoundation.org" are not exempt.
+    """
+
+    if not email or "@" not in email:
+        return False
+
+    return email.rsplit("@", 1)[1].strip().lower() in domains
 
 
 # =========================================================
@@ -270,7 +317,10 @@ def sync_participants(
       back in the roster -> reactivated
     - an active database participant no longer in the roster
       -> marked is_active=False (never deleted - their
-      AttendanceRecords stay intact and attributable)
+      AttendanceRecords stay intact and attributable) - unless
+      their email is on an exempt domain (exempt_domains()), in
+      which case they stay active and are counted separately as
+      exempt_not_deactivated
 
     program_phase is synced like any other field when the source
     file provides one; a blank/missing phase on a row (e.g. a
@@ -429,10 +479,17 @@ def sync_participants(
             updated += 1
 
     deactivated = 0
+    exempt_participant_ids = []
+
+    domains = exempt_domains()
 
     for email, participant in existing_by_email.items():
 
         if email in seen_emails or not participant.is_active:
+            continue
+
+        if is_exempt_from_deactivation(email, domains):
+            exempt_participant_ids.append(participant.id)
             continue
 
         participant.is_active = False
@@ -458,6 +515,14 @@ def sync_participants(
         f"(no longer in roster)"
     )
 
+    if exempt_participant_ids:
+        Logger.info(
+            f"Kept {len(exempt_participant_ids)} internal participant(s) "
+            f"active although absent from the roster "
+            f"({EXEMPT_DOMAINS_ENV}: {', '.join(sorted(domains))}) - "
+            f"participant id(s) {', '.join(map(str, sorted(exempt_participant_ids)))}"
+        )
+
     if skipped_unmapped_company:
         Logger.warning(
             f"Skipped {skipped_unmapped_company} roster row(s) whose "
@@ -469,6 +534,8 @@ def sync_participants(
         "updated": updated,
         "reactivated": reactivated,
         "deactivated": deactivated,
+        "exempt_not_deactivated": len(exempt_participant_ids),
+        "exempt_participant_ids": sorted(exempt_participant_ids),
         "skipped_unmapped_company": skipped_unmapped_company,
     }
 
