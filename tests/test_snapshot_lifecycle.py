@@ -65,6 +65,11 @@ from lr.exporters import snapshot_report
 EMAIL_COL = "Email"
 MINUTES_COL = "Time in Session (minutes)"
 
+REAL_TEMPLATE = MASTER_DIR / "Company_Layout_Template.xlsx"
+REQUIRES_REAL_TEMPLATE = pytest.mark.skipif(
+    not REAL_TEMPLATE.exists(), reason="real master template not available locally"
+)
+
 
 @pytest.fixture(autouse=True)
 def _fresh_sandbox():
@@ -256,14 +261,14 @@ def test_capture_snapshot_refuses_an_invalidated_cycle():
     session.close()
 
 
+@REQUIRES_REAL_TEMPLATE
 def test_generate_from_snapshot_refuses_an_invalidated_cycle(tmp_path):
     session = get_sandbox_session()
     cycle = _frozen_cycle(session)
     reset_snapshot(session, cycle.id, actor="admin@example.com", reason="wrong")
 
     slim_path = snapshot_report.ensure_slim_template(
-        MASTER_DIR
-        / "Company_Layout_Template.xlsx",
+        REAL_TEMPLATE,
         tmp_path / "slim.xlsx",
     )
     output_path = tmp_path / "output.xlsx"
@@ -290,14 +295,14 @@ def test_generate_from_snapshot_refuses_an_invalidated_cycle(tmp_path):
     session.close()
 
 
+@REQUIRES_REAL_TEMPLATE
 def test_regenerate_cycle_refuses_an_invalidated_cycle(tmp_path):
     session = get_sandbox_session()
     cycle = _frozen_cycle(session)
     reset_snapshot(session, cycle.id, actor="admin@example.com", reason="wrong")
 
     slim_path = snapshot_report.ensure_slim_template(
-        MASTER_DIR
-        / "Company_Layout_Template.xlsx",
+        REAL_TEMPLATE,
         tmp_path / "slim.xlsx",
     )
 

@@ -65,6 +65,8 @@ from lr.reports.company_report import CompanyReport
 EMAIL_COL = "Email"
 MINUTES_COL = "Time in Session (minutes)"
 
+REAL_TEMPLATE = MASTER_DIR / "Company_Layout_Template.xlsx"
+
 
 @pytest.fixture(autouse=True)
 def _fresh_sandbox():
@@ -236,6 +238,9 @@ def test_step_10_failure_does_not_destroy_a_generated_excel_report(tmp_path, mon
     session.close()
 
 
+@pytest.mark.skipif(
+    not REAL_TEMPLATE.exists(), reason="real master template not available locally"
+)
 def test_grandfathered_cycle_never_gets_a_retroactive_snapshot(tmp_path):
     """
     The exact real production scenario this test exists to catch:
@@ -277,7 +282,7 @@ def test_grandfathered_cycle_never_gets_a_retroactive_snapshot(tmp_path):
     # from the live roster, exactly what the OLD generate() would
     # have produced - never sourced from a snapshot.
     slim_path = snapshot_report.ensure_slim_template(
-        MASTER_DIR / "Company_Layout_Template.xlsx", tmp_path / "slim.xlsx"
+        REAL_TEMPLATE, tmp_path / "slim.xlsx"
     )
     output_path = tmp_path / "august_output.xlsx"
 

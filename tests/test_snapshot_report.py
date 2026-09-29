@@ -73,6 +73,8 @@ def _fresh_sandbox():
 
 @pytest.fixture
 def slim_path(tmp_path):
+    if not REAL_TEMPLATE.exists():
+        pytest.skip("real master template not available locally")
     dest = tmp_path / "slim_template.xlsx"
     snapshot_report.slim_template(REAL_TEMPLATE, dest)
     return dest
@@ -82,6 +84,9 @@ def _get_participant(session, email: str) -> Participant:
     return session.query(Participant).filter_by(email=email).one()
 
 
+@pytest.mark.skipif(
+    not REAL_TEMPLATE.exists(), reason="real master template not available locally"
+)
 def test_slim_template_never_touches_the_source():
     source_bytes_before = REAL_TEMPLATE.read_bytes()
 
