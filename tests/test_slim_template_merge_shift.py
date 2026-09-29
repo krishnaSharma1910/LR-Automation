@@ -38,11 +38,14 @@ Author:
 
 from pathlib import Path
 
+import pytest
 from openpyxl import Workbook, load_workbook
 
+from config.settings import MASTER_DIR
 from lr.exporters import snapshot_report
 
 FIXTURE = Path(__file__).parent / "fixtures" / "roster_merge_shift_raw_template.xlsx"
+REAL_TEMPLATE = MASTER_DIR / "Company_Layout_Template.xlsx"
 
 
 def _merge_span(worksheet, row):
@@ -135,6 +138,9 @@ def _build_straddling_fixture():
     return workbook
 
 
+@pytest.mark.skipif(
+    not REAL_TEMPLATE.exists(), reason="real master template not available locally"
+)
 def test_the_real_template_has_no_row_spanning_merge_to_straddle_a_deletion(
     tmp_path,
 ):
@@ -155,9 +161,7 @@ def test_the_real_template_has_no_row_spanning_merge_to_straddle_a_deletion(
     against every sheet, not assumed.
     """
 
-    from config.settings import MASTER_DIR
-
-    workbook = load_workbook(MASTER_DIR / "Company_Layout_Template.xlsx")
+    workbook = load_workbook(REAL_TEMPLATE)
 
     row_spanning = [
         (worksheet.title, str(merged_range))

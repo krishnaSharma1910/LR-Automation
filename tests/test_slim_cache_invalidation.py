@@ -45,9 +45,83 @@ from openpyxl import Workbook, load_workbook
 
 from config.settings import MASTER_DIR
 from lr.exporters import snapshot_report
+from lr.exporters.snapshot_report import _SCAFFOLD_ROW
+from lr.reports.company_report import CompanyReport
 
 REAL_TEMPLATE = MASTER_DIR / "Company_Layout_Template.xlsx"
 REAL_SLIM_TEMPLATE = MASTER_DIR / "Company_Layout_Template.slim.xlsx"
+
+
+def merge_structure_problems(workbook) -> list[str]:
+    """
+    Structural check on an already-slimmed workbook that needs no
+    raw template to compare against - unlike
+    test_the_committed_slim_template_is_not_stale below, this can run
+    anywhere the committed slim file itself is checked out (every CI
+    run, every cloud session). For every valid company sheet: Grand
+    Total and the row directly after it (the disclaimer area) are
+    both merged, nothing is merged at any row below that, and nothing
+    is merged over the participant area (the scaffold row up to, but
+    not including, Grand Total). Returns one problem string per
+    violation, empty if clean.
+    """
+
+    problems = []
+
+    for worksheet in workbook.worksheets:
+
+        if not CompanyReport.is_valid_company_sheet(worksheet):
+            continue
+
+        grand_total_row = CompanyReport.find_grand_total_row(worksheet)
+
+        if grand_total_row is None:
+            problems.append(f"{worksheet.title}: no Grand Total row found")
+            continue
+
+        merge_rows = {r.min_row for r in worksheet.merged_cells.ranges}
+        disclaimer_row = grand_total_row + 1
+
+        if disclaimer_row not in merge_rows:
+            problems.append(
+                f"{worksheet.title}: no merge directly after Grand Total "
+                f"(row {disclaimer_row})"
+            )
+
+        stray_below = sorted(row for row in merge_rows if row > disclaimer_row)
+        if stray_below:
+            problems.append(
+                f"{worksheet.title}: merge(s) below the disclaimer at "
+                f"row(s) {stray_below}"
+            )
+
+        participant_area = set(range(_SCAFFOLD_ROW, grand_total_row))
+        overlapping = sorted(merge_rows & participant_area)
+        if overlapping:
+            problems.append(
+                f"{worksheet.title}: merge(s) overlap the participant "
+                f"area at row(s) {overlapping}"
+            )
+
+    return problems
+
+
+def test_the_committed_slim_template_has_no_stray_merges():
+    """
+    Regression test for the exact incident that prompted this whole
+    module - runs with NO raw template needed, so it can't silently
+    skip in CI or a cloud session the way
+    test_the_committed_slim_template_is_not_stale must. Confirmed
+    directly against the pre-rebuild committed file (git commit
+    0b44e18, before this branch): it failed there (e.g. Bosch had a
+    merge at row 230 in a sheet whose real height is 4) and passes
+    against the rebuilt one.
+    """
+
+    workbook = load_workbook(REAL_SLIM_TEMPLATE)
+    problems = merge_structure_problems(workbook)
+
+    assert problems == [], "\n".join(problems)
 
 
 def _tiny_template(path, marker="Full Name"):
