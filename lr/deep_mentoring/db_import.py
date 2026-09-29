@@ -34,6 +34,14 @@ Purpose:
     roster-link review row is only inserted if no unresolved one
     already exists for that exact (group, raw_email) pair.
 
+    Existing links are never recomputed by a stricter rule: a row
+    that roster_linker.py now sends to review ONLY because its
+    exact-email match fails the surname check
+    (SURNAME_MISMATCH_CODE), but that an earlier import already
+    linked in the same group under the same roster email, keeps
+    that link untouched and raises no review row
+    (existing_links_kept). The surname check applies to new links.
+
     A row that was unlinked on an earlier run and is now linked
     (Krishna added a roster_overrides.csv entry, most commonly)
     gets its open review row RESOLVED - resolved_at/resolved_by/
@@ -67,6 +75,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lr.core.option_sets import EXTERNAL_SYSTEM_DEEP_MENTORING
+from lr.deep_mentoring.roster_linker import SURNAME_MISMATCH_CODE
 from lr.db.models import (
     DeepMentoringReviewQueue,
     DeepMentoringRosterLink,
@@ -235,6 +244,9 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
     existing_member_pairs = _load_existing_member_pairs(db, group_ids)
     existing_roster_links = _load_existing_roster_links(db, group_ids)
     open_reviews_by_key = _load_open_reviews_by_key(db, group_ids)
+    linked_roster_emails = {
+        (row.group_id, row.roster_email) for row in existing_roster_links.values()
+    }
 
     members_created = 0
     members_existing = 0
@@ -243,6 +255,7 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
     review_rows_created = 0
     review_rows_existing = 0
     review_rows_resolved = 0
+    existing_links_kept = 0
     unlinked = 0
 
     # Linked links only, deferred to a second pass below - a
@@ -261,6 +274,13 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
         key = (group.id, raw_email)
 
         if link.method == "unlinked":
+
+            if (
+                link.review_code == SURNAME_MISMATCH_CODE
+                and (group.id, roster_row["email"]) in linked_roster_emails
+            ):
+                existing_links_kept += 1
+                continue
 
             unlinked += 1
 
@@ -338,6 +358,7 @@ def import_roster_links(db: Session, links: list, imported_by: str) -> dict:
         "review_rows_created": review_rows_created,
         "review_rows_existing": review_rows_existing,
         "review_rows_resolved": review_rows_resolved,
+        "existing_links_kept": existing_links_kept,
         "unlinked": unlinked,
         "rows_skipped": unlinked,
     }
