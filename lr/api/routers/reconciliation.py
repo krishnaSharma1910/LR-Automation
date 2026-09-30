@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import require_role
+from lr.api.auth import CurrentUser, require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.reconciliation import (
     ReconciliationMappingOut,
@@ -81,7 +81,10 @@ def list_pending(
     dependencies=[Depends(require_role("admin"))],
 )
 def reject_unmatched(
-    row_id: int, request: ReconciliationRejectRequest, db: Session = Depends(get_db)
+    row_id: int,
+    request: ReconciliationRejectRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
     """
     Confirms this attendee should NOT be linked to any
@@ -93,7 +96,7 @@ def reject_unmatched(
     try:
 
         return reconciliation_service.reject_unmatched(
-            db, row_id, request.reviewed_by, request.reason
+            db, row_id, user.email, request.reason
         )
 
     except UnmatchedAttendeeNotFoundError as exc:
@@ -109,7 +112,10 @@ def reject_unmatched(
     dependencies=[Depends(require_role("admin"))],
 )
 def reset_unmatched(
-    row_id: int, request: ReconciliationResetRequest, db: Session = Depends(get_db)
+    row_id: int,
+    request: ReconciliationResetRequest | None = None,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
     """
     Undoes an approve or reject, putting a row back to pending -
@@ -121,7 +127,7 @@ def reset_unmatched(
     try:
 
         return reconciliation_service.reset_unmatched(
-            db, row_id, request.reviewed_by
+            db, row_id, user.email
         )
 
     except UnmatchedAttendeeNotFoundError as exc:
@@ -137,7 +143,9 @@ def reset_unmatched(
     dependencies=[Depends(require_role("admin"))],
 )
 def approve_mapping(
-    request: ReconciliationApproveRequest, db: Session = Depends(get_db)
+    request: ReconciliationApproveRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
 
     try:
@@ -147,7 +155,7 @@ def approve_mapping(
             request.source_email,
             request.registered_participant_id,
             request.reason,
-            request.approved_by,
+            user.email,
         )
 
     except ParticipantNotFoundError as exc:

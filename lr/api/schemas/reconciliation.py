@@ -44,7 +44,9 @@ class ReconciliationApproveRequest(BaseModel):
     source_email: str
     registered_participant_id: int
     reason: str | None = None
-    approved_by: str
+    # No approved_by: it is always the signed-in user (F7 in
+    # REVIEW_2026-09.md). One an older client still sends is
+    # ignored.
 
 
 class UnmatchedAttendeeOut(BaseModel):
@@ -100,12 +102,14 @@ class UnmatchedAttendeeOut(BaseModel):
 
 
 class ReconciliationRejectRequest(BaseModel):
-    reviewed_by: str
+    # reviewed_by is the signed-in user, never taken from the body.
     reason: str | None = None
 
 
 class ReconciliationResetRequest(BaseModel):
-    reviewed_by: str
+    """No fields: reviewed_by is the signed-in user. Kept as a
+    (possibly empty) body so existing clients sending {} or an
+    old reviewed_by still work."""
 
 
 class UnmatchedAttendeeActionOut(BaseModel):

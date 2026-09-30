@@ -1603,11 +1603,6 @@ export interface components {
             is_spoc: boolean;
             /** Program Phase */
             program_phase?: string | null;
-            /**
-             * Changed By
-             * @default api
-             */
-            changed_by: string;
         };
         /** ParticipantOut */
         ParticipantOut: {
@@ -1644,6 +1639,10 @@ export interface components {
          *     At least one must be set (enforced in the route), otherwise
          *     a no-op request would still generate a confusing "nothing to
          *     update" response.
+         *
+         *     No changed_by here or on the create request: the audit log's
+         *     "who" is always the signed-in user (F7 in REVIEW_2026-09.md).
+         *     A changed_by an older client still sends is ignored.
          */
         ParticipantUpdateRequest: {
             /** Name */
@@ -1656,11 +1655,6 @@ export interface components {
             is_spoc?: boolean | null;
             /** Program Phase */
             program_phase?: string | null;
-            /**
-             * Changed By
-             * @default api
-             */
-            changed_by: string;
         };
         /**
          * RecipientOut
@@ -1696,8 +1690,6 @@ export interface components {
             registered_participant_id: number;
             /** Reason */
             reason?: string | null;
-            /** Approved By */
-            approved_by: string;
         };
         /** ReconciliationMappingOut */
         ReconciliationMappingOut: {
@@ -1734,16 +1726,16 @@ export interface components {
         };
         /** ReconciliationRejectRequest */
         ReconciliationRejectRequest: {
-            /** Reviewed By */
-            reviewed_by: string;
             /** Reason */
             reason?: string | null;
         };
-        /** ReconciliationResetRequest */
-        ReconciliationResetRequest: {
-            /** Reviewed By */
-            reviewed_by: string;
-        };
+        /**
+         * ReconciliationResetRequest
+         * @description No fields: reviewed_by is the signed-in user. Kept as a
+         *     (possibly empty) body so existing clients sending {} or an
+         *     old reviewed_by still work.
+         */
+        ReconciliationResetRequest: Record<string, never>;
         /** RegenerateResultOut */
         RegenerateResultOut: {
             /** Snapshot Participants */
@@ -2412,7 +2404,6 @@ export interface operations {
     deactivate_participant_participants__participant_id__deactivate_post: {
         parameters: {
             query?: {
-                changed_by?: string;
                 reason?: string | null;
             };
             header?: never;
@@ -2446,7 +2437,6 @@ export interface operations {
     reactivate_participant_participants__participant_id__reactivate_post: {
         parameters: {
             query?: {
-                changed_by?: string;
                 reason?: string | null;
             };
             header?: never;
@@ -3015,9 +3005,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["ReconciliationResetRequest"];
+                "application/json": components["schemas"]["ReconciliationResetRequest"] | null;
             };
         };
         responses: {

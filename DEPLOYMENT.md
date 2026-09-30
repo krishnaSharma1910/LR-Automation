@@ -202,6 +202,16 @@ are actually close to real, not before.
   or "Manual Deploy" in their dashboard) for it to actually take effect.
 - Auto-deploy on push to `main` IS enabled, so a normal `git push`
   redeploys the backend automatically.
+- **Login rate limit behind Render's proxy** (`lr/api/rate_limit.py`, F6
+  in the 2026-09 review): `LOGIN_RATE_LIMIT_TRUSTED_PROXIES` lists the
+  proxy addresses (IPs or CIDRs) whose `X-Forwarded-For` is trusted.
+  Unset, every login behind Render's proxy shares one bucket (five failed
+  logins by anyone lock everyone out for five minutes), and the log says
+  so once per process, naming the proxy's address:
+  `Login rate limit: request arrived via a proxy at <address> ...`. Set
+  it to the range that address belongs to, then trigger a deploy. Don't
+  set uvicorn's `FORWARDED_ALLOW_IPS` to `*` - that trusts the header
+  from anyone, and lets a client choose its own address.
 
 **Frontend (Vercel)**, project id `prj_AGglWG3J2jlrUMiLv6IPvv2UYE8s`:
 - Root Directory is `frontend-next`, framework `vite`,

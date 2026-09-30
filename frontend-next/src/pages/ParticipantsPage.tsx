@@ -3,7 +3,6 @@ import { MoreVertical, Pencil, Plus, Search, UserCheck, UserX, Users, X } from '
 
 import { query } from '@/api/client'
 import type { Page, Participant } from '@/api/types'
-import { useAuth } from '@/auth/auth-context'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { FilterSelect } from '@/components/FilterSelect'
 import { PageHeader } from '@/components/PageHeader'
@@ -55,7 +54,6 @@ function stopRowClick(event: MouseEvent) {
 }
 
 export default function ParticipantsPage() {
-  const { email } = useAuth()
   const { companies, options: companyOptions } = useCompanyOptions()
 
   const [search, setSearch] = useState('')
@@ -108,7 +106,7 @@ export default function ParticipantsPage() {
 
   const { data, error, loading, fetching, refetch } = useApi<Page<Participant>>(path)
 
-  const { busy, reactivate, deactivate } = useParticipantActivation(email, () => {
+  const { busy, reactivate, deactivate } = useParticipantActivation(() => {
     setSelectedIds(new Set())
     refetch()
   })

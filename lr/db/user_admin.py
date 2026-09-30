@@ -42,6 +42,44 @@ from lr.api.security import hash_password, verify_password
 ALLOWED_EMAIL_DOMAIN = "nasscomfoundation.org"
 MIN_PASSWORD_LENGTH = 8
 
+# bcrypt only reads the first 72 bytes, and bcrypt 5 refuses
+# anything longer with a ValueError - which surfaced as a 500 on
+# POST /users (F18 in REVIEW_2026-09.md). Counted in UTF-8 bytes,
+# not characters: a password of 30 non-ASCII characters can
+# already be over it.
+MAX_PASSWORD_BYTES = 72
+
+_dummy_password_hash: str | None = None
+
+
+def _password_error(password: str) -> str | None:
+
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return (
+            f"Password must be at most {MAX_PASSWORD_BYTES} bytes "
+            f"({MAX_PASSWORD_BYTES} plain letters/digits; fewer if it "
+            "uses accented or non-Latin characters)"
+        )
+
+    return None
+
+
+def _dummy_hash() -> str:
+    """A real bcrypt hash of a random throwaway password, made
+    once per process, for authenticate() to check against when
+    there's no account - so an unknown email costs the same
+    bcrypt time as a known one."""
+
+    global _dummy_password_hash
+
+    if _dummy_password_hash is None:
+        _dummy_password_hash = hash_password(secrets.token_urlsafe(32))
+
+    return _dummy_password_hash
+
 
 def create_user(session, email: str, password: str, role: str = "admin"):
     """
@@ -57,8 +95,10 @@ def create_user(session, email: str, password: str, role: str = "admin"):
     if not email.endswith(f"@{ALLOWED_EMAIL_DOMAIN}"):
         return None, f"Email must be a @{ALLOWED_EMAIL_DOMAIN} address"
 
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return None, f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+    password_error = _password_error(password)
+
+    if password_error:
+        return None, password_error
 
     if role not in ROLES:
         return None, f"Role must be one of: {sorted(ROLES)}"
@@ -117,8 +157,10 @@ def set_password(session, email: str, new_password: str):
 
     email = email.strip().lower()
 
-    if len(new_password) < MIN_PASSWORD_LENGTH:
-        return None, f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+    password_error = _password_error(new_password)
+
+    if password_error:
+        return None, password_error
 
     user = session.execute(
         select(User).where(User.email == email)
@@ -140,6 +182,12 @@ def authenticate(session, email: str, password: str) -> User | None:
     email, inactive account, wrong password) - deliberately not
     distinguishing which, so a login failure never reveals
     whether an email is registered.
+
+    Every path runs exactly one bcrypt check (F18 in
+    REVIEW_2026-09.md): against a dummy hash when there's no
+    account, and against the real hash even for an inactive one.
+    Returning early for an unknown email skipped bcrypt's ~200 ms
+    and let response time reveal which emails have accounts.
     """
 
     email = email.strip().lower()
@@ -148,10 +196,13 @@ def authenticate(session, email: str, password: str) -> User | None:
         select(User).where(User.email == email)
     ).scalar_one_or_none()
 
-    if user is None or not user.is_active:
+    if user is None:
+        verify_password(password, _dummy_hash())
         return None
 
-    if not verify_password(password, user.password_hash):
+    password_ok = verify_password(password, user.password_hash)
+
+    if not user.is_active or not password_ok:
         return None
 
     return user

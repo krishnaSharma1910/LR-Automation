@@ -4,7 +4,6 @@ import { toast } from 'sonner'
 import { api } from '@/api/client'
 import { participantsChanged } from '@/api/invalidate'
 import type { Company, Participant } from '@/api/types'
-import { useAuth } from '@/auth/auth-context'
 import { FilterSelect } from '@/components/FilterSelect'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -30,8 +29,6 @@ export function CreateParticipantDialog({
   companies: Company[]
   onCreated: () => void
 }) {
-  const { email: currentUser } = useAuth()
-
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -66,7 +63,6 @@ export function CreateParticipantDialog({
           email: email.trim(),
           company_id: Number(companyId),
           is_spoc: isSpoc,
-          changed_by: currentUser ?? 'api',
         },
       })
 
