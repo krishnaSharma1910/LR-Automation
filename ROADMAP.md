@@ -218,6 +218,13 @@ Mentoring's roster-linking step had to work around.
    "Aishwarya Pandurang Patil"), so such exact-email matches go to
    review. Fix if the review queue gets noisy: also compare names with
    spaces removed.
+7. `frontend-next/src/api/schema.d.ts` had drifted from the actual API
+   before PR #7 (auth-batch) regenerated it as part of that change -
+   nothing catches this automatically. Regenerating it
+   (`npm run types`, per `frontend-next/README.md`) needs to become a
+   routine step whenever a router/schema in `lr/api` changes, not
+   something that only happens to get done as a side effect of an
+   unrelated PR touching the same area.
 
 ## Suggested sequencing
 
