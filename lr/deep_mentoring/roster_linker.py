@@ -27,10 +27,15 @@ Purpose:
     1. exact_email - the roster email matches exactly one active
        participant's email, AND the roster name and that
        participant's name aren't too dissimilar
-       (name_similarity >= 50). Below that, an exact email match
-       still isn't trusted blindly - someone typing a colleague's
-       address by mistake must not silently link to that
-       colleague - it goes to review instead.
+       (name_similarity >= 50), AND the names corroborate on more
+       than the first name (surname_corroborates(), below). Short
+       of either, an exact email match still isn't trusted
+       blindly - someone typing a colleague's address by mistake
+       must not silently link to that colleague - it goes to
+       review instead. The surname check exists because a shared
+       first name alone carries name_similarity well past 50
+       ("A Shrotriya" vs "A Chaturvedi" scored 64.9 and
+       auto-linked).
     2. name_plus_username - no exact email match, but exactly one
        active participant has an exact name-token match, AND the
        roster and participant email usernames are similar enough
@@ -64,6 +69,8 @@ Author:
 =========================================================
 """
 
+import difflib
+import re
 from dataclasses import dataclass, field
 
 from lr.deep_mentoring.roster import normalize_email, normalized_token_set
@@ -72,6 +79,107 @@ from lr.reconciliation.name_reconciliation import name_similarity, username_simi
 EMAIL_NAME_MISMATCH_FLOOR = 50
 USERNAME_CORROBORATION_FLOOR = 60
 MAX_LINK_CANDIDATES = 3
+
+# Two name tokens count as the same word at this character
+# similarity or above (difflib ratio, 0-100) - "Chaturvedi" vs
+# "Chathurvedi" is 95, two unrelated surnames are far below.
+NAME_TOKEN_MATCH_FLOOR = 80
+
+SURNAME_MISMATCH_REASON = "email matches, surname differs"
+SURNAME_MISMATCH_CODE = "email_surname_mismatch"
+
+
+def _name_tokens(name) -> list:
+    """Lower-cased words in order, apostrophes dropped
+    ("D'Souza" -> "dsouza") and any other punctuation treated
+    as a separator ("A.K. Rao" -> "a", "k", "rao")."""
+
+    text = re.sub(r"['\u2019]", "", str(name or "").lower())
+
+    return re.findall(r"[^\W\d_]+", text)
+
+
+def _token_pair_score(a: str, b: str) -> tuple:
+    """(score, is_initial) for two name tokens, or (0, False)
+    when they don't match. A one-letter token matches any token
+    starting with that letter, as an initial."""
+
+    if a == b:
+        return 100.0, len(a) == 1
+
+    if len(a) == 1 or len(b) == 1:
+        return (50.0, True) if a[0] == b[0] else (0.0, False)
+
+    ratio = difflib.SequenceMatcher(None, a, b).ratio() * 100
+
+    return (ratio, False) if ratio >= NAME_TOKEN_MATCH_FLOOR else (0.0, False)
+
+
+def _matched_token_pairs(tokens_a: list, tokens_b: list) -> list:
+    """One-to-one token alignment, best-scoring pairs first -
+    order-insensitive, so "Chaturvedi Anuradha" aligns with
+    "Anuradha Chaturvedi" word for word. Returns
+    [(index_a, index_b, is_initial), ...]."""
+
+    scored = []
+
+    for i, a in enumerate(tokens_a):
+        for j, b in enumerate(tokens_b):
+            score, is_initial = _token_pair_score(a, b)
+            if score:
+                scored.append((score, i, j, is_initial))
+
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+
+    used_a, used_b, pairs = set(), set(), []
+
+    for _, i, j, is_initial in scored:
+        if i in used_a or j in used_b:
+            continue
+        used_a.add(i)
+        used_b.add(j)
+        pairs.append((i, j, is_initial))
+
+    return pairs
+
+
+def surname_corroborates(roster_name, participant_name) -> bool:
+    """
+    Whether two names agree on more than a first name.
+
+    Both names are split into words and aligned one-to-one in any
+    order, each word matching at most one word on the other side:
+    exactly, fuzzily (NAME_TOKEN_MATCH_FLOOR - spelling variants),
+    or as an initial ("C" for "Chaturvedi").
+
+    - Both names have two or more words: at least two words must
+      align, and at least one of them must be a whole word, not
+      an initial. With two aligned words, at least one is a
+      non-first word on one side - a surname, a middle name, or
+      a reversed name - so a shared first name alone never
+      passes, and neither do two bare initials.
+    - Either name is a single word: there is no surname on that
+      side to disagree with. The single word must align with a
+      word on the other side as a whole word (not an initial);
+      that is enough. Sending every one-word name to review would
+      flood it - Participant_Master often holds only a first
+      name - while the exact email match plus a matching word is
+      the same evidence the old rule accepted.
+    """
+
+    tokens_a = _name_tokens(roster_name)
+    tokens_b = _name_tokens(participant_name)
+
+    if not tokens_a or not tokens_b:
+        return False
+
+    pairs = _matched_token_pairs(tokens_a, tokens_b)
+    whole_word_pairs = [pair for pair in pairs if not pair[2]]
+
+    if len(tokens_a) == 1 or len(tokens_b) == 1:
+        return bool(whole_word_pairs)
+
+    return len(pairs) >= 2 and bool(whole_word_pairs)
 
 
 @dataclass
@@ -91,6 +199,12 @@ class RosterLink:
     # moment Krishna confirms it. None for a routine override or a
     # clean automatic link.
     note: str | None = None
+    # Why a row went to review, when the reason needs handling
+    # elsewhere: SURNAME_MISMATCH_CODE on an exact-email match whose
+    # names don't agree on a surname - db_import.py leaves such a
+    # row's EXISTING link alone rather than raising a review row
+    # (the surname check applies to new links only).
+    review_code: str | None = None
 
 
 def _company_loosely_matches(organization: str, company_name: str) -> bool:
@@ -151,21 +265,40 @@ def link_roster_row(roster_row: dict, active_participants: list) -> RosterLink:
 
         score = name_similarity(roster_row["name"], exact_email_match["name"])
 
-        if score >= EMAIL_NAME_MISMATCH_FLOOR:
+        if score >= EMAIL_NAME_MISMATCH_FLOOR and surname_corroborates(
+            roster_row["name"], exact_email_match["name"]
+        ):
 
             return RosterLink(
                 roster_row, exact_email_match, "exact_email", round(score, 1)
             )
 
-        return RosterLink(
-            roster_row, None, "unlinked", round(score, 1), review=True,
-            review_reason=(
+        review_code = None
+
+        if score >= EMAIL_NAME_MISMATCH_FLOOR:
+
+            review_code = SURNAME_MISMATCH_CODE
+            review_reason = (
+                f"{SURNAME_MISMATCH_REASON[0].upper()}{SURNAME_MISMATCH_REASON[1:]}: "
+                f"roster name '{roster_row['name']}' vs participant "
+                f"'{exact_email_match['name']}' ({exact_email_match['email']}) "
+                f"don't agree on a surname (name score {round(score, 1)}) "
+                "- confirm before linking."
+            )
+
+        else:
+
+            review_reason = (
                 f"Roster email matches participant "
                 f"'{exact_email_match['name']}' "
                 f"({exact_email_match['email']}), but the names look "
                 f"unrelated (score {round(score, 1)}) - confirm before "
                 "linking."
-            ),
+            )
+
+        return RosterLink(
+            roster_row, None, "unlinked", round(score, 1), review=True,
+            review_reason=review_reason, review_code=review_code,
             candidates=[{
                 "candidate_name": exact_email_match["name"],
                 "candidate_email": exact_email_match["email"],

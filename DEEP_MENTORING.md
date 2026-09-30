@@ -48,10 +48,18 @@ name) rather than the roster email alone.
 Three ways a row links automatically, from strongest to weakest signal:
 
 1. **Exact email match** — the roster email is exactly one active
-   participant's email, and the two names aren't wildly different
-   (below a similarity floor, it goes to Review instead — someone typing
-   a colleague's address by mistake must not silently link to that
-   colleague).
+   participant's email, the two names aren't wildly different (below a
+   similarity floor, it goes to Review instead — someone typing a
+   colleague's address by mistake must not silently link to that
+   colleague), **and** the names agree on more than a first name: at
+   least two words must line up, in any order, with spelling variants
+   and initials allowed ("Chaturvedi Anuradha", "Anuradha Chathurvedi"
+   and "Anuradha C" all match "Anuradha Chaturvedi"). A shared first name
+   with a different surname goes to Review as "Email matches, surname
+   differs". If either name is a single word, that word matching a whole
+   word on the other side is enough. This check applies to new links
+   only: a Phase 2 re-import never unlinks a row an earlier import
+   already linked (section 12).
 2. **Name + email-username corroboration** — no exact email match, but
    exactly one active participant has the exact same name, and the email
    usernames (the part before @) are close enough to be plausibly the
@@ -212,7 +220,7 @@ history). Sheets:
 | Kind | "Roster Link" (answer via `roster_overrides.csv`) or "Zoom Attendee" (answer via `resolutions.csv`). |
 | Session / Minutes | Blank for a Roster Link row — linking isn't session-specific. |
 | Candidate 1/2/3 + score | The pipeline's best guesses, ranked, scored 0-100. Scores are shown even when low (there's no cutoff) — a low score just means "weak guess, look closely." |
-| Reason | Why this row needed a human - e.g. "email matches a participant but the names look unrelated" for a Roster Link row. |
+| Reason | Why this row needed a human - e.g. "email matches a participant but the names look unrelated", or "Email matches, surname differs", for a Roster Link row. |
 
 **What to do:**
 - **Roster Link rows**: decide whether Candidate 1 (or another
@@ -268,7 +276,9 @@ inputs every time.
   alone isn't enough if the two names look unrelated. Check the Roster
   Links sheet's score; if it really is the same person (a maiden name, a
   nickname), confirm via `roster_overrides.csv` rather than treating it
-  as a false alarm.
+  as a false alarm. "Email matches, surname differs" is the same kind of
+  check (a shared first name alone doesn't count): confirm it the same
+  way if it really is one person, such as after a surname change.
 - **The whole run fails with a read-only/permission error** — good,
   that's the safety net working. It means something in the pipeline
   tried to write to production; stop and report it rather than working

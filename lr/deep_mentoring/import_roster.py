@@ -136,7 +136,9 @@ def main(argv=None) -> int:
         f"{summary['roster_links_updated']} updated.\n"
         f"Review rows: {summary['review_rows_created']} created, "
         f"{summary['review_rows_existing']} already open, "
-        f"{summary['review_rows_resolved']} resolved this run."
+        f"{summary['review_rows_resolved']} resolved this run.\n"
+        f"Existing links kept (would now fail the surname check, "
+        f"never recomputed): {summary['existing_links_kept']}."
     )
 
     return 0

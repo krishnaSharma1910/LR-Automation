@@ -39,7 +39,7 @@ from lr.db.models import (
 )
 from lr.db.session import get_session
 from lr.deep_mentoring.db_import import import_roster_links
-from lr.deep_mentoring.roster_linker import RosterLink
+from lr.deep_mentoring.roster_linker import RosterLink, link_roster_row
 
 EMAIL_PREFIX = "pytest.dmimport."
 COMPANY_NAME = "Pytest Deep Mentoring Import Company"
@@ -454,3 +454,101 @@ def test_blank_imported_by_is_refused(world):
             import_roster_links(db, links, "   ")
     finally:
         db.close()
+
+
+# =========================================================
+# surname check (roster_linker.surname_corroborates) applies to
+# new links only - an existing link is never recomputed
+# =========================================================
+
+def _surname_mismatch_link(world, group_code):
+    """The real linker's verdict on a roster row whose exact email
+    belongs to someone sharing only the first name."""
+
+    roster_row = {
+        "name": "Anvikara Zelthorne", "email": world["alice_email"],
+        "group": group_code, "technology": "AI", "organization": "",
+    }
+
+    link = link_roster_row(roster_row, [
+        _participant_dict(world["alice"], "Anvikara Pellowarth", world["alice_email"]),
+    ])
+
+    assert link.method == "unlinked"
+    assert getattr(link, "review_code", None) == "email_surname_mismatch"
+
+    return link
+
+
+def _review_rows(db, group_code):
+    group = db.execute(select(Group).where(Group.external_ref == group_code)).scalar_one()
+    return group, db.execute(
+        select(DeepMentoringReviewQueue).where(DeepMentoringReviewQueue.group_id == group.id)
+    ).scalars().all()
+
+
+def test_a_new_surname_mismatch_goes_to_the_review_queue(world):
+
+    group_code = f"{GROUP_REF_PREFIX}SURNAME-NEW"
+
+    db = get_session()
+    summary = import_roster_links(db, [_surname_mismatch_link(world, group_code)], IMPORTED_BY)
+    db.close()
+
+    assert summary["unlinked"] == 1
+    assert summary["review_rows_created"] == 1
+    assert summary["members_created"] == 0
+    assert summary["existing_links_kept"] == 0
+
+    db = get_session()
+    _, reviews = _review_rows(db, group_code)
+    db.close()
+
+    assert len(reviews) == 1
+    assert reviews[0].kind == "roster_link"
+    assert "email matches, surname differs" in reviews[0].reason.lower()
+
+
+def test_an_existing_link_is_kept_when_the_surname_check_would_now_reject_it(world):
+    """Linked by an earlier import under the old rule. Re-importing
+    the same roster must not unlink it, touch its roster link, or
+    raise a review row for it."""
+
+    group_code = f"{GROUP_REF_PREFIX}SURNAME-OLD"
+
+    db = get_session()
+    import_roster_links(
+        db, [_linked(world["alice"], "Anvikara Zelthorne", world["alice_email"], group_code, score=70.3)],
+        "earlier-import",
+    )
+    db.close()
+
+    db = get_session()
+    group = db.execute(select(Group).where(Group.external_ref == group_code)).scalar_one()
+    before = db.execute(
+        select(DeepMentoringRosterLink).where(DeepMentoringRosterLink.group_id == group.id)
+    ).scalar_one()
+    before = (before.participant_id, before.roster_email, before.roster_name,
+              before.link_method, before.link_score, before.imported_by, before.imported_at)
+    db.close()
+
+    db = get_session()
+    summary = import_roster_links(db, [_surname_mismatch_link(world, group_code)], IMPORTED_BY)
+    db.close()
+
+    assert summary["existing_links_kept"] == 1
+    assert summary["unlinked"] == 0
+    assert summary["review_rows_created"] == 0
+
+    db = get_session()
+    group, reviews = _review_rows(db, group_code)
+    after = db.execute(
+        select(DeepMentoringRosterLink).where(DeepMentoringRosterLink.group_id == group.id)
+    ).scalar_one()
+    members = db.execute(select(GroupMember).where(GroupMember.group_id == group.id)).scalars().all()
+    db.close()
+
+    assert reviews == []
+    assert [m.participant_id for m in members] == [world["alice"]]
+    assert (after.participant_id, after.roster_email, after.roster_name,
+            after.link_method, after.link_score, after.imported_by, after.imported_at) == before
