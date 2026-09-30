@@ -213,6 +213,11 @@ Mentoring's roster-linking step had to work around.
    September 2026 (cycle 237) hit exactly this: frozen, filename
    recorded, the actual file only ever existed on the machine that
    generated it.
+6. Deep Mentoring surname check treats merged/split names as different
+   words ("Theruvathveedu" vs "Theruvath Veedu", "AishwaryaPatil" vs
+   "Aishwarya Pandurang Patil"), so such exact-email matches go to
+   review. Fix if the review queue gets noisy: also compare names with
+   spaces removed.
 
 ## Suggested sequencing
 

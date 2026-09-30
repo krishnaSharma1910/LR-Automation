@@ -319,6 +319,18 @@ duplicated, and a roster row that was unlinked and is now linked has
 its open review row resolved with provenance rather than left open or
 deleted.
 
+**An existing roster link that would now fail the surname check is
+kept, silently.** If a stricter rule lands after a link was already
+made (as happened 2026-09-30 — see section 2, rule 1), a re-import
+does not unlink it and raises no review row for it either
+(`existing_links_kept` in the run summary counts these but doesn't
+name them). That's deliberate — the check applies to new links, not
+retroactively — but it also means a link you already know is wrong
+(such as the Anuradha Shrotriya / Anuradha Chaturvedi case) is never
+surfaced again on its own. Correcting one is a manual step: fix it via
+`roster_overrides.csv` and re-import, or update/delete the
+`deep_mentoring_roster_links` row directly.
+
 **The attendance-upload endpoint reads only the database — never a
 file.** `POST /deep-mentoring/groups/{group_id}/sessions/{sequence_number}/attendance`
 (admin-only) matches an uploaded Zoom export against
