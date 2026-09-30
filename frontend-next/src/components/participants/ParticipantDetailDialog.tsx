@@ -8,7 +8,6 @@ import type {
   Participant,
   ParticipantAuditLog,
 } from '@/api/types'
-import { useAuth } from '@/auth/auth-context'
 import { MinutesCell } from '@/components/MinutesCell'
 import { ActiveBadge, AttendanceStatusBadge } from '@/components/StatusBadge'
 import { DeactivateDialog } from '@/components/participants/DeactivateDialog'
@@ -65,7 +64,6 @@ export function ParticipantDetailDialog({
   /** Called after a change the list needs to reflect. */
   onChanged: () => void
 }) {
-  const { email } = useAuth()
   const [confirmingDeactivate, setConfirmingDeactivate] = useState(false)
   const [editing, setEditing] = useState(false)
 
@@ -78,7 +76,7 @@ export function ParticipantDetailDialog({
     id ? `/participants/${id}/audit-log?page=1&page_size=10` : null,
   )
 
-  const { busy, reactivate, deactivate } = useParticipantActivation(email, () => {
+  const { busy, reactivate, deactivate } = useParticipantActivation(() => {
     onChanged()
     onClose()
   })

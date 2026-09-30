@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
-from lr.api.auth import require_role
+from lr.api.auth import CurrentUser, require_role
 from lr.api.schemas.common import Page
 from lr.api.schemas.participant import (
     ParticipantOut,
@@ -100,7 +100,9 @@ def get_participant_attendance(
     dependencies=[Depends(require_role("admin"))],
 )
 def create_participant(
-    request: ParticipantCreateRequest, db: Session = Depends(get_db)
+    request: ParticipantCreateRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
 
     try:
@@ -112,7 +114,7 @@ def create_participant(
             company_id=request.company_id,
             is_spoc=request.is_spoc,
             program_phase=request.program_phase,
-            changed_by=request.changed_by,
+            changed_by=user.email,
         )
 
     except ParticipantWriteError as exc:
@@ -128,11 +130,10 @@ def update_participant(
     participant_id: int,
     request: ParticipantUpdateRequest,
     db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
 
-    changes = request.model_dump(
-        exclude={"changed_by"}, exclude_none=True
-    )
+    changes = request.model_dump(exclude_none=True)
 
     if not changes:
         raise HTTPException(
@@ -142,7 +143,7 @@ def update_participant(
     try:
 
         updated = participant_service.update_participant(
-            db, participant_id, changes, request.changed_by
+            db, participant_id, changes, user.email
         )
 
     except ParticipantWriteError as exc:
@@ -161,13 +162,13 @@ def update_participant(
 )
 def deactivate_participant(
     participant_id: int,
-    changed_by: str = "api",
     reason: str | None = None,
     db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
 
     updated = participant_service.set_active(
-        db, participant_id, is_active=False, changed_by=changed_by, reason=reason
+        db, participant_id, is_active=False, changed_by=user.email, reason=reason
     )
 
     if updated is None:
@@ -183,13 +184,13 @@ def deactivate_participant(
 )
 def reactivate_participant(
     participant_id: int,
-    changed_by: str = "api",
     reason: str | None = None,
     db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
 ):
 
     updated = participant_service.set_active(
-        db, participant_id, is_active=True, changed_by=changed_by, reason=reason
+        db, participant_id, is_active=True, changed_by=user.email, reason=reason
     )
 
     if updated is None:

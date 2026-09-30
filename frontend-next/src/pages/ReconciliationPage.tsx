@@ -12,7 +12,6 @@ import type {
   UnmatchedAttendee,
   UnmatchedAttendeeAction,
 } from '@/api/types'
-import { useAuth } from '@/auth/auth-context'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { FilterSelect } from '@/components/FilterSelect'
 import { PageHeader } from '@/components/PageHeader'
@@ -73,8 +72,6 @@ const MATCH_HEADER: Record<string, string> = {
 }
 
 export default function ReconciliationPage() {
-  const { email } = useAuth()
-
   // Filters live in the URL so the queue is linkable - the
   // dashboard's "View all" points straight at the pending
   // Needs-Review queue, and the back button behaves.
@@ -141,7 +138,6 @@ export default function ReconciliationPage() {
           body: {
             source_email: row.raw_email,
             registered_participant_id: participantId,
-            approved_by: email ?? 'api',
           },
         },
       )
@@ -177,7 +173,7 @@ export default function ReconciliationPage() {
     try {
       await api<UnmatchedAttendeeAction>(
         `/reconciliation/pending/${row.id}/reject`,
-        { method: 'POST', body: { reviewed_by: email ?? 'api', reason } },
+        { method: 'POST', body: { reason } },
       )
       toast.success('Marked as not a match')
       setRejecting(null)
@@ -196,7 +192,7 @@ export default function ReconciliationPage() {
     try {
       const result = await api<UnmatchedAttendeeAction>(
         `/reconciliation/pending/${row.id}/reset`,
-        { method: 'POST', body: { reviewed_by: email ?? 'api' } },
+        { method: 'POST' },
       )
 
       // Resetting an approved row leaves its side effects in

@@ -18,17 +18,11 @@ import { settleAll } from '@/lib/settle'
  * other nine, and the outcome is reported honestly rather than
  * collapsed into a single success/failure.
  *
- * `changed_by` is always the signed-in user, because it lands
- * in that participant's audit log - it has to name whoever
- * actually clicked, not a generic "api".
+ * The audit log's "who" is the signed-in user, which the API
+ * takes from the token - it is never sent from here.
  */
-export function useParticipantActivation(
-  currentUserEmail: string | null,
-  onSettled: () => void,
-) {
+export function useParticipantActivation(onSettled: () => void) {
   const [busy, setBusy] = useState(false)
-
-  const changedBy = currentUserEmail ?? 'api'
 
   const reactivate = useCallback(
     async (participants: Participant[]) => {
@@ -39,7 +33,7 @@ export function useParticipantActivation(
         participants,
         (p) => p.name,
         (p) =>
-          api(`/participants/${p.id}/reactivate${query({ changed_by: changedBy })}`, {
+          api(`/participants/${p.id}/reactivate`, {
             method: 'POST',
           }),
       )
@@ -49,7 +43,7 @@ export function useParticipantActivation(
       onSettled()
       reportOutcome('reactivated', participants, succeeded, failed)
     },
-    [changedBy, onSettled],
+    [onSettled],
   )
 
   const deactivate = useCallback(
@@ -62,7 +56,7 @@ export function useParticipantActivation(
         (p) => p.name,
         (p) =>
           api(
-            `/participants/${p.id}/deactivate${query({ changed_by: changedBy, reason })}`,
+            `/participants/${p.id}/deactivate${query({ reason })}`,
             { method: 'POST' },
           ),
       )
@@ -72,7 +66,7 @@ export function useParticipantActivation(
       onSettled()
       reportOutcome('deactivated', participants, succeeded, failed)
     },
-    [changedBy, onSettled],
+    [onSettled],
   )
 
   return { busy, reactivate, deactivate }

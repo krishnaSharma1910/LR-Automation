@@ -4,7 +4,6 @@ import { toast } from 'sonner'
 import { api } from '@/api/client'
 import { participantsChanged } from '@/api/invalidate'
 import type { Company, Participant } from '@/api/types'
-import { useAuth } from '@/auth/auth-context'
 import { FilterSelect } from '@/components/FilterSelect'
 import { Button } from '@/components/ui/button'
 import {
@@ -41,8 +40,6 @@ export function EditParticipantDialog({
   /** Called after a successful save the list/detail view needs to reflect. */
   onSaved: () => void
 }) {
-  const { email: currentUser } = useAuth()
-
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [companyId, setCompanyId] = useState<string | null>(null)
@@ -75,7 +72,6 @@ export function EditParticipantDialog({
           name: name.trim(),
           email: email.trim(),
           company_id: Number(companyId),
-          changed_by: currentUser ?? 'api',
         },
       })
 
