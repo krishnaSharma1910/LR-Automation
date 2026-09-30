@@ -584,7 +584,10 @@ def test_approve_mapping_resolves_pending_row_and_writes_attendance(
         row for row in approved if row["raw_email"] == fixture["zoom_email"]
     )
     assert approved_row["resolved_participant_id"] == fixture["participant_id"]
-    assert approved_row["approved_by"] == "pytest"
+    # PR #7 (F7): approved_by is always the signed-in user, never the
+    # client-supplied "pytest" this request body still sends (and which
+    # the route now silently ignores) - see schemas/reconciliation.py.
+    assert approved_row["approved_by"] == TEST_USER_EMAIL
     assert approved_row["resolved_at"] is not None
 
 
