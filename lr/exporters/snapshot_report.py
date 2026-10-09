@@ -733,8 +733,30 @@ def regenerate_cycle(
 
         touched_worksheets.add(sheet_name)
 
-    for sheet_name in touched_worksheets:
-        CompanyReport.calculate_totals(workbook[sheet_name])
+    # Drop every technology column this cycle has no AttendanceRecord
+    # for at all - across every company, not just this sheet - so a
+    # regenerated report never shows a technology that didn't run
+    # that cycle (see ARCHITECTURE_CONTRACT.md's 2026-10 entry).
+    # Applied to every valid sheet, touched or not: a company with
+    # zero attendance this cycle still has the full template's
+    # columns otherwise, and should lose the same ones everyone
+    # else does. calculate_totals() must run AFTER this, on every
+    # sheet it touched, not just the ones in touched_worksheets -
+    # removing columns shifts the remaining ones even on a sheet
+    # with no attendance of its own this cycle.
+    technologies_this_cycle = {technology.name for _, technology in records}
+
+    for sheet_name in workbook.sheetnames:
+
+        worksheet = workbook[sheet_name]
+
+        if not CompanyReport.is_valid_company_sheet(worksheet):
+            continue
+
+        CompanyReport.remove_technology_columns(
+            worksheet, keep=technologies_this_cycle
+        )
+        CompanyReport.calculate_totals(worksheet)
 
     try:
         workbook.save(output_path)

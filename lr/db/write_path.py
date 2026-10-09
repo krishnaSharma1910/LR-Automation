@@ -194,10 +194,12 @@ def set_reporting_cycle_output_filename(
 def build_technology_lookup(session) -> dict:
     """
     Returns {normalized_name_or_alias: Technology}, same shape
-    as backfill.py's seed_technologies() lookup, so a run's
-    detected technology name (e.g. "Role Model" or "PLS")
-    resolves to the right row regardless of which of the two
-    this cycle's session was actually called.
+    as roster_sync.py's sync_technologies() lookup, so a run's
+    detected technology name resolves to its own row. PLS and
+    Role Model resolve independently since 2026-10 (see the note
+    on Technology.name in lr/db/models.py) - this function needs
+    no change for that; it only ever reflects whatever rows and
+    aliases currently exist.
     """
 
     lookup = {}

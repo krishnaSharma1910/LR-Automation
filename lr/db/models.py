@@ -160,14 +160,18 @@ class Technology(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
 
     # Canonical name used for storage/reporting (e.g. "PLS").
-    # "Role Model" is recorded as an alias below - NOT because
-    # it's an old name PLS replaced, but because PLS and Role
-    # Model are two distinct sessions that share one report
-    # column: only one of them is ever delivered in a given
-    # month, and whichever one it was fills that slot that
-    # cycle. "PLS" was picked as the stored name arbitrarily
-    # (it matches current Zoom topic wording); it does not mean
-    # Role Model sessions have stopped happening.
+    #
+    # Superseded 2026-10: until then, "Role Model" was recorded
+    # as an alias of this row (see TechnologyAlias below) rather
+    # than its own Technology, on the theory that PLS and Role
+    # Model were two distinct sessions sharing one report column
+    # because only one of them was ever delivered in a given
+    # month. September 2026 had both in the same cycle, and the
+    # shared row meant whichever file was processed second
+    # silently overwrote every AttendanceRecord the first one had
+    # just written (see ARCHITECTURE_CONTRACT.md). "Role Model"
+    # now has its own independent Technology row and its own
+    # report column - this row's name no longer stands in for it.
     name: Mapped[str] = mapped_column(String(100), unique=True)
 
     # None = uncapped (e.g. LMS today has max_minutes=None in
@@ -183,15 +187,18 @@ class Technology(Base):
 
 class TechnologyAlias(Base):
     """
-    An alternate name a technology is also known by. Today
-    this is only "Role Model" for "PLS" - two session topics
-    that share a single report column because only one of them
-    is ever scheduled in a given month (see the note on
-    Technology.name). Used when generating output, to resolve
-    either name to the same column regardless of which one this
-    month's session was actually called. Purely an output-
-    generation concern - nothing else in the schema needs to
-    know about aliases.
+    An alternate name a technology is also known by - used when
+    generating output, to resolve either name to the same column
+    regardless of which one a given session was actually called.
+    Purely an output-generation concern - nothing else in the
+    schema needs to know about aliases.
+
+    Superseded 2026-10: "Role Model" no longer aliases "PLS" (see
+    the note on Technology.name) - there are currently no
+    configured aliases (lr/db/roster_sync.py's
+    CANONICAL_ALIAS_PAIRS is empty), and sync_technologies()
+    retracts any alias row no longer configured there. Kept as a
+    mechanism, not deleted, for a genuine future rename.
     """
 
     __tablename__ = "technology_aliases"

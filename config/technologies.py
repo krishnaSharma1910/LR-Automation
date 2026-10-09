@@ -75,19 +75,14 @@ TECHNOLOGY_KEYWORDS = {
 }
 
 
-# PLS and Role Model are two distinct sessions that share one
-# report column - only one of them is ever scheduled in a given
-# month, so whichever one actually ran that cycle fills the
-# same slot (this is not a one-time rename that the template
-# just hasn't caught up to). When a run's own detected
-# technology name isn't present as a column in the template,
-# these aliases are tried as a fallback, so report generation
-# works regardless of which of the two names this month's
-# session used.
-TECHNOLOGY_COLUMN_ALIASES = {
-
-    "PLS": ["Role Model"],
-
-    "Role Model": ["PLS"]
-
-}
+# PLS and Role Model used to share one report column, on the
+# assumption that only one of them was ever scheduled in a given
+# month - September 2026 proved that false (see
+# ARCHITECTURE_CONTRACT.md's 2026-10 entry), so each now has its
+# own real column on every company sheet and its own Technology
+# row (lr/db/roster_sync.py). Left empty, not deleted: a genuine
+# future rename (a template column renamed before every sheet is
+# updated, say) is exactly what find_technology_column()'s alias
+# fallback still exists for - this dict is its configuration,
+# just with nothing currently needing it.
+TECHNOLOGY_COLUMN_ALIASES = {}

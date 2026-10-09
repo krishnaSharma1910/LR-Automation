@@ -17,6 +17,8 @@ Author:
 =========================================================
 """
 
+from copy import copy
+
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -259,10 +261,11 @@ class CompanyReport:
     def find_technology_column(column_map: dict, technology: str) -> int | None:
         """
         Looks up a technology's column, falling back to any
-        known historical rename (e.g. an older template still
-        says "Role Model" where a newer one says "PLS") before
-        giving up. Shared by update_attendance() and the
-        reconciliation "approve" single-cell patch
+        configured rename in TECHNOLOGY_COLUMN_ALIASES (currently
+        empty - see config/technologies.py; PLS and Role Model
+        were its only entry until 2026-10, each now has its own
+        real column) before giving up. Shared by update_attendance()
+        and the reconciliation "approve" single-cell patch
         (lr/exporters/learning_report.py's patch_participant_cell)
         so the alias fallback only lives in one place.
         """
@@ -369,6 +372,253 @@ class CompanyReport:
             columns.append(cell.column)
 
         return columns
+
+    @staticmethod
+    def _unmerge_ranges_from_column(worksheet: Worksheet, boundary_col: int) -> list:
+        """
+        Column-axis counterpart of snapshot_report.py's
+        _unmerge_ranges_from() (row axis) - same underlying
+        openpyxl gap, the other direction: insert_cols()/
+        delete_cols() do not shift merged-cell ranges, so a merge
+        anchored at or after the column being inserted/deleted is
+        left behind at its OLD column instead of moving with the
+        data (the exact bug class behind the 2026-09-29
+        ARCHITECTURE_CONTRACT.md entry, here for columns instead
+        of rows - found while splitting PLS and Role Model into
+        separate columns, 2026-10).
+
+        Captures every merged range whose LEFT edge is at or after
+        `boundary_col` - mirroring _unmerge_ranges_from()'s own
+        "starting row" rule exactly, so a range that only partially
+        overlaps the boundary (starts before it, ends at or after
+        it) is deliberately NOT captured here; see
+        test_a_column_merge_straddling_the_boundary_is_left_alone
+        for why that scope is safe for every sheet in the real
+        template today. Call BEFORE the column operation; pass the
+        returned spans to _remerge_ranges_shifted_column()
+        afterward.
+        """
+
+        spans = [
+            (
+                merged_range.min_row,
+                merged_range.max_row,
+                merged_range.min_col,
+                merged_range.max_col,
+            )
+            for merged_range in list(worksheet.merged_cells.ranges)
+            if merged_range.min_col >= boundary_col
+        ]
+
+        for min_row, max_row, min_col, max_col in spans:
+            worksheet.unmerge_cells(
+                start_row=min_row, start_column=min_col,
+                end_row=max_row, end_column=max_col,
+            )
+
+        return spans
+
+    @staticmethod
+    def _remerge_ranges_shifted_column(
+        worksheet: Worksheet, spans: list, shift: int
+    ) -> None:
+        """Companion to _unmerge_ranges_from_column() - re-merges
+        every captured span with both edges shifted by `shift`
+        columns (positive after an insert, negative after a
+        delete). Every span passed here started at or after the
+        operation's boundary column (see _unmerge_ranges_from_column),
+        so shifting both edges uniformly is correct - never a span
+        this module unmerged that only partially moved."""
+
+        for min_row, max_row, min_col, max_col in spans:
+            worksheet.merge_cells(
+                start_row=min_row, start_column=min_col + shift,
+                end_row=max_row, end_column=max_col + shift,
+            )
+
+    @staticmethod
+    def _copy_column_style(worksheet: Worksheet, source_col: int, dest_col: int) -> None:
+        """Row-axis counterpart of snapshot_report.py's
+        _copy_row_style() - copies one column's per-cell style
+        (every row, header included) onto another, plus the
+        column's own width. Used when a column is inserted
+        blank: openpyxl gives it default/no styling, which would
+        otherwise look visibly different from its neighbors."""
+
+        source_letter = get_column_letter(source_col)
+        dest_letter = get_column_letter(dest_col)
+
+        for row in range(1, worksheet.max_row + 1):
+
+            source_cell = worksheet.cell(row=row, column=source_col)
+            dest_cell = worksheet.cell(row=row, column=dest_col)
+
+            dest_cell.font = copy(source_cell.font)
+            dest_cell.fill = copy(source_cell.fill)
+            dest_cell.border = copy(source_cell.border)
+            dest_cell.alignment = copy(source_cell.alignment)
+            dest_cell.number_format = source_cell.number_format
+
+        if source_letter in worksheet.column_dimensions:
+            worksheet.column_dimensions[dest_letter].width = (
+                worksheet.column_dimensions[source_letter].width
+            )
+
+    @staticmethod
+    def insert_technology_column(
+        worksheet: Worksheet, after_header: str, new_header: str
+    ) -> int:
+        """
+        Inserts a brand new technology column immediately after an
+        existing one (e.g. a new "PLS" column right after "Role
+        Model" - see ARCHITECTURE_CONTRACT.md's 2026-10 entry on
+        why they're no longer the same column). Styled to match
+        `after_header`'s column so it's visually indistinguishable
+        from a column that was always there; Grand Total's SUM
+        formulas are never written here - calculate_totals() always
+        recomputes them fresh from whatever columns currently exist,
+        so a stale formula in the template itself (if the workbook
+        is opened directly, never through a generated report) is
+        cosmetic, not functional.
+
+        Raises ValueError if `after_header` isn't found - fail
+        loudly rather than silently insert nowhere a caller didn't
+        expect.
+        """
+
+        column_map = CompanyReport.get_column_mapping(worksheet)
+        after_key = normalize_text(after_header)
+
+        if after_key not in column_map:
+            raise ValueError(
+                f"Can't insert '{new_header}' after '{after_header}' - "
+                f"no '{after_header}' column found on worksheet "
+                f"'{worksheet.title}'."
+            )
+
+        after_col = column_map[after_key]
+        insert_at = after_col + 1
+
+        spans = CompanyReport._unmerge_ranges_from_column(worksheet, insert_at)
+
+        worksheet.insert_cols(insert_at)
+
+        CompanyReport._copy_column_style(worksheet, after_col, insert_at)
+        worksheet.cell(row=1, column=insert_at, value=new_header)
+
+        CompanyReport._remerge_ranges_shifted_column(worksheet, spans, shift=1)
+
+        return insert_at
+
+    @staticmethod
+    def remove_technology_columns(worksheet: Worksheet, keep: set) -> int:
+        """
+        Deletes every technology column whose header isn't in
+        `keep` (comparison is case/whitespace-insensitive, via
+        normalize_text) - not blanked, removed outright, so a
+        technology with no file this cycle doesn't show up as an
+        always-empty column (see ARCHITECTURE_CONTRACT.md's 2026-10
+        entry). Structural columns (name, email, totals, ...) are
+        never candidates - get_technology_columns() already
+        excludes them.
+
+        Removing several columns at once is NOT just repeated
+        single-column deletion with a uniform shift: a merge whose
+        own anchor cell sits in a column being deleted (e.g. the
+        real template's disclaimer merge, anchored under "LMS",
+        spanning into "Total Minutes") would lose its value
+        entirely if deleted along with that column, even though
+        part of the merge survives - delete_cols() moves a
+        surviving cell's VALUE correctly on its own, but has no way
+        to know a deleted cell's value belonged to a merge that
+        should live on at a new anchor. So every merge on the sheet
+        is captured (value, style, span) and unmerged BEFORE any
+        column is touched, all requested columns are deleted, and
+        each captured merge is restored afterward at its correct
+        new span - computed from how many deleted columns sat
+        before its left edge and at-or-before its right edge - or
+        as a single plain cell if the surviving span is only one
+        column wide (e.g. exactly the disclaimer case above).
+
+        calculate_totals() must be called again afterward by the
+        caller - it reads the header row fresh, so it correctly
+        stops summing a column that no longer exists.
+        """
+
+        keep_keys = {normalize_text(header) for header in keep}
+
+        to_delete = sorted(
+            column
+            for column in CompanyReport.get_technology_columns(worksheet)
+            if normalize_text(worksheet.cell(row=1, column=column).value)
+            not in keep_keys
+        )
+
+        if not to_delete:
+            return 0
+
+        captured = [
+            (
+                merged_range.min_row, merged_range.max_row,
+                merged_range.min_col, merged_range.max_col,
+            )
+            for merged_range in list(worksheet.merged_cells.ranges)
+        ]
+
+        saved = {}
+
+        for min_row, max_row, min_col, max_col in captured:
+
+            anchor = worksheet.cell(row=min_row, column=min_col)
+
+            saved[(min_row, max_row, min_col, max_col)] = (
+                anchor.value, copy(anchor.font), copy(anchor.fill),
+                copy(anchor.border), copy(anchor.alignment),
+                anchor.number_format,
+            )
+
+            worksheet.unmerge_cells(
+                start_row=min_row, start_column=min_col,
+                end_row=max_row, end_column=max_col,
+            )
+
+        for column in reversed(to_delete):
+            worksheet.delete_cols(column)
+
+        for (min_row, max_row, min_col, max_col), (
+            value, font, fill, border, alignment, number_format
+        ) in saved.items():
+
+            shifted_before_left_edge = sum(1 for c in to_delete if c < min_col)
+            shifted_before_or_at_right_edge = sum(1 for c in to_delete if c <= max_col)
+
+            new_min_col = min_col - shifted_before_left_edge
+            new_max_col = max_col - shifted_before_or_at_right_edge
+
+            if new_max_col < new_min_col:
+                # The whole merge sat inside the deleted columns -
+                # nothing of it survives. Not expected for a real
+                # company sheet today (every merge extends into a
+                # structural column, which is never a delete
+                # candidate), but handled rather than silently
+                # dropped if that ever stops being true.
+                continue
+
+            anchor = worksheet.cell(row=min_row, column=new_min_col)
+            anchor.value = value
+            anchor.font = font
+            anchor.fill = fill
+            anchor.border = border
+            anchor.alignment = alignment
+            anchor.number_format = number_format
+
+            if new_max_col > new_min_col:
+                worksheet.merge_cells(
+                    start_row=min_row, start_column=new_min_col,
+                    end_row=max_row, end_column=new_max_col,
+                )
+
+        return len(to_delete)
 
     @staticmethod
     def find_grand_total_row(worksheet: Worksheet):

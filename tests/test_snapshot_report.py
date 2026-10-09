@@ -483,6 +483,64 @@ def test_regenerate_rebuilds_purely_from_database(slim_path, tmp_path):
     session.close()
 
 
+def test_regenerate_drops_technology_columns_with_no_attendance_this_cycle(
+    slim_path, tmp_path
+):
+    """
+    ARCHITECTURE_CONTRACT.md's 2026-10 entry: a regenerated report
+    must not show a technology column for anything this cycle has
+    no AttendanceRecord for at all - not even as an always-blank
+    column. Only Cloud Computing has any record for this cycle, so
+    every other technology (including PLS and Role Model, each
+    independent since the same 2026-10 change) should be gone from
+    the output entirely, on every sheet, not just the one with the
+    data.
+    """
+
+    session = get_sandbox_session()
+
+    cycle, _ = write_path.get_or_create_reporting_cycle(
+        session, cohort="6", phase="2", month="June", year="2026"
+    )
+    capture_snapshot(session, cycle.id)
+
+    asha = _get_participant(session, "asha.menon@aon-seed.example")
+    cc = session.query(Technology).filter_by(name="Cloud Computing").one()
+
+    session.add(
+        AttendanceRecord(
+            participant_id=asha.id, technology_id=cc.id,
+            reporting_cycle_id=cycle.id, raw_minutes=80,
+            status="Present",
+        )
+    )
+    session.commit()
+
+    output_path = tmp_path / "regenerated.xlsx"
+
+    snapshot_report.regenerate_cycle(session, cycle.id, slim_path, output_path)
+
+    workbook = load_workbook(output_path)
+
+    for sheet_name in ("Aon", "Bosch"):  # the sheet with data, and one without
+
+        worksheet = workbook[sheet_name]
+        column_map = CompanyReport.get_column_mapping(worksheet)
+
+        assert "cloud computing" in column_map, sheet_name
+
+        for absent in (
+            "rpa", "ai", "bda", "block chain", "cyber security", "iot",
+            "speed mentoring", "role model", "pls", "lms",
+        ):
+            assert absent not in column_map, (sheet_name, absent)
+
+        for structural in ("email id", "full name", "total minutes", "total hours"):
+            assert structural in column_map, (sheet_name, structural)
+
+    session.close()
+
+
 def test_regenerate_rejects_an_invalidated_snapshot(tmp_path):
     """
     Regenerate must refuse a reset-but-not-yet-replaced cycle the
