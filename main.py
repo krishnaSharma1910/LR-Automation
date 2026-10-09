@@ -23,7 +23,7 @@ from lr.db.models import BatchRunFile
 from lr.db.session import get_pipeline_session, get_session
 from lr.db.repository import load_participants, load_reconciliation_mappings
 from lr.db import write_path
-from lr.reports.company_report import normalize_text
+from lr.reports.company_report import CompanyReport, normalize_text
 
 from lr.metadata.metadata_parser import MetadataParser
 from lr.mappers.attendance_updater import AttendanceUpdater
@@ -1090,6 +1090,17 @@ def run_batch(folder, display_names=None):
     # data/output right now.
     zoom_output_paths = set()
 
+    # Which technologies actually had a successfully processed file
+    # this run, per output file - used after the loop to drop any
+    # OTHER technology column from that report (see
+    # ARCHITECTURE_CONTRACT.md's 2026-10 entry): a technology with
+    # no file this cycle no longer shows up as an always-empty
+    # column. Keyed by output_path rather than assumed singular,
+    # since nothing stops a batch folder from covering more than
+    # one reporting cycle at once (each cycle's own report should
+    # only lose the technologies absent from ITS OWN files).
+    technologies_by_output_path: dict = {}
+
     for index, file_path in enumerate(batch_files, start=1):
 
         Logger.info(
@@ -1124,6 +1135,34 @@ def run_batch(folder, display_names=None):
                     output_path=known_output_path,
                     batch_run_file=batch_run_file,
                     db_session=db_session
+                )
+
+                # LMS doesn't hand its resolved path back the way
+                # process_zoom_report() does - known_output_path
+                # already covers the common case (a Zoom file ran
+                # first this batch); the fallback-to-one-existing-
+                # file case inside process_lms_report() itself is
+                # rare enough that re-deriving it here, only to
+                # track which output this file's technology belongs
+                # to, is cheap and safe (glob, not a write).
+                output_path = known_output_path
+
+                if succeeded and output_path is None:
+
+                    existing = list(
+                        OUTPUT_DIR.glob("Learning_Report_Cohort*.xlsx")
+                    )
+
+                    if len(existing) == 1:
+                        output_path = existing[0]
+
+            if (
+                succeeded
+                and output_path is not None
+                and batch_run_file.detected_label
+            ):
+                technologies_by_output_path.setdefault(output_path, set()).add(
+                    batch_run_file.detected_label
                 )
 
             if succeeded:
@@ -1180,6 +1219,40 @@ def run_batch(folder, display_names=None):
 
             write_path.finish_batch_run_file(
                 db_session, batch_run_file, status="failed", detail=str(exc)
+            )
+
+    # Drop any technology column this run had no file for at all,
+    # from each output file this batch actually touched (see
+    # ARCHITECTURE_CONTRACT.md's 2026-10 entry) - once per output
+    # file, after every file in the batch has had its turn, never
+    # mid-batch: trimming after the FIRST file would delete a column
+    # a LATER file in the same batch still needs to write into.
+    for output_path, technologies in technologies_by_output_path.items():
+
+        try:
+
+            workbook = load_workbook(output_path)
+
+            for sheet_name in workbook.sheetnames:
+
+                worksheet = workbook[sheet_name]
+
+                if not CompanyReport.is_valid_company_sheet(worksheet):
+                    continue
+
+                CompanyReport.remove_technology_columns(worksheet, keep=technologies)
+                CompanyReport.calculate_totals(worksheet)
+
+            workbook.save(output_path)
+
+        except PermissionError:
+
+            Logger.error(
+                f"Could not drop unused technology columns from "
+                f"{output_path.name} - it looks like the file is open "
+                f"in Excel. The attendance data already written is "
+                f"correct; re-run this batch once the file is closed "
+                f"to also drop the extra blank columns."
             )
 
     batch_status = (

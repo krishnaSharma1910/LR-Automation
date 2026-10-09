@@ -77,7 +77,20 @@ from lr.db.models import (
 )
 
 
-CANONICAL_ALIAS_PAIRS = {"PLS": ["Role Model"]}
+# PLS and Role Model used to share one Technology row/report column,
+# on the assumption that only one of the two would ever be scheduled
+# in a given month (see the "Superseded" note on Technology.name and
+# TechnologyAlias in lr/db/models.py). September 2026 proved that
+# assumption false - both ran in the same cycle, and the shared row
+# meant whichever file was processed second silently overwrote every
+# attendance record the first one had just written. They are now
+# independent technologies, each with its own row.
+#
+# Left as an empty dict, not deleted: sync_technologies() below also
+# RETRACTS any TechnologyAlias no longer listed here, so if a genuine
+# shared-column pair is ever needed again, adding it here is enough -
+# the retraction path stays exercised either way.
+CANONICAL_ALIAS_PAIRS = {}
 
 # Comma-separated email domains whose participants a roster sync
 # never deactivates for being absent from the master roster file.
@@ -170,6 +183,16 @@ def sync_technologies(session) -> dict:
     was first created (this really happened once already - the
     PLS/Role Model cap moved from 120 to 110 - so this can't be
     a create-once-and-forget value).
+
+    Also retracts any TechnologyAlias no longer listed in
+    CANONICAL_ALIAS_PAIRS (below) - necessary, not just tidy: a
+    leftover alias row would otherwise keep overriding a freshly
+    created real Technology row of the same name, since the
+    lookup this function builds applies aliases AFTER real names
+    (same order build_technology_lookup() in write_path.py uses).
+    This is exactly how PLS and Role Model were un-shared in
+    2026-10: removing "Role Model" from CANONICAL_ALIAS_PAIRS
+    alone would silently do nothing without this.
     """
 
     aliased_away = {
@@ -183,10 +206,11 @@ def sync_technologies(session) -> dict:
         for technology in session.execute(select(Technology)).scalars()
     }
 
-    existing_alias_names = {
-        alias.alias_name
-        for alias in session.execute(select(TechnologyAlias)).scalars()
-    }
+    existing_aliases = list(
+        session.execute(select(TechnologyAlias)).scalars()
+    )
+
+    existing_alias_names = {alias.alias_name for alias in existing_aliases}
 
     created_technologies = 0
     updated_caps = 0
@@ -244,11 +268,36 @@ def sync_technologies(session) -> dict:
 
             created_aliases += 1
 
+    # Retract any alias no longer configured (see this function's
+    # docstring) - must run AFTER the create-missing-technology
+    # loop above, so a name just un-aliased (e.g. "Role Model")
+    # already has its own real Technology row by the time its
+    # stale alias is removed. `lookup` is untouched here: it
+    # already reflects the correct mapping for a just-un-aliased
+    # name from `existing_technologies` above (its own real row,
+    # not the old alias's) - this loop only removes the now-
+    # redundant TechnologyAlias database row itself.
+    currently_configured_aliases = {
+        alias_name
+        for aliases in CANONICAL_ALIAS_PAIRS.values()
+        for alias_name in aliases
+    }
+
+    retired_aliases = 0
+
+    for alias in existing_aliases:
+
+        if alias.alias_name not in currently_configured_aliases:
+
+            session.delete(alias)
+            retired_aliases += 1
+
     session.flush()
 
     Logger.success(
         f"Technologies: {created_technologies} created, "
-        f"{updated_caps} cap(s) updated, {created_aliases} alias(es) created"
+        f"{updated_caps} cap(s) updated, {created_aliases} alias(es) created, "
+        f"{retired_aliases} alias(es) retired"
     )
 
     return lookup

@@ -1020,3 +1020,81 @@ participant added to almost any company's roster would have hit this
 for real, in a report that goes out to that company.
 
 Full suite across both fixes: 496 -> 519 passed, 0 failed.
+
+## PLS and Role Model split; unused technology columns dropped, 2026-10
+
+**The bug.** PLS and Role Model shared one `Technology` row (DB) and
+one report column (every company sheet) from the start, on the
+assumption that only one of the two was ever scheduled in a given
+month - `CANONICAL_ALIAS_PAIRS = {"PLS": ["Role Model"]}`
+(`lr/db/roster_sync.py`) meant "Role Model" never got its own
+`Technology` row at all, only a `TechnologyAlias` pointing at PLS's.
+September 2026 had both in the same cycle: whichever file was
+processed second silently overwrote every `AttendanceRecord` (and
+Excel cell) the first had just written - `write_attendance()`'s
+upsert writes one row per ACTIVE participant for a (technology,
+cycle), not just that file's own attendees, so this wasn't limited to
+people who attended both; PLS's entire cycle was lost under Role
+Model's numbers, which landed second.
+
+**The fix.** PLS and Role Model are now fully independent:
+
+- `CANONICAL_ALIAS_PAIRS` is empty (it only ever held this one pair).
+  `sync_technologies()` now also RETRACTS any `TechnologyAlias` no
+  longer configured - necessary, not just tidy: `build_technology_lookup()`
+  applies aliases AFTER real names, so a stale alias row would keep
+  silently overriding a freshly created real "Role Model" row
+  otherwise. This is also the exact migration path for production's
+  existing pre-fix state (a real "PLS" row, a stale alias) - proven in
+  `tests/test_roster_sync_technologies.py` by reproducing that state
+  and asserting the next sync corrects it, no manual SQL.
+- Every company sheet in `Company_Layout_Template.xlsx` (and its
+  committed slim cache) now has its own real "PLS" column, immediately
+  after "Role Model" - added via two new `CompanyReport` methods,
+  `insert_technology_column()`/`remove_technology_columns()`
+  (`lr/reports/company_report.py`), both merge-shift-safe: openpyxl's
+  `insert_cols()`/`delete_cols()` don't adjust merged-cell ranges, the
+  same gap already fixed for row insert/delete
+  (see the entry above) - found again here because two real sheets
+  (Broadridge Financial Services, Siemens Technology and Services)
+  have a disclaimer-row merge sitting exactly where the new column
+  needed to go. Confirmed against all 25 real sheets, not just those
+  two.
+- `TECHNOLOGY_COLUMN_ALIASES` (`config/technologies.py`) is empty too.
+  Deliberately not left pointing PLS/Role Model at each other even as
+  a "harmless" fallback: once both have real columns, a stale alias
+  would silently misroute data into the wrong one again the moment a
+  sheet is ever missed, instead of `find_technology_column()` failing
+  loudly the way it's designed to.
+
+**Second, related fix: a report no longer shows a technology column
+for anything that had no file that cycle.** Previously every company
+sheet always carried all 11 technology columns, most sitting at a
+permanent 0 most months (realistically 1-3 technologies run in any
+given cycle) - cosmetic, but the trigger for noticing the PLS/Role
+Model collision in the first place. `CompanyReport.remove_technology_columns()`
+deletes (not blanks) any technology column outside a given keep-set,
+restoring any merge that touches a deleted column at its correct
+surviving span (or as a single plain cell if only one side of it
+survives - e.g. exactly the disclaimer-merge case above) rather than
+just shifting a span uniformly, since a merge's own anchor cell can
+itself be in a column being removed. Wired into both places a report
+is produced: `main.py`'s `run_batch()` (keyed on the union of
+technologies actually processed that run, applied once per output
+file after the whole batch finishes - never mid-batch, which would
+delete a column a later file in the same run still needs) and
+`regenerate_cycle()` (DB-driven: whichever technologies have an
+`AttendanceRecord` for that cycle, applied to every sheet, not just
+ones with data, so a company with zero attendance that cycle loses
+the same columns everyone else does).
+
+**September 2026's actual data is not yet repaired** - this is a code
+and template fix only. Both original files
+(`data/Sample/September/Professional Life Skill September.csv`,
+`...Role Model September.csv`) are intact, so once this lands on
+`main` the plan is to simply reprocess both through the normal
+pipeline (upserts correctly into the now-separate `technology_id`s;
+`get_or_create_reporting_cycle()` finds the existing cycle rather than
+duplicating it) - not a hand-written SQL repair.
+
+Full suite: 622 -> 641 passed, 0 failed.
