@@ -1098,3 +1098,62 @@ pipeline (upserts correctly into the now-separate `technology_id`s;
 duplicating it) - not a hand-written SQL repair.
 
 Full suite: 622 -> 641 passed, 0 failed.
+
+**Update, 2026-10-09: September repaired in production.** Two things
+the plan above missed:
+
+- Deploying does not retract the stale alias. Nothing runs
+  `sync_technologies()` automatically - not `run_batch()`, not the
+  API's startup. It took an explicit `python -m lr.db.roster_sync`
+  against production first; reprocessing without it would have sent
+  "Role Model" straight back into PLS's row.
+- `run_batch()` trims to the technologies in *that run*. Reprocessing
+  only the PLS and Role Model files dropped the other five columns
+  (AI, Cloud Computing, Cyber Security, IOT, LMS) from September's
+  report although their records were untouched. After a partial
+  reprocess, run Regenerate (`regenerate_cycle_report()`), which trims
+  to what the database actually holds for the cycle.
+
+Result: PLS and Role Model each 686 records (10,122 and 7,103
+minutes), each traced to one source file; all seven columns restored
+by Regenerate.
+
+## Total Cohort Hours column, 2026-10
+
+Every company sheet gets a "Total Cohort Hours" column after "Total
+hours": a participant's hours across every earlier month of the same
+cohort and phase, plus this month. Each row is written as
+`=<earlier hours>+<this row's Total hours>`, so the earlier months
+are a fixed number from the database and this month stays live.
+
+- **Earlier months come from `AttendanceRecord`, not old report
+  files**, and are added the way the reports showed them: each
+  month's minutes summed and rounded first (Excel's half-up `ROUND`,
+  not Python's half-to-even), then the monthly hours added - so the
+  total agrees with adding the old reports up by hand. "Ignored" and
+  "Review" count as zero (the sheet's `SUM` skips them). A live record
+  gets its technology's cap; a backfilled one (`raw_minutes_is_exact`
+  False) is used as stored, because it already holds what its report
+  showed under the cap of the time.
+- **"Earlier" is relative to the cycle being built**, not today:
+  regenerating August later still totals June-August.
+- **Same cohort and phase only.** A Phase 3 report won't include
+  Phase 2 months.
+- **Participants are matched by `participant_id`.** ID corrections are
+  forward-only, so hours recorded under a since-replaced record don't
+  carry over. Rows that match no participant record get this month's
+  hours only and are listed in a warning.
+- **Structural, never a technology column**: listed in
+  `_STRUCTURAL_HEADERS`, so it is never trimmed or summed into Total
+  Minutes. But trimming shifts it left and openpyxl never rewrites
+  formula references, so it is rewritten after every trim -
+  `apply_cohort_hours()` (`lr/exporters/cohort_hours.py`) runs at the
+  end of `generate_from_snapshot()`, `regenerate_cycle()`, and
+  `run_batch()`'s trim step.
+- **Not backfilled.** The already-delivered June/July/August reports
+  were left as they were; the column appears from September onward
+  and on any Regenerate.
+- **Known gap:** the earlier-hours number is fixed when a report is
+  built. If an earlier month's attendance changes afterwards (e.g. a
+  reconciliation approval on July), later months' reports show the
+  old number until they are regenerated.
