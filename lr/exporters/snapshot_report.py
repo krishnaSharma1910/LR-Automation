@@ -67,6 +67,7 @@ from lr.db.models import (
     Technology,
 )
 from lr.db.roster_snapshot import SnapshotInvalidatedError, get_current_snapshot_rows
+from lr.exporters.cohort_hours import apply_cohort_hours
 from lr.exporters.excel_safety import write_cell
 from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
@@ -553,6 +554,8 @@ def generate_from_snapshot(
         )
     )
 
+    apply_cohort_hours(workbook, session, reporting_cycle_id)
+
     try:
 
         workbook.save(output_path)
@@ -757,6 +760,8 @@ def regenerate_cycle(
             worksheet, keep=technologies_this_cycle
         )
         CompanyReport.calculate_totals(worksheet)
+
+    apply_cohort_hours(workbook, session, reporting_cycle_id)
 
     try:
         workbook.save(output_path)

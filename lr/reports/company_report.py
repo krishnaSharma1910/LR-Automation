@@ -36,6 +36,8 @@ def normalize_text(value) -> str:
     return str(value).strip().lower()
 
 
+COHORT_HOURS_HEADER = "Total Cohort Hours"
+
 # Columns that hold structural/identity data rather than
 # technology attendance values. Everything else in the
 # header row is treated as a technology column.
@@ -49,6 +51,7 @@ _STRUCTURAL_HEADERS = {
         "program phase",
         "total minutes",
         "total hours",
+        COHORT_HOURS_HEADER,
     ]
 }
 
@@ -722,6 +725,100 @@ class CompanyReport:
             row=grand_total_row,
             column=total_hours_column
         ).value = f"=ROUND({total_minutes_letter}{grand_total_row}/60,0)"
+
+    @staticmethod
+    def write_cohort_hours(
+        worksheet: Worksheet, earlier_hours_by_email: dict
+    ) -> set:
+        """
+        Writes the Total Cohort Hours column: each row is that
+        participant's hours from earlier months (a fixed number) plus
+        this month's live Total hours cell, e.g. "=37+R5", so a hand
+        edit to this month still flows through. Added as the last
+        column the first time; rewritten in place after that.
+
+        Must run after anything that deletes columns
+        (remove_technology_columns): openpyxl never rewrites formula
+        references, so "=37+R5" would otherwise point at whatever
+        moved into column R.
+
+        Returns the emails on this sheet missing from
+        earlier_hours_by_email - written as this month's hours only.
+        """
+
+        column_map = CompanyReport.get_column_mapping(worksheet)
+
+        total_hours_column = column_map.get(normalize_text("Total hours"))
+
+        if total_hours_column is None:
+            return set()
+
+        cohort_column = column_map.get(normalize_text(COHORT_HOURS_HEADER))
+
+        if cohort_column is None:
+
+            cohort_column = max(column_map.values()) + 1
+
+            header = worksheet.cell(row=1, column=cohort_column)
+            header.value = COHORT_HOURS_HEADER
+            CompanyReport._copy_cell_style(
+                worksheet.cell(row=1, column=total_hours_column), header
+            )
+
+        total_hours_letter = get_column_letter(total_hours_column)
+        cohort_letter = get_column_letter(cohort_column)
+
+        # Column widths don't move with delete_cols(), so this is set
+        # every time, not only when the column is first added.
+        worksheet.column_dimensions[cohort_letter].width = (
+            worksheet.column_dimensions[total_hours_letter].width
+        )
+
+        participant_rows = CompanyReport.get_participant_rows(
+            worksheet, column_map
+        )
+
+        missing = set()
+
+        for email, row_number in participant_rows.items():
+
+            if email not in earlier_hours_by_email:
+                missing.add(email)
+
+            earlier = int(earlier_hours_by_email.get(email, 0))
+
+            cell = worksheet.cell(row=row_number, column=cohort_column)
+            cell.value = f"={earlier}+{total_hours_letter}{row_number}"
+            CompanyReport._copy_cell_style(
+                worksheet.cell(row=row_number, column=total_hours_column), cell
+            )
+
+        grand_total_row = CompanyReport.find_grand_total_row(worksheet)
+
+        if participant_rows and grand_total_row is not None:
+
+            first_row = min(participant_rows.values())
+            last_row = max(participant_rows.values())
+
+            cell = worksheet.cell(row=grand_total_row, column=cohort_column)
+            cell.value = (
+                f"=SUM({cohort_letter}{first_row}:{cohort_letter}{last_row})"
+            )
+            CompanyReport._copy_cell_style(
+                worksheet.cell(row=grand_total_row, column=total_hours_column),
+                cell,
+            )
+
+        return missing
+
+    @staticmethod
+    def _copy_cell_style(source, dest) -> None:
+
+        dest.font = copy(source.font)
+        dest.fill = copy(source.fill)
+        dest.border = copy(source.border)
+        dest.alignment = copy(source.alignment)
+        dest.number_format = source.number_format
 
     @staticmethod
     def is_valid_company_sheet(

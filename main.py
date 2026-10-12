@@ -23,6 +23,7 @@ from lr.db.models import BatchRunFile
 from lr.db.session import get_pipeline_session, get_session
 from lr.db.repository import load_participants, load_reconciliation_mappings
 from lr.db import write_path
+from lr.exporters.cohort_hours import apply_cohort_hours
 from lr.reports.company_report import CompanyReport, normalize_text
 
 from lr.metadata.metadata_parser import MetadataParser
@@ -1100,6 +1101,7 @@ def run_batch(folder, display_names=None):
     # one reporting cycle at once (each cycle's own report should
     # only lose the technologies absent from ITS OWN files).
     technologies_by_output_path: dict = {}
+    cycle_id_by_output_path: dict = {}
 
     for index, file_path in enumerate(batch_files, start=1):
 
@@ -1164,6 +1166,11 @@ def run_batch(folder, display_names=None):
                 technologies_by_output_path.setdefault(output_path, set()).add(
                     batch_run_file.detected_label
                 )
+
+                if batch_run_file.reporting_cycle_id is not None:
+                    cycle_id_by_output_path[output_path] = (
+                        batch_run_file.reporting_cycle_id
+                    )
 
             if succeeded:
 
@@ -1242,6 +1249,13 @@ def run_batch(folder, display_names=None):
 
                 CompanyReport.remove_technology_columns(worksheet, keep=technologies)
                 CompanyReport.calculate_totals(worksheet)
+
+            # Trimming shifted the Total Cohort Hours column left, and its
+            # formulas still point at the old letters.
+            if output_path in cycle_id_by_output_path:
+                apply_cohort_hours(
+                    workbook, db_session, cycle_id_by_output_path[output_path]
+                )
 
             workbook.save(output_path)
 
