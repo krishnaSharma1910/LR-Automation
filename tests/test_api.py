@@ -343,8 +343,9 @@ def test_list_technologies():
     assert response.status_code == 200
     names = {t["name"] for t in response.json()}
     assert "PLS" in names
+    assert "Role Model" in names
     pls = next(t for t in response.json() if t["name"] == "PLS")
-    assert "Role Model" in pls["aliases"]
+    assert "Role Model" not in pls["aliases"]
 
 
 # ---------------------------------------------------------
