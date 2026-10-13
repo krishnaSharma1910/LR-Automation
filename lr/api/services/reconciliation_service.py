@@ -209,9 +209,15 @@ def resolve_unmatched_for_email(
             )
             db.add(record)
 
-        record.raw_minutes = row.attendance_minutes
+        # Someone can attend part of a session on their registered
+        # email and part on this one - add, don't replace. Review /
+        # Ignored placeholders hold no real minutes.
+        already = (record.raw_minutes or 0) if record.status in ("Present", "Absent") else 0
+        minutes = already + row.attendance_minutes
+
+        record.raw_minutes = minutes
         record.raw_minutes_is_exact = True
-        record.status = "Present" if row.attendance_minutes > 0 else "Absent"
+        record.status = "Present" if minutes > 0 else "Absent"
         record.is_corrected = True
         record.source_batch_run_file_id = row.source_batch_run_file_id
 
@@ -219,7 +225,7 @@ def resolve_unmatched_for_email(
         row.resolved_at = now
         row.review_status = "approved"
 
-        warning = _patch_report_cell(db, participant, technology, cycle, row.attendance_minutes)
+        warning = _patch_report_cell(db, participant, technology, cycle, minutes)
 
         if warning:
             warnings.append(warning)

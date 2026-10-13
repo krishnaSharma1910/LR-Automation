@@ -592,6 +592,39 @@ def test_approve_mapping_resolves_pending_row_and_writes_attendance(
     assert approved_row["resolved_at"] is not None
 
 
+def test_approving_a_second_email_adds_to_minutes_on_the_registered_email(
+    test_unmatched_attendee,
+):
+    fixture = test_unmatched_attendee
+
+    session = get_session()
+    session.add(AttendanceRecord(
+        participant_id=fixture["participant_id"],
+        technology_id=fixture["technology_id"],
+        reporting_cycle_id=fixture["reporting_cycle_id"],
+        raw_minutes=30,
+        status="Present",
+    ))
+    session.commit()
+    session.close()
+
+    response = client.post(
+        "/reconciliation/mappings/approve",
+        json={
+            "source_email": fixture["zoom_email"],
+            "registered_participant_id": fixture["participant_id"],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    attendance = client.get(
+        f"/attendance?participant_id={fixture['participant_id']}"
+        f"&technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    assert attendance[0]["raw_minutes"] == 72
+
+
 def test_reject_then_reset_unmatched_row(test_unmatched_attendee):
     fixture = test_unmatched_attendee
     row_id = fixture["row_id"]
