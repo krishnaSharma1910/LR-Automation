@@ -110,12 +110,16 @@ def classify_unmatched(email: str):
 
     username, domain = split_email(email)
 
+    # Not ignored: these are real Bosch employees joining with their
+    # ID-style address (iff3kor@bosch.com for N Nisha). Ignoring them
+    # lost June-August 2026 attendance for dozens of people. Once a
+    # match is approved, the saved mapping resolves them before this.
     if is_bosch_legacy_alias(username):
 
         return (
 
-            "Ignored",
-            "Bosch Legacy Alias"
+            "Needs Review",
+            "Bosch ID email"
 
         )
 

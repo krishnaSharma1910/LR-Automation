@@ -117,7 +117,12 @@ class ZoomParser:
             .str.lower()
         )
 
-        df = df[df[email_column] != ""]
+        # Some exports put another section after the attendee table
+        # with its own header ("User Name,Join Time,..."), and pandas
+        # reads its rows as attendees - "is guest" and "yes" ended up
+        # in the August 2026 review queue. A real attendee row always
+        # has an email address.
+        df = df[df[email_column].str.contains("@", regex=False)]
 
         # --------------------------------------------------
         # Minutes
