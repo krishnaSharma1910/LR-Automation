@@ -157,6 +157,14 @@ class CompanyReport:
             keep="first"
         )
 
+        # Zoom exports list people who registered but never joined,
+        # with 0 minutes. There is nothing to review for them, and
+        # flagging would turn a candidate's 0 into "Review".
+        if "attendance_minutes" in top_candidates.columns:
+            top_candidates = top_candidates[
+                top_candidates["attendance_minutes"].fillna(0) > 0
+            ]
+
         return {
             email.strip().lower()
             for email in top_candidates["candidate_email"]

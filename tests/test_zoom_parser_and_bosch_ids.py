@@ -23,7 +23,12 @@ Author:
 import pandas as pd
 
 from config.schema import ZOOM_COLUMNS
+from lr.db import write_path
+from lr.db.models import UnmatchedAttendee
+from lr.db.sandbox_seed import seed_sandbox
+from lr.db.sandbox_session import get_sandbox_session
 from lr.parsers.zoom_parser import ZoomParser
+from lr.reports.company_report import CompanyReport
 from lr.rules.attendance_rules import classify_unmatched, classify_unmatched_attendees
 
 ZOOM_FILE = """Attendee Report
@@ -59,3 +64,52 @@ def test_a_bosch_id_reaches_the_review_list():
 
     assert ignored.empty
     assert list(review["email"]) == ["iff3kor@bosch.com"]
+
+
+# Zoom lists registrants who never joined with 0 minutes. Once Bosch
+# IDs stopped being ignored, those rows turned 26 cells from 0 into
+# "Review" in the 2026-10 recalculation.
+def _candidates(minutes):
+    return pd.DataFrame({
+        "zoom_email": ["eqg2kor@bosch.com"],
+        "zoom_name": ["Aishwarya"],
+        "attendance_minutes": [minutes],
+        "candidate_email": ["asha.menon@aon-seed.example"],
+        "confidence": [90.0],
+    })
+
+
+def test_a_registrant_who_never_joined_does_not_flag_review():
+    assert CompanyReport.build_review_lookup(_candidates(0)) == set()
+    assert CompanyReport.build_review_lookup(_candidates(45)) == {"asha.menon@aon-seed.example"}
+
+
+def test_a_registrant_who_never_joined_is_kept_but_not_queued():
+    seed_sandbox()
+    session = get_sandbox_session()
+    try:
+        cycle, _ = write_path.get_or_create_reporting_cycle(
+            session, cohort="6", phase="2", month="June", year="2026"
+        )
+        session.commit()
+
+        write_path.write_unmatched_attendees(
+            session,
+            ignored_df=pd.DataFrame(),
+            name_unmatched_df=pd.DataFrame({
+                "email": ["ghost@gmail.com"], "attendance_minutes": [0],
+            }),
+            name_suggestions_df=_candidates(0),
+            technology_name="AI",
+            technology_lookup=write_path.build_technology_lookup(session),
+            reporting_cycle=cycle,
+            batch_run_file=None,
+        )
+
+        rows = {r.raw_email: r for r in session.query(UnmatchedAttendee)}
+        for email in ("ghost@gmail.com", "eqg2kor@bosch.com"):
+            assert rows[email].classification == "Ignored"
+            assert rows[email].reason == "Registered but did not join"
+            assert rows[email].suggested_participant_id is None
+    finally:
+        session.close()

@@ -459,6 +459,13 @@ def write_unmatched_attendees(
 
         nonlocal written
 
+        # Registered but never joined (0 minutes): kept for the
+        # record, but not queued for review - approving it would
+        # add nothing.
+        if classification == "Needs Review" and not int(minutes):
+            classification, reason = "Ignored", "Registered but did not join"
+            suggestion_row = None
+
         suggested_participant_id = None
         suggested_confidence = None
 
