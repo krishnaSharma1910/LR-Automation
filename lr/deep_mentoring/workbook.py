@@ -105,7 +105,7 @@ def _roster_headers(session_numbers: list) -> list:
     return (
         ["Name", "Email", "Company", "Technology", "Group"]
         + [f"Session {n}" for n in session_numbers]
-        + ["Sessions Present", "Note"]
+        + ["Note"]
     )
 
 
@@ -136,8 +136,8 @@ def _write_roster_sheet(
             roster_row["technology"], group,
         ]
 
-        present_count = 0
-
+        # Only Present / Absent words per session - a 0/1 "sessions
+        # present" count was read as a code people had to decode.
         for session_number in session_numbers:
 
             if session_number not in processed_sessions_by_group.get(group, set()):
@@ -150,13 +150,11 @@ def _write_roster_sheet(
             if roster_row["email"] in present_minutes:
 
                 cells.append("Present")
-                present_count += 1
 
             else:
 
                 cells.append("Absent")
 
-        cells.append(present_count)
         cells.append(note)
 
         for column_index, value in enumerate(cells, start=1):

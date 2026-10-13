@@ -387,6 +387,15 @@ def test_build_workbook_blank_vs_absent_and_unmatched_exclusion(tmp_path):
     assert main_rows["Unmatched Person"][2] is None
     assert main_rows["Unmatched Person"][-1] == NOT_MATCHED_NOTE
 
+    # Attendance reads as words only - no 0/1 count column anywhere.
+    for sheet in ("Main", "Acme"):
+        headers = [c.value for c in workbook[sheet][1]]
+        assert headers == ["Name", "Email", "Company", "Technology", "Group", "Session 1", "Session 2", "Note"]
+    assert {
+        value for row in workbook["Acme"].iter_rows(min_row=2, min_col=6, max_col=7, values_only=True)
+        for value in row
+    } <= {"Present", "Absent", None}
+
     # Excluded from every company sheet.
     assert "Acme" in workbook.sheetnames
     acme_names = [
