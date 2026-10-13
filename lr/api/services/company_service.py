@@ -5,13 +5,32 @@ from lr.db.models import Company, Participant
 
 
 def list_companies(
-    db: Session, page: int, page_size: int, active: bool | None = None
+    db: Session,
+    page: int,
+    page_size: int,
+    active: bool | None = None,
+    with_active_participants: bool | None = None,
 ):
 
     query = select(Company)
 
     if active is not None:
         query = query.where(Company.active == active)
+
+    if with_active_participants is not None:
+        # Derived rather than a flag someone has to remember to flip:
+        # a company is in the programme while it has at least one
+        # active, non-SPOC participant.
+        has_participants = (
+            select(Participant.id)
+            .where(
+                Participant.company_id == Company.id,
+                Participant.is_active.is_(True),
+                Participant.is_spoc.is_(False),
+            )
+            .exists()
+        )
+        query = query.where(has_participants if with_active_participants else ~has_participants)
 
     total = db.execute(
         select(func.count()).select_from(query.subquery())

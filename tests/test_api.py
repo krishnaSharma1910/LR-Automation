@@ -330,6 +330,16 @@ def test_list_companies():
     assert response.json()["total"] == 29
 
 
+def test_companies_with_active_participants():
+    everyone = client.get("/companies?page_size=100").json()
+    active = client.get("/companies?page_size=100&with_active_participants=true").json()
+    rest = client.get("/companies?page_size=100&with_active_participants=false").json()
+
+    assert active["total"] + rest["total"] == everyone["total"]
+    assert all(c["participant_count"] > c["spoc_count"] for c in active["items"])
+    assert all(c["participant_count"] == c["spoc_count"] for c in rest["items"])
+
+
 def test_get_company_not_found():
     assert client.get("/companies/999999999").status_code == 404
 

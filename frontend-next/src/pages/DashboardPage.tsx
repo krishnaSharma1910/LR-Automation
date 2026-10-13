@@ -46,7 +46,10 @@ export default function DashboardPage() {
   const participants = useApi<Page<Participant>>(
     '/participants?page=1&page_size=1&is_active=true&is_spoc=false',
   )
-  const companies = useApi<Page<Company>>('/companies?page=1&page_size=1')
+  // Companies currently in the programme, not every company ever added.
+  const companies = useApi<Page<Company>>(
+    '/companies?page=1&page_size=1&with_active_participants=true',
+  )
   const review = useApi<Page<UnmatchedAttendee>>(
     `/reconciliation/pending?page=1&page_size=5&${REVIEW_QUERY}`,
   )
@@ -68,7 +71,8 @@ export default function DashboardPage() {
         <StatCard
           icon={Building2}
           value={companies.data?.total ?? '—'}
-          label="Companies"
+          label="Active companies"
+          hint="With at least one active participant"
         />
         <StatCard
           icon={CircleCheckBig}

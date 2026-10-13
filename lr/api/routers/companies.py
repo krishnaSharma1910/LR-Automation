@@ -19,11 +19,13 @@ router = APIRouter(
 def list_companies(
     pagination: PaginationParams = Depends(),
     active: bool | None = Query(None),
+    with_active_participants: bool | None = Query(None),
     db: Session = Depends(get_db),
 ):
 
     items, total = company_service.list_companies(
-        db, pagination.page, pagination.page_size, active=active
+        db, pagination.page, pagination.page_size, active=active,
+        with_active_participants=with_active_participants,
     )
 
     return Page.build(items, total, pagination.page, pagination.page_size)

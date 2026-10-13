@@ -597,6 +597,15 @@ export interface paths {
          *     that actually does. Not a substitute for --batch: this is
          *     one file per request, useful for a frontend's "drop a file
          *     here" flow rather than a whole month's folder at once.
+         *
+         *     A plain `def`, not `async def`, on purpose - as is
+         *     process_file_batch below: the pipeline is synchronous and can
+         *     run for minutes, and FastAPI only moves a handler to its
+         *     threadpool when it isn't a coroutine. As `async def` it ran
+         *     on the event loop and every other request, /health included,
+         *     waited for it (F10 in REVIEW_2026-09.md). The upload's size
+         *     was already capped before this runs (UploadSizeLimitMiddleware
+         *     in lr/api/upload_limits.py), so reading it whole is bounded.
          */
         post: operations["process_file_batch_files_process_post"];
         delete?: never;
@@ -1006,7 +1015,9 @@ export interface paths {
          * @description Builds the workbook fresh from the database on every call
          *     (lr/deep_mentoring/db_workbook_export.py) into a temp file,
          *     serves it, then deletes it - nothing is kept on disk between
-         *     requests.
+         *     requests. That includes a failed export: the temp file is
+         *     created before export_workbook() runs, so it is removed here if
+         *     the export raises, not only after a successful download.
          */
         get: operations["download_workbook_deep_mentoring_workbook_get"];
         put?: never;
@@ -1382,6 +1393,14 @@ export interface components {
          *     as sent, in the same column that already only ever held "sent" or
          *     "failed" (this was previously an integer here despite the stored
          *     value always being the translated string - see D38).
+         *
+         *     F12 (Batch E): recipient_name and sent_at stay required keys too -
+         *     Stream B confirmed both loggers always send them, built the same
+         *     way as the Create Session body. A blank "" ("no name yet", "not
+         *     sent yet") is turned into None before either field is parsed, so
+         *     it can't 422 as an invalid datetime, and can't be conflated with
+         *     the genuinely-missing-key case error_detail's own default exists
+         *     to distinguish from (see above).
          */
         DeliveryLogRequest: {
             /** Campaign External Ref */
@@ -1885,6 +1904,17 @@ export interface components {
          *     null rather than sending a real value, and nothing in Postgres
          *     reads it yet. Do not add it back to plug that gap - see
          *     ScheduledSession's docstring in lr/db/models.py.
+         *
+         *     F12 (Batch E): every key here stays required - Stream B confirmed
+         *     the Create Session body always sends all six, built by string
+         *     interpolation, so a blank Dataverse field arrives as "" rather
+         *     than a missing key or a null. start_time_utc/end_time_utc are
+         *     widened to accept null (matching scheduled_sessions.starts_at/
+         *     ends_at, already nullable for the D23 fallback stub) so a blank
+         *     "" - turned into None by _blank_to_none before either field is
+         *     parsed as a datetime - can't 422. Nothing here relaxes the
+         *     genuinely-missing-key case: deleting a key entirely still 422s
+         *     (see test_start_and_end_are_required_on_the_session_post).
          */
         SessionCreateRequest: {
             /** Campaign External Ref */
@@ -1893,16 +1923,10 @@ export interface components {
             subject: string | null;
             /** Webinar Title */
             webinar_title: string | null;
-            /**
-             * Start Time Utc
-             * Format: date-time
-             */
-            start_time_utc: string;
-            /**
-             * End Time Utc
-             * Format: date-time
-             */
-            end_time_utc: string;
+            /** Start Time Utc */
+            start_time_utc: string | null;
+            /** End Time Utc */
+            end_time_utc: string | null;
             /** Delivery Method */
             delivery_method: number | null;
         };
@@ -2471,6 +2495,7 @@ export interface operations {
         parameters: {
             query?: {
                 active?: boolean | null;
+                with_active_participants?: boolean | null;
                 /** @description 1-indexed page number */
                 page?: number;
                 /** @description Rows per page (max 100) */
