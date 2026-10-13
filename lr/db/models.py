@@ -591,6 +591,47 @@ class AttendanceRecord(Base):
     )
 
 
+class AttendanceCorrection(Base):
+    """
+    Append-only log of a person changing an AttendanceRecord by hand
+    (lr/db/attendance_corrections.py) - e.g. a Review cell resolved,
+    or minutes moved from the wrong participant to the right one.
+    The record itself holds the corrected value; this keeps the value
+    it replaced, who changed it, and why. A record with any row here
+    is not overwritten when its file is processed again (see
+    write_path.write_attendance()).
+    """
+
+    __tablename__ = "attendance_corrections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    attendance_record_id: Mapped[int] = mapped_column(
+        ForeignKey("attendance_records.id"), index=True
+    )
+    participant_id: Mapped[int] = mapped_column(ForeignKey("participants.id"))
+    technology_id: Mapped[int] = mapped_column(ForeignKey("technologies.id"))
+    reporting_cycle_id: Mapped[int] = mapped_column(
+        ForeignKey("reporting_cycles.id"), index=True
+    )
+
+    # Null when the record didn't exist before this correction.
+    old_raw_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    old_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    new_raw_minutes: Mapped[int] = mapped_column(Integer)
+    new_status: Mapped[str] = mapped_column(String(20))
+
+    reason: Mapped[str] = mapped_column(String(1000))
+    corrected_by: Mapped[str] = mapped_column(String(255))
+    # The corrections file this came from, if any.
+    source: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
 class UnmatchedAttendee(Base):
     """
     A queryable record of every Zoom/LMS attendee this run

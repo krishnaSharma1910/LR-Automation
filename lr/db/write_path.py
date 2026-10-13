@@ -54,6 +54,7 @@ from lr.db.models import (
     Technology,
     TechnologyAlias,
     AttendanceRecord,
+    AttendanceCorrection,
     UnmatchedAttendee,
     ReconciliationMapping,
     Participant,
@@ -284,10 +285,27 @@ def write_attendance(
         ).scalars()
     }
 
+    # A person's decision outranks re-reading the same file.
+    corrected_record_ids = set(
+        session.execute(
+            select(AttendanceCorrection.attendance_record_id).where(
+                AttendanceCorrection.technology_id == technology.id,
+                AttendanceCorrection.reporting_cycle_id == reporting_cycle.id,
+            )
+        ).scalars()
+    )
+
     written = 0
     overwritten_from_other_source = 0
+    kept_corrections = 0
 
     for email, participant_id in participant_id_by_email.items():
+
+        existing = existing_by_participant.get(participant_id)
+
+        if existing is not None and existing.id in corrected_record_ids:
+            kept_corrections += 1
+            continue
 
         value, _ = CompanyReport.resolve_attendance(
             email, attendance_lookup, review_lookup, ignored_lookup
@@ -346,6 +364,14 @@ def write_attendance(
             f"{technology_name} this cycle were previously written by a "
             f"DIFFERENT source file - technologies aren't expected to "
             f"repeat within a cycle, so this is worth a manual look."
+        )
+
+    if kept_corrections:
+        Logger.warning(
+            f"Database: kept {kept_corrections} hand-corrected {technology_name} "
+            f"record(s) instead of overwriting them from this file. The report "
+            f"file shows this file's values for those cells - Regenerate the "
+            f"cycle to bring it in line."
         )
 
     return written
