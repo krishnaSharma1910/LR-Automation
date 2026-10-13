@@ -786,6 +786,11 @@ def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
         f"Duplicate Records   : {attendance_stats['duplicate_records']}"
     )
 
+    Logger.success(
+        f"Same connection counted once (two devices, same minute) : "
+        f"{attendance_stats['same_connection_copies']}"
+    )
+
     # =====================================================
     # STEP 5 : Attendance Rules
     # =====================================================
