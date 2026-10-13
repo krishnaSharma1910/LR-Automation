@@ -51,6 +51,7 @@ Author:
 """
 
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -329,6 +330,22 @@ def _clean_phase(value) -> str | None:
     return value or None
 
 
+def _counts_as_spoc(spoc_tag, phase: str | None) -> bool:
+    """
+    The master file tags some people SPOC who are also enrolled
+    trainees - it gives them a numbered phase ("Phase 2", "Phase
+    1+2") where a pure SPOC has none. They are participants whose
+    attendance counts, so they are not stored as SPOCs. Storing the
+    raw tag instead made every sync undo the 2026-09-01 fix for
+    exactly these people, and their September attendance was marked
+    Ignored.
+    """
+
+    enrolled = bool(phase) and bool(re.search(r"\d", phase))
+
+    return bool(spoc_tag) and not enrolled
+
+
 def _find_master_file() -> Path:
 
     master_file = next(
@@ -419,6 +436,7 @@ def sync_participants(
         seen_emails.add(email)
 
         phase = _clean_phase(row["program_phase"])
+        is_spoc = _counts_as_spoc(row["is_spoc"], phase)
 
         participant = existing_by_email.get(email)
 
@@ -428,7 +446,7 @@ def sync_participants(
                 company_id=company.id,
                 name=row["participant_name"],
                 email=email,
-                is_spoc=bool(row["is_spoc"]),
+                is_spoc=is_spoc,
                 is_active=True,
                 program_phase=phase
             )
@@ -470,8 +488,8 @@ def sync_participants(
             (
                 "is_spoc",
                 str(participant.is_spoc),
-                str(bool(row["is_spoc"])),
-                lambda: setattr(participant, "is_spoc", bool(row["is_spoc"]))
+                str(is_spoc),
+                lambda: setattr(participant, "is_spoc", is_spoc)
             ),
         ]
 
