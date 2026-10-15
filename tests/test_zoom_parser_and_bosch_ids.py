@@ -84,6 +84,30 @@ def test_a_registrant_who_never_joined_does_not_flag_review():
     assert CompanyReport.build_review_lookup(_candidates(45)) == {"asha.menon@aon-seed.example"}
 
 
+def test_a_rejected_suggestion_is_remembered_for_that_cycle_and_subject():
+    seed_sandbox()
+    session = get_sandbox_session()
+    try:
+        cycle, _ = write_path.get_or_create_reporting_cycle(
+            session, cohort="6", phase="2", month="September", year="2026"
+        )
+        session.commit()
+        lookup = write_path.build_technology_lookup(session)
+        write_path.write_unmatched_attendees(
+            session, ignored_df=pd.DataFrame(), name_unmatched_df=pd.DataFrame(),
+            name_suggestions_df=_candidates(7).assign(zoom_email=["PoojaK@nasscomfoundation.org"]),
+            technology_name="LMS", technology_lookup=lookup, reporting_cycle=cycle, batch_run_file=None,
+        )
+        row = session.query(UnmatchedAttendee).one()
+        row.review_status = "rejected"
+        session.commit()
+
+        assert write_path.rejected_review_emails(session, cycle, "LMS") == {"poojak@nasscomfoundation.org"}
+        assert write_path.rejected_review_emails(session, cycle, "AI") == set()
+    finally:
+        session.close()
+
+
 def test_a_registrant_who_never_joined_is_kept_but_not_queued():
     seed_sandbox()
     session = get_sandbox_session()

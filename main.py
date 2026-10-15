@@ -424,6 +424,17 @@ def _reconcile_and_report(
         )
     )
 
+    # A suggestion a reviewer already rejected stays rejected when
+    # the file is processed again; it no longer flags anyone "Review".
+    rejected = write_path.rejected_review_emails(
+        db_session, reporting_cycle, technology
+    )
+
+    if rejected and not name_suggestions_df.empty:
+        name_suggestions_df = name_suggestions_df[
+            ~name_suggestions_df["zoom_email"].str.strip().str.lower().isin(rejected)
+        ]
+
     Logger.success(
         f"Name-Based Leads Found : "
         f"{name_suggestions_df['zoom_email'].nunique()}"

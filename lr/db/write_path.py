@@ -381,6 +381,33 @@ def write_attendance(
 # Unmatched attendees (the reconciliation review queue)
 # =========================================================
 
+def rejected_review_emails(
+    session, reporting_cycle: ReportingCycle, technology_name: str
+) -> set:
+    """
+    Attendees a reviewer already rejected for this cycle and
+    subject. Reprocessing the file must not suggest them again -
+    Pooja Kumari (an organiser) kept turning Pooja's September 2026
+    LMS cell back into "Review" after being rejected.
+    """
+
+    technology = build_technology_lookup(session).get(normalize_text(technology_name))
+
+    if technology is None:
+        return set()
+
+    return {
+        email.strip().lower()
+        for email in session.execute(
+            select(UnmatchedAttendee.raw_email).where(
+                UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
+                UnmatchedAttendee.technology_id == technology.id,
+                UnmatchedAttendee.review_status == "rejected",
+            )
+        ).scalars()
+    }
+
+
 def write_unmatched_attendees(
     session,
     ignored_df,
