@@ -77,7 +77,8 @@ class DuplicateHandler:
         """
         Removes the shorter row of every pair for the same email
         whose join and leave times are both within
-        SAME_CONNECTION_SECONDS of each other. Rows without readable
+        SAME_CONNECTION_SECONDS of each other and which run at the
+        same time (a back-to-back reconnect is kept). Rows without readable
         times (e.g. LMS, which has none) are never removed.
         """
 
@@ -110,11 +111,19 @@ class DuplicateHandler:
                 if start is None or end is None:
                     continue
 
+                # Close times alone aren't enough: a quick reconnect
+                # (14:41-14:42 then 14:42-14:43) is one session after
+                # the other, not two devices, so the rows must also
+                # run at the same time.
                 twin = next(
                     (
                         other for other in kept
                         if abs((start - starts[other]).total_seconds()) <= SAME_CONNECTION_SECONDS
                         and abs((end - ends[other]).total_seconds()) <= SAME_CONNECTION_SECONDS
+                        and (
+                            (start, end) == (starts[other], ends[other])
+                            or min(end, ends[other]) > max(start, starts[other])
+                        )
                     ),
                     None,
                 )

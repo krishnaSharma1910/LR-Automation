@@ -68,6 +68,18 @@ def test_leaving_and_rejoining_is_added():
     assert stats["same_connection_copies"] == 0
 
 
+def test_a_quick_reconnect_is_added():
+    # Gayathri V, July RPA: 14:41-14:42 then 14:42-14:43 is one session
+    # after the other, even though both times are within a minute.
+    minutes, stats = _minutes(_rows(
+        ("Gayathri V", "vgayathri@slb.com", "23-07-2026 14:41", "23-07-2026 14:42", 2),
+        ("Gayathri V", "vgayathri@slb.com", "23-07-2026 14:42", "23-07-2026 14:43", 2),
+        ("Gayathri V", "vgayathri@slb.com", "23-07-2026 14:44", "23-07-2026 15:02", 19),
+    ))
+    assert minutes == {"vgayathri@slb.com": 23}
+    assert stats["same_connection_copies"] == 0
+
+
 def test_a_partial_overlap_is_still_added():
     # Roja M P, June AI: a second device that joined a minute later and
     # left earlier is not the same connection.
