@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { CircleCheckBig, MoreVertical, UserPlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { api, query } from '@/api/client'
+import { api, apiDownload, query } from '@/api/client'
 import { reconciliationChanged } from '@/api/invalidate'
 import type {
   Page,
@@ -11,6 +11,7 @@ import type {
   ReconciliationMapping,
   UnmatchedAttendee,
   UnmatchedAttendeeAction,
+  UpdatedReport,
 } from '@/api/types'
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { FilterSelect } from '@/components/FilterSelect'
@@ -65,6 +66,16 @@ const EMPTY_MESSAGE: Record<string, string> = {
   rejected: 'Nothing rejected',
 }
 
+/** "The September 2026 report was" / "The August 2026 and September 2026 reports were" */
+function reportsUpdated(reports: UpdatedReport[]) {
+  const periods = reports.map((r) => r.period)
+  const list =
+    periods.length > 1
+      ? `${periods.slice(0, -1).join(', ')} and ${periods[periods.length - 1]}`
+      : periods[0]
+  return `The ${list} ${periods.length > 1 ? 'reports were' : 'report was'} updated`
+}
+
 const MATCH_HEADER: Record<string, string> = {
   pending: 'Suggested match',
   approved: 'Approved match',
@@ -86,6 +97,30 @@ export default function ReconciliationPage() {
   const [rejecting, setRejecting] = useState<UnmatchedAttendee | null>(null)
   const [resetting, setResetting] = useState<UnmatchedAttendee | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const navigate = useNavigate()
+
+  /**
+   * The button on a confirmation: download the one report that
+   * changed, or open Reports when several did (or when the file
+   * needs regenerating).
+   */
+  function reportAction(reports: UpdatedReport[]) {
+    if (reports.length === 1) {
+      const [report] = reports
+      return {
+        label: 'Download',
+        onClick: () => {
+          apiDownload(
+            `/reporting-cycles/${report.reporting_cycle_id}/download`,
+            report.output_filename,
+          ).catch((err) =>
+            toast.error(err instanceof Error ? err.message : 'Download failed'),
+          )
+        },
+      }
+    }
+    return { label: 'Open Reports', onClick: () => navigate('/reports') }
+  }
 
   const setParam = useCallback(
     (key: string, value: string | null, resetPage = true) => {
@@ -144,18 +179,38 @@ export default function ReconciliationPage() {
 
       const count = result.resolved_unmatched_count ?? 0
       const warnings = result.excel_update_warnings ?? []
+      const reports = result.updated_reports ?? []
 
       if (warnings.length) {
-        toast.warning('Approved — but the report file was not updated', {
+        toast.warning('Approved — but a report file was not updated', {
           description: warnings.join('; '),
-          duration: 10000,
+          duration: 12000,
+          action: reports.length ? reportAction(reports) : undefined,
         })
-      } else {
+      } else if (reports.length) {
         toast.success(
-          count
-            ? `Approved — ${count} attendance ${count === 1 ? 'record' : 'records'} updated`
-            : 'Mapping approved',
+          `Approved — ${count} attendance ${count === 1 ? 'record' : 'records'} updated`,
+          {
+            description: `${reportsUpdated(reports)}. Download it to get the new numbers.`,
+            duration: 12000,
+            action: reportAction(reports),
+          },
         )
+      } else if (count) {
+        // The database is right, but there was no report file to patch.
+        toast.success(
+          `Approved — ${count} attendance ${count === 1 ? 'record' : 'records'} updated`,
+          {
+            description:
+              'No report file was found to update. Use Regenerate on the Reports page to include this.',
+            duration: 12000,
+            action: reportAction([]),
+          },
+        )
+      } else {
+        toast.success('Mapping approved', {
+          description: 'Future reports will count this email for this participant.',
+        })
       }
 
       reconciliationChanged()
@@ -177,11 +232,19 @@ export default function ReconciliationPage() {
       )
 
       // Rejecting also clears the "Review" this attendee put on
-      // someone's cell; say so if the report file couldn't be updated.
+      // someone's cell; say which report changed, or that it couldn't be.
+      const reports = result.updated_reports ?? []
+
       if (result.warning) {
         toast.warning('Marked as not a match — but the report file was not updated', {
           description: result.warning,
-          duration: 10000,
+          duration: 12000,
+        })
+      } else if (reports.length) {
+        toast.success('Marked as not a match', {
+          description: `The "Review" it caused was cleared. ${reportsUpdated(reports)}.`,
+          duration: 12000,
+          action: reportAction(reports),
         })
       } else {
         toast.success('Marked as not a match')
@@ -207,10 +270,18 @@ export default function ReconciliationPage() {
 
       // Resetting an approved row leaves its side effects in
       // place and says so. Never swallow this.
+      const reports = result.updated_reports ?? []
+
       if (result.warning) {
         toast.warning('Moved back to pending', {
           description: result.warning,
           duration: 10000,
+        })
+      } else if (reports.length) {
+        toast.success('Moved back to pending review', {
+          description: `"Review" was put back. ${reportsUpdated(reports)}.`,
+          duration: 12000,
+          action: reportAction(reports),
         })
       } else {
         toast.success('Moved back to pending review')

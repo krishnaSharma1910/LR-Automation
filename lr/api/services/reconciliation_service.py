@@ -136,20 +136,21 @@ def approve_mapping(
     db.commit()
     db.refresh(mapping)
 
-    resolved_count, excel_warnings = resolve_unmatched_for_email(
+    resolved_count, excel_warnings, updated_reports = resolve_unmatched_for_email(
         db, source_email, participant
     )
 
     result = _mapping_dict(mapping, participant)
     result["resolved_unmatched_count"] = resolved_count
     result["excel_update_warnings"] = excel_warnings
+    result["updated_reports"] = updated_reports
 
     return result
 
 
 def resolve_unmatched_for_email(
     db: Session, source_email: str, participant: Participant
-) -> tuple[int, list[str]]:
+) -> tuple[int, list[str], list[dict]]:
     """
     Finds every UnmatchedAttendee row for this source_email that
     hasn't already been resolved, and for each one: writes/updates
@@ -185,10 +186,11 @@ def resolve_unmatched_for_email(
     ).scalars().all()
 
     if not rows:
-        return 0, []
+        return 0, [], []
 
     now = datetime.now(timezone.utc)
     warnings: list[str] = []
+    updated: dict[int, dict] = {}
 
     for row in rows:
 
@@ -227,10 +229,13 @@ def resolve_unmatched_for_email(
         row.resolved_at = now
         row.review_status = "approved"
 
-        warning = _patch_report_cell(db, participant, technology, cycle, minutes)
+        report, warning = _patch_report_cell(db, participant, technology, cycle, minutes)
 
         if warning:
             warnings.append(warning)
+
+        if report:
+            updated[report["reporting_cycle_id"]] = report
 
     db.commit()
 
@@ -239,7 +244,7 @@ def resolve_unmatched_for_email(
         f"record(s) for {source_email} -> participant {participant.id}"
     )
 
-    return len(rows), warnings
+    return len(rows), warnings, list(updated.values())
 
 
 def _patch_report_cell(
@@ -249,14 +254,16 @@ def _patch_report_cell(
     cycle: ReportingCycle | None,
     minutes: int | str,
     fill=None,
-) -> str | None:
+) -> tuple[dict | None, str | None]:
     """
     Best-effort patch of the one cell this resolution affects in
     the already-generated report file for `cycle`, so a report
     someone downloads after an approval matches the database
     instead of still showing the old unmatched/blank state.
-    Returns a human-readable warning string on any failure, or
-    None on success (including "nothing to patch yet").
+    Returns (report, warning): the report it updated, for the app
+    to offer as a download, and a human-readable warning on any
+    failure. Both are None when there is nothing to patch yet (no
+    report generated for the cycle).
 
     Looks up BOTH the worksheet and the email to search for via
     this cycle's frozen ReportingCycleParticipant snapshot when
@@ -275,12 +282,12 @@ def _patch_report_cell(
     """
 
     if technology is None or cycle is None or not cycle.output_filename:
-        return None
+        return None, None
 
     output_path = (OUTPUT_DIR / cycle.output_filename).resolve()
 
     if OUTPUT_DIR.resolve() not in output_path.parents or not output_path.is_file():
-        return None
+        return None, None
 
     snapshot_row = None
 
@@ -304,7 +311,7 @@ def _patch_report_cell(
     company = db.get(Company, company_id)
 
     if company is None:
-        return None
+        return None, None
 
     participant_email = snapshot_row.email if snapshot_row else participant.email
 
@@ -322,7 +329,7 @@ def _patch_report_cell(
 
     except PermissionError:
 
-        return (
+        return None, (
             f"{cycle.output_filename}: couldn't update - the file looks "
             f"open in Excel. Close it and regenerate the cycle, or edit "
             f"the cell by hand."
@@ -332,9 +339,13 @@ def _patch_report_cell(
 
         Logger.warning(f"Reconciliation: report patch skipped - {exc}")
 
-        return f"{cycle.output_filename}: couldn't update - {exc}"
+        return None, f"{cycle.output_filename}: couldn't update - {exc}"
 
-    return None
+    return {
+        "reporting_cycle_id": cycle.id,
+        "period": f"{cycle.month} {cycle.year}",
+        "output_filename": cycle.output_filename,
+    }, None
 
 
 def reject_unmatched(
@@ -382,7 +393,7 @@ def reject_unmatched(
     if reason:
         row.reason = reason
 
-    warning = _swap_review_placeholder(db, row, clear=True)
+    report, warning = _swap_review_placeholder(db, row, clear=True)
 
     db.commit()
     db.refresh(row)
@@ -394,23 +405,26 @@ def reject_unmatched(
 
     result = _unmatched_row_dict(db, row)
     result["warning"] = warning
+    result["updated_reports"] = [report] if report else []
 
     return result
 
 
-def _swap_review_placeholder(db: Session, row: UnmatchedAttendee, clear: bool) -> str | None:
+def _swap_review_placeholder(
+    db: Session, row: UnmatchedAttendee, clear: bool
+) -> tuple[dict | None, str | None]:
     """
     The "Review" placeholder on this row's suggested participant,
     for this row's session: clear=True turns it into 0 / Absent
     (on reject), clear=False puts it back (on resetting a
     rejection). Only a placeholder is ever touched - a cell with
     real minutes is left alone - and nothing changes while another
-    pending attendee still suggests the same person. Returns a
-    warning if the report file couldn't be updated.
+    pending attendee still suggests the same person. Returns
+    (report, warning) as _patch_report_cell() does.
     """
 
     if row.suggested_participant_id is None:
-        return None
+        return None, None
 
     still_suggested = db.execute(
         select(UnmatchedAttendee.id).where(
@@ -423,7 +437,7 @@ def _swap_review_placeholder(db: Session, row: UnmatchedAttendee, clear: bool) -
     ).first()
 
     if still_suggested:
-        return None
+        return None, None
 
     record = db.execute(
         select(AttendanceRecord).where(
@@ -434,7 +448,7 @@ def _swap_review_placeholder(db: Session, row: UnmatchedAttendee, clear: bool) -
     ).scalar_one_or_none()
 
     if record is None:
-        return None
+        return None, None
 
     if clear and record.status == "Review":
         record.raw_minutes, record.status = 0, "Absent"
@@ -453,7 +467,7 @@ def _swap_review_placeholder(db: Session, row: UnmatchedAttendee, clear: bool) -
         record.raw_minutes, record.status = 0, "Review"
         value, fill = "Review", REVIEW_FILL
     else:
-        return None
+        return None, None
 
     return _patch_report_cell(
         db,
@@ -500,7 +514,7 @@ def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
     row.resolved_participant_id = None
     row.resolved_at = None
 
-    patch_warning = None if was_approved else _swap_review_placeholder(db, row, clear=False)
+    report, patch_warning = (None, None) if was_approved else _swap_review_placeholder(db, row, clear=False)
 
     db.commit()
     db.refresh(row)
@@ -518,6 +532,7 @@ def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
         "changed. Fix the attendance value directly if it's wrong."
         if was_approved else patch_warning
     )
+    result["updated_reports"] = [report] if report else []
 
     return result
 

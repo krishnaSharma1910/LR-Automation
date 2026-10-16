@@ -1742,6 +1742,11 @@ export interface components {
              * @default []
              */
             excel_update_warnings: string[];
+            /**
+             * Updated Reports
+             * @default []
+             */
+            updated_reports: components["schemas"]["UpdatedReport"][];
         };
         /** ReconciliationRejectRequest */
         ReconciliationRejectRequest: {
@@ -2001,6 +2006,11 @@ export interface components {
             resolved_at: string | null;
             /** Warning */
             warning?: string | null;
+            /**
+             * Updated Reports
+             * @default []
+             */
+            updated_reports: components["schemas"]["UpdatedReport"][];
         };
         /**
          * UnmatchedAttendeeOut
@@ -2065,6 +2075,19 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * UpdatedReport
+         * @description A report file an approve/reject just patched, so the app can
+         *     offer it for download straight away.
+         */
+        UpdatedReport: {
+            /** Reporting Cycle Id */
+            reporting_cycle_id: number;
+            /** Period */
+            period: string;
+            /** Output Filename */
+            output_filename: string;
         };
         /** UserCreateRequest */
         UserCreateRequest: {

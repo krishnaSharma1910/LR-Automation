@@ -50,6 +50,7 @@ export type SnapshotStatus = (typeof SNAPSHOT_STATUSES)[number]
 export type UnmatchedAttendee = Schemas['UnmatchedAttendeeOut']
 export type UnmatchedAttendeeAction = Schemas['UnmatchedAttendeeActionOut']
 export type ReconciliationMapping = Schemas['ReconciliationMappingOut']
+export type UpdatedReport = Schemas['UpdatedReport']
 export type ReconciliationApproveRequest =
   Schemas['ReconciliationApproveRequest']
 export type ReconciliationRejectRequest = Schemas['ReconciliationRejectRequest']

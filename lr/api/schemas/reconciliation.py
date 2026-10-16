@@ -3,6 +3,15 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
+class UpdatedReport(BaseModel):
+    """A report file an approve/reject just patched, so the app can
+    offer it for download straight away."""
+
+    reporting_cycle_id: int
+    period: str
+    output_filename: str
+
+
 class ReconciliationMappingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -26,6 +35,7 @@ class ReconciliationMappingOut(BaseModel):
     # mappings.
     resolved_unmatched_count: int = 0
     excel_update_warnings: list[str] = []
+    updated_reports: list[UpdatedReport] = []
 
 
 class ReconciliationApproveRequest(BaseModel):
@@ -127,3 +137,6 @@ class UnmatchedAttendeeActionOut(BaseModel):
     reviewed_by: str | None
     resolved_at: datetime | None
     warning: str | None = None
+    # Reports whose file this action just patched (a "Review"
+    # placeholder cleared on reject, or put back on reset).
+    updated_reports: list[UpdatedReport] = []
