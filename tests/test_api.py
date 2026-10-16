@@ -403,6 +403,17 @@ def test_list_reporting_cycles():
     assert {"June", "July", "August"} <= months
 
 
+def test_reporting_cycles_are_listed_newest_month_first():
+    # Sorting the month name as text gave August, July, June, October, September.
+    import calendar
+
+    number = {name.lower(): i for i, name in enumerate(calendar.month_name) if name}
+    items = client.get("/reporting-cycles?page_size=100").json()["items"]
+    keys = [(c["year"], number[c["month"].strip().lower()]) for c in items]
+
+    assert keys == sorted(keys, reverse=True)
+
+
 # ---------------------------------------------------------
 # Reconciliation
 # ---------------------------------------------------------
@@ -633,6 +644,7 @@ def test_approving_a_second_email_adds_to_minutes_on_the_registered_email(
         f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
     ).json()["items"]
     assert attendance[0]["raw_minutes"] == 72
+    assert isinstance(response.json()["updated_reports"], list)
 
 
 def test_reject_then_reset_unmatched_row(test_unmatched_attendee):
@@ -717,6 +729,9 @@ def test_rejecting_clears_the_review_it_caused_and_reset_restores_it(test_unmatc
     )
     assert reject.status_code == 200, reject.text
     assert _record_of(fixture) == (0, "Absent")
+    # Lists the report file it patched, if the cycle has one, so the
+    # app can offer it for download.
+    assert isinstance(reject.json()["updated_reports"], list)
 
     reset = client.post(f"/reconciliation/pending/{fixture['row_id']}/reset", json={})
     assert reset.status_code == 200, reset.text

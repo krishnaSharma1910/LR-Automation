@@ -1,4 +1,6 @@
-from sqlalchemy import and_, func, or_, select
+import calendar
+
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from config.settings import MASTER_DIR, OUTPUT_DIR
@@ -27,9 +29,25 @@ def list_reporting_cycles(db: Session, page: int, page_size: int):
         select(func.count()).select_from(ReportingCycle)
     ).scalar_one()
 
+    # Month is stored as its name, so sorting the column itself gave
+    # August, July, June, October, September. Newest first.
+    month_number = case(
+        *(
+            (func.lower(func.trim(ReportingCycle.month)) == name.lower(), number)
+            for number, name in enumerate(calendar.month_name)
+            if name
+        ),
+        else_=0,
+    )
+
     cycles = db.execute(
         select(ReportingCycle)
-        .order_by(ReportingCycle.year, ReportingCycle.month)
+        .order_by(
+            ReportingCycle.year.desc(),
+            month_number.desc(),
+            ReportingCycle.cohort,
+            ReportingCycle.phase,
+        )
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).scalars().all()
