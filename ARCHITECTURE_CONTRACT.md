@@ -1157,3 +1157,71 @@ are a fixed number from the database and this month stays live.
   built. If an earlier month's attendance changes afterwards (e.g. a
   reconciliation approval on July), later months' reports show the
   old number until they are regenerated.
+
+## Attendance reconciliation against the team's files, 2026-10
+
+The team had hand-edited all 25 companies' June-September reports. A
+cell-by-cell comparison against the raw Zoom/LMS files found the
+system and the team each wrong in different places. Applied to
+production on 2026-10-16: 56 identity matches, 229 corrected cells,
+September regenerated (identical, cell for cell, to the rehearsal).
+
+**Counting rules (decided by Krishna).**
+
+- A person's rows are added - leaving and rejoining is real time,
+  and so is a partial overlap.
+- The exception is the same connection reported twice (two devices):
+  join *and* leave within 60 seconds of each other *and* the two rows
+  running at the same time. Back-to-back reconnects (14:41-14:42 then
+  14:42-14:43) are added. `DuplicateHandler.drop_same_connection_copies()`.
+- Minutes under a matched alias are *added* to the person's own
+  minutes. `AttendanceUpdater` used to replace them, so someone who
+  joined as herself for 85 minutes and whose Bosch ID registered with 0
+  came out as 0.
+- A Zoom registrant who never joined (0 minutes) is recorded as
+  Ignored, "Registered but did not join". It never goes to review and
+  never turns a candidate's cell into "Review".
+- A suggestion rejected in the review queue stays rejected when its
+  file is reprocessed (`write_path.rejected_review_emails()`).
+- Bosch ID-style emails (`iff3kor@bosch.com`) go to review instead of
+  being ignored.
+
+**Bosch IDs: check the registration register, not names.**
+`data/master/WWRT - Cohort 6 - 27th May.xlsx` maps each Bosch ID login
+(column B) to the programme email (column I). It confirmed all 31 ID
+matches and named the owner of 16 more. It also showed that two
+first-name suggestions were wrong people: `bfs1cob` is Sundarrajan
+Abirami, not Murugesan; `eqg2kor` is Aishwarya S Hegde, not Saraswat.
+
+**Tools.** Both read a reviewed spreadsheet, validate every row before
+writing any (all or nothing), dry-run unless `--apply`, and are safe to
+rerun.
+
+- `python -m lr.db.identity_matches FILE --by NAME [--apply]` saves
+  approved matches as `ReconciliationMapping` rows and closes their
+  pending review rows. It doesn't touch attendance.
+- `python -m lr.db.attendance_corrections FILE --by NAME [--apply]`
+  sets a cell's minutes, never above the cap, and logs the old value,
+  the new value, the reason and who made it in `attendance_corrections`
+  (migration `a3c9e1f7b2d4`). `write_attendance()` won't overwrite a
+  corrected cell when its file is reprocessed. It warns instead.
+
+**How it was done, and what to repeat next time.**
+
+- Rehearse on a Neon branch reset from production. The first rehearsal
+  caught the alias-replacement bug *in the corrections list itself*:
+  applied directly, 213 "corrections" would have lowered some correct
+  production values.
+- Before the split, June and August Role Model data are stored under
+  the PLS row. A comparison must map one onto the other, or it misses
+  those cells.
+- Migrate production *before* pushing `main` (DEPLOYMENT.md
+  checklist). The schema guard returns 503 everywhere until they agree.
+- Long runs against Neon fail if the laptop sleeps ("server closed the
+  connection unexpectedly"). Each failed file rolls back cleanly, so
+  rerun only the files that failed, in a folder of their own, then
+  Regenerate.
+
+**Open:** rejecting a suggestion in the app leaves the candidate's
+cell showing "Review" until the file is reprocessed. The reject action
+should clear it.
