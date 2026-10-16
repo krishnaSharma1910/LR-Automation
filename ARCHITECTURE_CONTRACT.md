@@ -1222,6 +1222,10 @@ rerun.
   rerun only the files that failed, in a folder of their own, then
   Regenerate.
 
-**Open:** rejecting a suggestion in the app leaves the candidate's
-cell showing "Review" until the file is reprocessed. The reject action
-should clear it.
+**Rejecting clears the "Review" it caused** (fixed 2026-10-16).
+Rejecting a suggestion in the app sets the suggested participant's
+"Review" placeholder to 0 / Absent, in the database and the report,
+unless another pending attendee still suggests the same person for
+that session. Real minutes are never touched. Resetting the rejection
+puts the placeholder back, unless the cell has since been set with the
+corrections tool. `reconciliation_service._swap_review_placeholder()`.

@@ -7,12 +7,14 @@ from sqlalchemy.orm import Session, aliased
 from config.settings import OUTPUT_DIR
 from lr.core.logger import Logger
 from lr.reports.company_report import CompanyReport
+from lr.exporters.excel_styles import REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
 from lr.db.models import (
     ReconciliationMapping,
     Participant,
     Company,
     UnmatchedAttendee,
+    AttendanceCorrection,
     AttendanceRecord,
     Technology,
     ReportingCycle,
@@ -245,7 +247,8 @@ def _patch_report_cell(
     participant: Participant,
     technology: Technology | None,
     cycle: ReportingCycle | None,
-    minutes: int,
+    minutes: int | str,
+    fill=None,
 ) -> str | None:
     """
     Best-effort patch of the one cell this resolution affects in
@@ -314,14 +317,15 @@ def _patch_report_cell(
             technology_name=technology.name,
             minutes=minutes,
             max_minutes=technology.max_minutes,
+            **({"fill": fill} if fill is not None else {}),
         )
 
     except PermissionError:
 
         return (
             f"{cycle.output_filename}: couldn't update - the file looks "
-            f"open in Excel. Close it and re-approve, or edit the cell "
-            f"by hand."
+            f"open in Excel. Close it and regenerate the cycle, or edit "
+            f"the cell by hand."
         )
 
     except (KeyError, ValueError) as exc:
@@ -342,9 +346,14 @@ def reject_unmatched(
     without this, a genuinely unmatched attendee (a guest, a
     company POC who isn't on the roster, a one-off typo nobody
     can resolve) had no way to leave the review queue and would
-    sit there indefinitely. No attendance is written and no
-    report is touched - there's nothing to attribute this
-    attendance to.
+    sit there indefinitely. Nothing is attributed to anyone.
+
+    If this attendee was the reason their suggested participant's
+    cell shows "Review", that placeholder is cleared to 0 / Absent
+    in the database and in the report, unless another pending
+    attendee still suggests the same person for that session.
+    Pooja's September 2026 LMS cell stayed "Review" after the
+    organiser who caused it was rejected.
 
     Only valid from "pending" - an already-approved row has real
     side effects (an AttendanceRecord, a patched report cell)
@@ -373,6 +382,8 @@ def reject_unmatched(
     if reason:
         row.reason = reason
 
+    warning = _swap_review_placeholder(db, row, clear=True)
+
     db.commit()
     db.refresh(row)
 
@@ -381,7 +392,77 @@ def reject_unmatched(
         f"(id {row.id}) by {reviewed_by}"
     )
 
-    return _unmatched_row_dict(db, row)
+    result = _unmatched_row_dict(db, row)
+    result["warning"] = warning
+
+    return result
+
+
+def _swap_review_placeholder(db: Session, row: UnmatchedAttendee, clear: bool) -> str | None:
+    """
+    The "Review" placeholder on this row's suggested participant,
+    for this row's session: clear=True turns it into 0 / Absent
+    (on reject), clear=False puts it back (on resetting a
+    rejection). Only a placeholder is ever touched - a cell with
+    real minutes is left alone - and nothing changes while another
+    pending attendee still suggests the same person. Returns a
+    warning if the report file couldn't be updated.
+    """
+
+    if row.suggested_participant_id is None:
+        return None
+
+    still_suggested = db.execute(
+        select(UnmatchedAttendee.id).where(
+            UnmatchedAttendee.id != row.id,
+            UnmatchedAttendee.reporting_cycle_id == row.reporting_cycle_id,
+            UnmatchedAttendee.technology_id == row.technology_id,
+            UnmatchedAttendee.suggested_participant_id == row.suggested_participant_id,
+            UnmatchedAttendee.review_status == "pending",
+        )
+    ).first()
+
+    if still_suggested:
+        return None
+
+    record = db.execute(
+        select(AttendanceRecord).where(
+            AttendanceRecord.participant_id == row.suggested_participant_id,
+            AttendanceRecord.technology_id == row.technology_id,
+            AttendanceRecord.reporting_cycle_id == row.reporting_cycle_id,
+        )
+    ).scalar_one_or_none()
+
+    if record is None:
+        return None
+
+    if clear and record.status == "Review":
+        record.raw_minutes, record.status = 0, "Absent"
+        value, fill = 0, None
+    elif (
+        not clear
+        and record.status == "Absent"
+        and not record.raw_minutes
+        # A value set with the corrections tool is a deliberate decision.
+        and not db.execute(
+            select(AttendanceCorrection.id).where(
+                AttendanceCorrection.attendance_record_id == record.id
+            )
+        ).first()
+    ):
+        record.raw_minutes, record.status = 0, "Review"
+        value, fill = "Review", REVIEW_FILL
+    else:
+        return None
+
+    return _patch_report_cell(
+        db,
+        db.get(Participant, row.suggested_participant_id),
+        db.get(Technology, row.technology_id),
+        db.get(ReportingCycle, row.reporting_cycle_id),
+        value,
+        fill,
+    )
 
 
 def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
@@ -390,8 +471,9 @@ def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
     so it can be reviewed again - the correction path for a
     mistaken decision.
 
-    Resetting a REJECTED row is fully lossless (rejecting never
-    had a side effect to begin with). Resetting an APPROVED row
+    Resetting a REJECTED row puts back the "Review" placeholder
+    the rejection cleared, if the cell is still an untouched
+    0 / Absent. Resetting an APPROVED row
     is not: the AttendanceRecord it wrote and any report cell it
     patched are deliberately left as-is (silently reversing a
     database write and an Excel edit from here would be far
@@ -418,6 +500,8 @@ def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
     row.resolved_participant_id = None
     row.resolved_at = None
 
+    patch_warning = None if was_approved else _swap_review_placeholder(db, row, clear=False)
+
     db.commit()
     db.refresh(row)
 
@@ -432,7 +516,7 @@ def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
         "This person's attendance record and any report cell from the "
         "earlier approval were NOT reverted - only the review status "
         "changed. Fix the attendance value directly if it's wrong."
-        if was_approved else None
+        if was_approved else patch_warning
     )
 
     return result

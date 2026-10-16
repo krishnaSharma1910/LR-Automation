@@ -667,7 +667,7 @@ def test_reject_then_reset_unmatched_row(test_unmatched_attendee):
     )
     assert reset.status_code == 200, reset.text
     assert reset.json()["review_status"] == "pending"
-    assert reset.json()["warning"] is None  # rejecting never had a side effect
+    assert reset.json()["warning"] is None  # no suggested participant, nothing to restore
 
     pending_view = client.get(
         f"/reconciliation/pending?technology_id={fixture['technology_id']}"
@@ -681,6 +681,55 @@ def test_reject_then_reset_unmatched_row(test_unmatched_attendee):
         json={"reviewed_by": "pytest"},
     )
     assert reset_again.status_code == 409
+
+
+def _suggest_with_record(fixture, minutes, status):
+    session = get_session()
+    session.get(UnmatchedAttendee, fixture["row_id"]).suggested_participant_id = fixture["participant_id"]
+    session.add(AttendanceRecord(
+        participant_id=fixture["participant_id"],
+        technology_id=fixture["technology_id"],
+        reporting_cycle_id=fixture["reporting_cycle_id"],
+        raw_minutes=minutes,
+        status=status,
+    ))
+    session.commit()
+    session.close()
+
+
+def _record_of(fixture):
+    items = client.get(
+        f"/attendance?participant_id={fixture['participant_id']}"
+        f"&technology_id={fixture['technology_id']}"
+        f"&reporting_cycle_id={fixture['reporting_cycle_id']}"
+    ).json()["items"]
+    return items[0]["raw_minutes"], items[0]["status"]
+
+
+def test_rejecting_clears_the_review_it_caused_and_reset_restores_it(test_unmatched_attendee):
+    # Pooja's September 2026 LMS cell stayed "Review" after the
+    # organiser whose minutes caused it was rejected.
+    fixture = test_unmatched_attendee
+    _suggest_with_record(fixture, 0, "Review")
+
+    reject = client.post(
+        f"/reconciliation/pending/{fixture['row_id']}/reject", json={"reason": "organiser"}
+    )
+    assert reject.status_code == 200, reject.text
+    assert _record_of(fixture) == (0, "Absent")
+
+    reset = client.post(f"/reconciliation/pending/{fixture['row_id']}/reset", json={})
+    assert reset.status_code == 200, reset.text
+    assert _record_of(fixture) == (0, "Review")
+
+
+def test_rejecting_never_touches_real_minutes(test_unmatched_attendee):
+    fixture = test_unmatched_attendee
+    _suggest_with_record(fixture, 45, "Present")
+
+    reject = client.post(f"/reconciliation/pending/{fixture['row_id']}/reject", json={})
+    assert reject.status_code == 200, reject.text
+    assert _record_of(fixture) == (45, "Present")
 
 
 def test_reset_approved_row_warns_about_side_effects(test_unmatched_attendee):

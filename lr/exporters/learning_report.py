@@ -171,8 +171,9 @@ class LearningReport:
         worksheet_name: str,
         participant_email: str,
         technology_name: str,
-        minutes: int,
+        minutes: int | str,
         max_minutes: int | None,
+        fill=CORRECTED_FILL,
     ) -> None:
         """
         Updates a single participant's attendance cell in an
@@ -192,7 +193,8 @@ class LearningReport:
 
         Marks the cell CORRECTED_FILL, same as an automatic
         email-reconciliation fix, since a human just confirmed
-        this attendance by hand.
+        this attendance by hand. Resetting a rejection passes
+        "Review" and REVIEW_FILL to put the placeholder back.
 
         Raises KeyError if the worksheet or participant row
         isn't found, ValueError if the technology has no column
@@ -242,7 +244,7 @@ class LearningReport:
 
         cell = worksheet.cell(row=row_number, column=technology_column)
         cell.value = CompanyReport.apply_cap(minutes, max_minutes)
-        cell.fill = CORRECTED_FILL
+        cell.fill = fill
 
         CompanyReport.calculate_totals(worksheet)
 

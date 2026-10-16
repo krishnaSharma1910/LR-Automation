@@ -171,11 +171,21 @@ export default function ReconciliationPage() {
     setBusyId(row.id)
 
     try {
-      await api<UnmatchedAttendeeAction>(
+      const result = await api<UnmatchedAttendeeAction>(
         `/reconciliation/pending/${row.id}/reject`,
         { method: 'POST', body: { reason } },
       )
-      toast.success('Marked as not a match')
+
+      // Rejecting also clears the "Review" this attendee put on
+      // someone's cell; say so if the report file couldn't be updated.
+      if (result.warning) {
+        toast.warning('Marked as not a match — but the report file was not updated', {
+          description: result.warning,
+          duration: 10000,
+        })
+      } else {
+        toast.success('Marked as not a match')
+      }
       setRejecting(null)
       reconciliationChanged()
       refetch()
