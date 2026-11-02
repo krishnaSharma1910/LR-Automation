@@ -7,9 +7,9 @@ import { cn } from '@/lib/utils'
 import { UserMenu } from './UserMenu'
 
 /**
- * Fixed-width rail on the chrome plane, separated from the main
- * panel by a border rather than a shadow so the two surfaces read
- * as distinct planes.
+ * Fixed-width rail that sits directly on the page background -
+ * no divider - so the content cards read as boards floating on
+ * one continuous surface rather than a panel boxed off from it.
  *
  * Collapsed, it keeps the icons and drops the labels. It is not
  * hidden entirely: navigation you cannot see is navigation you
@@ -22,7 +22,7 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        'bg-sidebar border-sidebar-border flex shrink-0 flex-col border-r transition-[width] duration-300',
+        'flex shrink-0 flex-col transition-[width] duration-300',
         sidebarCollapsed ? 'w-[68px]' : 'w-[248px]',
       )}
     >

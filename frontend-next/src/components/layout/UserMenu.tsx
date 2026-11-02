@@ -16,7 +16,7 @@ export function UserMenu({ collapsed }: { collapsed: boolean }) {
   const initial = (displayName || email || '?').charAt(0).toUpperCase()
 
   return (
-    <div className="border-sidebar-border border-t p-3">
+    <div className="p-3">
       <DropdownMenu>
         <DropdownMenuTrigger
           className={cn(

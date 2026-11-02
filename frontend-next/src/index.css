@@ -154,30 +154,15 @@
        to carry white text, in both modes. */
     --accent-contrast: #ffffff;
 
-    /* Derived from whichever palette is active, so a palette only
-       has to name its two colours. */
-    --accent-hover: color-mix(in oklch, var(--accent) 86%, black);
-    --accent-soft: color-mix(in oklch, var(--accent) 10%, white);
-    --accent-gradient: linear-gradient(
-        135deg,
-        var(--accent) 0%,
-        color-mix(in oklch, var(--accent) 55%, var(--accent-2)) 100%
-    );
-
     /* Chart palette, used in this order so the same series gets
        the same colour across every chart on the page. The first
        two follow the palette; the rest are chosen per palette so
        no two series ever share a hue. */
-    --chart-1: var(--accent);
-    --chart-2: var(--accent-2);
     --chart-3: #f59e0b;
     --chart-4: #10b981;
     --chart-5: #ec4899;
     --chart-6: #64748b;
     --chart-7: #cbd2dd;
-
-    --bg-glow-1: color-mix(in oklch, var(--accent) 9%, transparent);
-    --bg-glow-2: color-mix(in oklch, var(--accent-2) 8%, transparent);
 
     --radius: 12px;
     --radius-lg-token: 20px;
@@ -189,7 +174,6 @@
     --shadow-sm: 0 1px 2px rgba(15, 18, 34, 0.04), 0 2px 8px -2px rgba(15, 18, 34, 0.06);
     --shadow-md: 0 2px 4px rgba(15, 18, 34, 0.04), 0 16px 40px -12px rgba(15, 18, 34, 0.16);
     --shadow-lift: 0 4px 8px -2px rgba(15, 18, 34, 0.05), 0 18px 36px -12px rgba(15, 18, 34, 0.18);
-    --shadow-accent: 0 6px 20px -6px color-mix(in oklch, var(--accent) 55%, transparent);
 
     /* Motion. Two easings do almost all the work: ease-out for
        things entering (decelerating into place) and ease-spring
@@ -230,21 +214,48 @@
     --chrome-text-muted: #9a9fb8;
     --chrome-hover-bg: #191b25;
 
-    --accent-hover: color-mix(in oklch, var(--accent) 84%, white);
-    --accent-soft: color-mix(in oklch, var(--accent) 17%, transparent);
-
     --chart-6: #8b90a8;
     --chart-7: #343747;
-
-    --bg-glow-1: color-mix(in oklch, var(--accent) 16%, transparent);
-    --bg-glow-2: color-mix(in oklch, var(--accent-2) 10%, transparent);
 
     --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 1px 2px rgba(0, 0, 0, 0.5);
     --shadow-md: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 40px -12px rgba(0, 0, 0, 0.7);
     --shadow-lift: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 18px 36px -12px rgba(0, 0, 0, 0.75);
-    --shadow-accent: 0 6px 22px -6px color-mix(in oklch, var(--accent) 60%, transparent);
 
     color-scheme: dark;
+}
+
+/* ---------------------------------------------------------
+   Colours derived from the active palette, so a palette only has
+   to name its two colours.
+
+   Declared on any element carrying data-accent, not just <html>:
+   a custom property that references another is resolved where it
+   is declared, so a region that pins its own palette (the sign-in
+   page is always NF Maroon) has to recompute these locally or it
+   would inherit gradients built from the page-wide palette.
+   --------------------------------------------------------- */
+:root,
+[data-accent] {
+    --accent-hover: color-mix(in oklch, var(--accent) 86%, black);
+    --accent-soft: color-mix(in oklch, var(--accent) 10%, white);
+    --accent-gradient: linear-gradient(
+        135deg,
+        var(--accent) 0%,
+        color-mix(in oklch, var(--accent) 55%, var(--accent-2)) 100%
+    );
+    --chart-1: var(--accent);
+    --chart-2: var(--accent-2);
+    --bg-glow-1: color-mix(in oklch, var(--accent) 9%, transparent);
+    --bg-glow-2: color-mix(in oklch, var(--accent-2) 8%, transparent);
+    --shadow-accent: 0 6px 20px -6px color-mix(in oklch, var(--accent) 55%, transparent);
+}
+[data-theme="dark"],
+[data-theme="dark"][data-accent] {
+    --accent-hover: color-mix(in oklch, var(--accent) 84%, white);
+    --accent-soft: color-mix(in oklch, var(--accent) 17%, transparent);
+    --bg-glow-1: color-mix(in oklch, var(--accent) 16%, transparent);
+    --bg-glow-2: color-mix(in oklch, var(--accent-2) 10%, transparent);
+    --shadow-accent: 0 6px 22px -6px color-mix(in oklch, var(--accent) 60%, transparent);
 }
 
 /* ---------------------------------------------------------

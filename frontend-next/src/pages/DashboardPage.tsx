@@ -58,6 +58,16 @@ function runDuration(run: BatchRun): string | null {
   return minutes < 1 ? 'under a minute' : `${minutes} min`
 }
 
+/** Just the time when a run finished the day it started - the date
+ * is already in the column beside it. */
+function completedLabel(run: BatchRun): string {
+  const started = formatDateTime(run.started_at)
+  const completed = formatDateTime(run.completed_at)
+  const [startDay] = started.split(', ')
+  const [endDay, endTime] = completed.split(', ')
+  return endTime && startDay === endDay ? endTime : completed
+}
+
 export default function DashboardPage() {
   // Active, non-SPOC only. A SPOC attends but must never count
   // toward a tally, and an inactive participant has left.
@@ -157,7 +167,7 @@ export default function DashboardPage() {
                       {formatDateTime(run.started_at)}
                     </TableCell>
                     <TableCell className="text-muted-foreground text-[12.5px] whitespace-nowrap">
-                      {formatDateTime(run.completed_at)}
+                      {completedLabel(run)}
                     </TableCell>
                   </TableRow>
                 ))}

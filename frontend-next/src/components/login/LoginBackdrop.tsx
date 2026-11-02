@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 
 /**
- * The moving backdrop behind the sign-in card: two families of
+ * The moving backdrop behind the sign-in page: two families of
  * flowing lines, each with a bright segment travelling along it,
  * plus a few outlined shapes drifting slowly at the edges.
  *
@@ -13,7 +13,7 @@ import type { CSSProperties } from 'react'
 
 const VIEW_W = 1200
 const VIEW_H = 800
-const LINES = 12
+const LINES = 8
 
 interface FlowLine {
   d: string
@@ -28,21 +28,21 @@ interface FlowLine {
 function buildLines(offset: number): FlowLine[] {
   return Array.from({ length: LINES }, (_, i) => {
     const t = i / (LINES - 1)
-    const y = 60 + offset + i * 58
+    const y = 90 + offset + i * 82
 
     return {
       d: `M -120 ${y} C 280 ${y - 240 + i * 7}, 760 ${y + 280 - i * 9}, ${VIEW_W + 120} ${y - 80}`,
       width: 0.8 + t * 0.9,
-      trackOpacity: 0.035 + t * 0.04,
-      glowOpacity: 0.14 + t * 0.24,
-      duration: 20 + ((i * 7) % 14),
-      delay: -((i * 3.7) % 20),
+      trackOpacity: 0.03 + t * 0.03,
+      glowOpacity: 0.1 + t * 0.16,
+      duration: 38 + ((i * 7) % 18),
+      delay: -((i * 5.3) % 40),
     }
   })
 }
 
 const FAMILY_A = buildLines(0)
-const FAMILY_B = buildLines(30)
+const FAMILY_B = buildLines(40)
 
 function LineFamily({
   lines,
@@ -65,7 +65,7 @@ function LineFamily({
             stroke={color}
             strokeWidth={line.width + 0.6}
             strokeOpacity={line.glowOpacity}
-            strokeDasharray="0.16 0.84"
+            strokeDasharray="0.12 0.88"
             style={{
               animation: `path-flow ${line.duration}s linear ${line.delay}s infinite`,
             }}
@@ -92,8 +92,6 @@ const SHAPES: {
   { shape: 'triangle', className: 'bottom-[16%] left-[14%]', size: 52, duration: 24, dx: 34, dy: 20, rot: -60 },
   { shape: 'plus', className: 'bottom-[22%] right-[9%]', size: 30, duration: 20, dx: -20, dy: -28, rot: 90 },
   { shape: 'circle', className: 'top-[48%] left-[4%]', size: 14, duration: 18, dx: 18, dy: -36, rot: 0 },
-  { shape: 'circle', className: 'top-[8%] left-[46%]', size: 10, duration: 21, dx: -22, dy: 24, rot: 0 },
-  { shape: 'square', className: 'bottom-[8%] left-[52%]', size: 22, duration: 28, dx: 28, dy: -18, rot: -80 },
 ]
 
 function ShapeGlyph({ shape, size }: { shape: Shape; size: number }) {
@@ -149,14 +147,14 @@ export function LoginBackdrop() {
         className="absolute -top-40 -left-40 size-[38rem] rounded-full blur-3xl"
         style={{
           background: 'color-mix(in oklch, var(--accent) 22%, transparent)',
-          animation: 'glow-pulse 12s ease-in-out infinite',
+          animation: 'glow-pulse 20s ease-in-out infinite',
         }}
       />
       <div
         className="absolute -right-40 -bottom-48 size-[40rem] rounded-full blur-3xl"
         style={{
           background: 'color-mix(in oklch, var(--accent-2) 18%, transparent)',
-          animation: 'glow-pulse 14s ease-in-out -6s infinite',
+          animation: 'glow-pulse 24s ease-in-out -9s infinite',
         }}
       />
 
@@ -187,13 +185,13 @@ export function LoginBackdrop() {
       {SHAPES.map((item, index) => (
         <div
           key={index}
-          className={`text-primary/25 absolute ${item.className}`}
+          className={`text-primary/20 absolute ${item.className}`}
           style={
             {
               '--dx': `${item.dx}px`,
               '--dy': `${item.dy}px`,
               '--rot': `${item.rot}deg`,
-              animation: `shape-drift ${item.duration}s ease-in-out ${-index * 2.3}s infinite`,
+              animation: `shape-drift ${item.duration * 1.8}s ease-in-out ${-index * 4}s infinite`,
             } as CSSProperties
           }
         >

@@ -23,6 +23,7 @@ const API_PREFIXES = [
   '/batch',
   '/analytics',
   '/users',
+  '/deep-mentoring',
   '/health',
   '/openapi.json',
 ]

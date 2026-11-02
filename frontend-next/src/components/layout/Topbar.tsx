@@ -25,7 +25,7 @@ export function Topbar() {
   const ThemeIcon = theme === 'dark' ? Sun : Moon
 
   return (
-    <header className="bg-sidebar/80 border-sidebar-border grid h-16 backdrop-blur-xl shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b px-4">
+    <header className="bg-card/85 border-border/70 mx-7 mt-3 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 rounded-2xl border px-3 shadow-sm backdrop-blur-xl">
       <div className="flex min-w-0 items-center gap-2">
         <Button
           variant="ghost"
