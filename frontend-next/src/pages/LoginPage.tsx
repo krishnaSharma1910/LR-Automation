@@ -9,9 +9,9 @@ import { Label } from '@/components/ui/label'
 import { useTheme } from '@/theme/theme-context'
 
 /**
- * Two halves: the sign-in card over a slow, quiet animated
- * backdrop on the left, and a brand image panel on the right
- * (hidden on narrow screens, where the card stands alone).
+ * One centred card over a slow, quiet animated backdrop, split
+ * into the sign-in form and a brand image panel of the same
+ * height (the panel hides on narrow screens).
  *
  * Follows the app's light/dark mode, but not its palette - see
  * the comment on the wrapper.
@@ -56,27 +56,30 @@ export default function LoginPage() {
     <div
       data-accent="maroon"
       data-theme={theme}
-      className="bg-background text-foreground grid min-h-svh lg:grid-cols-2"
+      className="bg-background text-foreground relative flex min-h-svh flex-col items-center justify-center overflow-hidden px-4 py-10"
     >
-      <div className="relative flex flex-col items-center justify-center overflow-hidden px-4 py-10">
-        <LoginBackdrop />
+      <LoginBackdrop />
 
-        <Button
-          ref={themeButtonRef}
-          variant="ghost"
-          size="icon"
-          className="bg-card/60 absolute top-5 right-5 rounded-xl backdrop-blur lg:hidden"
-          onClick={() =>
-            setTheme(theme === 'dark' ? 'light' : 'dark', themeButtonRef.current)
-          }
-          aria-label="Toggle light or dark theme"
-          title="Toggle light / dark"
-        >
-          <ThemeIcon className="size-[18px]" strokeWidth={1.7} />
-        </Button>
+      <Button
+        ref={themeButtonRef}
+        variant="ghost"
+        size="icon"
+        className="bg-card/60 absolute top-5 right-5 rounded-xl backdrop-blur"
+        onClick={() =>
+          setTheme(theme === 'dark' ? 'light' : 'dark', themeButtonRef.current)
+        }
+        aria-label="Toggle light or dark theme"
+        title="Toggle light / dark"
+      >
+        <ThemeIcon className="size-[18px]" strokeWidth={1.7} />
+      </Button>
 
-        <div className="animate-view-enter relative w-full max-w-[420px]">
-          <div className="border-border/70 bg-card/80 rounded-[28px] border p-8 shadow-md backdrop-blur-xl sm:p-10">
+      <div className="animate-view-enter relative w-full max-w-[420px] md:max-w-[920px]">
+        {/* One card, two halves: the form, and an image panel of the
+            same height. Below md the panel drops away and the form
+            card stands alone. */}
+        <div className="border-border/70 bg-card/85 grid overflow-hidden rounded-[28px] border shadow-md backdrop-blur-xl md:grid-cols-2">
+          <div className="p-8 sm:p-10">
             <div className="mb-8 flex flex-col items-center text-center">
               <div className="bg-accent-gradient text-primary-foreground shadow-accent font-heading mb-5 flex size-14 items-center justify-center rounded-2xl text-lg font-bold tracking-tight">
                 LR
@@ -157,70 +160,49 @@ export default function LoginPage() {
             </form>
           </div>
 
-          <p className="text-muted-foreground mt-6 text-center text-[12.5px]">
-            Access is restricted to{' '}
-            <strong className="text-foreground font-medium">
-              @nasscomfoundation.org
-            </strong>{' '}
-            accounts.
-          </p>
-        </div>
-      </div>
-
-      {/* Image panel. Placeholder until artwork is supplied - swap
-          the inner frame for an <img className="size-full
-          object-cover"> and keep the rounded panel around it. */}
-      <div className="hidden p-4 lg:block">
-        {/* The light-mode NF pair, fixed: dark mode's lifted maroon
-            reads pink at this size, and the panel is brand, not UI. */}
-        <div
-          className="relative flex h-full flex-col overflow-hidden rounded-[32px] p-10 text-white"
-          style={{
-            background: 'linear-gradient(140deg, #6e1431 0%, #8e1b3f 45%, #b8452c 100%)',
-          }}
-        >
+          {/* Image panel. Placeholder until artwork is supplied - swap
+              the dashed frame for an <img className="absolute inset-0
+              size-full object-cover"> and drop the frame. The fixed
+              light-mode NF pair: dark mode's lifted maroon reads pink
+              at this size, and the panel is brand, not UI. */}
           <div
-            aria-hidden
-            className="absolute -top-24 -right-24 size-96 rounded-full bg-white/10 blur-2xl"
-          />
-          <div
-            aria-hidden
-            className="absolute -bottom-32 -left-16 size-96 rounded-full bg-black/10 blur-2xl"
-          />
+            className="relative hidden flex-col overflow-hidden p-6 text-white md:flex"
+            style={{
+              background:
+                'linear-gradient(140deg, #6e1431 0%, #8e1b3f 45%, #b8452c 100%)',
+            }}
+          >
+            <div
+              aria-hidden
+              className="absolute -top-20 -right-20 size-72 rounded-full bg-white/10 blur-2xl"
+            />
+            <div
+              aria-hidden
+              className="absolute -bottom-24 -left-12 size-72 rounded-full bg-black/10 blur-2xl"
+            />
 
-          <div className="relative flex items-center justify-between">
-            <span className="font-heading text-[15px] font-bold tracking-tight">
-              Nasscom Foundation
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="rounded-xl text-white hover:bg-white/15 hover:text-white"
-              onClick={(event) =>
-                setTheme(theme === 'dark' ? 'light' : 'dark', event.currentTarget)
-              }
-              aria-label="Toggle light or dark theme"
-              title="Toggle light / dark"
-            >
-              <ThemeIcon className="size-[18px]" strokeWidth={1.7} />
-            </Button>
-          </div>
+            <div className="relative flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-white/35 bg-white/5 text-white/80">
+              <ImageIcon className="size-11" strokeWidth={1.3} />
+              <span className="text-[13px] font-medium">Image placeholder</span>
+            </div>
 
-          <div className="relative my-8 flex flex-1 flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-white/35 bg-white/5 text-white/80">
-            <ImageIcon className="size-12" strokeWidth={1.3} />
-            <span className="text-[13px] font-medium">Image placeholder</span>
-          </div>
-
-          <div className="relative max-w-md space-y-2">
-            <h2 className="text-[26px] leading-tight font-bold">
-              Every session, every participant, one place.
-            </h2>
-            <p className="text-[14px] leading-relaxed text-white/80">
-              Track participation, reconcile attendance, and generate reports for every
-              company in the programme.
-            </p>
+            <div className="relative mt-6 space-y-1.5 px-1">
+              <h2 className="text-[20px] leading-snug font-bold">
+                Every session, every participant, one place.
+              </h2>
+              <p className="text-[13px] leading-relaxed text-white/80">
+                Track participation, reconcile attendance, and generate reports for every
+                company in the programme.
+              </p>
+            </div>
           </div>
         </div>
+
+        <p className="text-muted-foreground mt-6 text-center text-[12.5px]">
+          Access is restricted to{' '}
+          <strong className="text-foreground font-medium">@nasscomfoundation.org</strong>{' '}
+          accounts.
+        </p>
       </div>
     </div>
   )
