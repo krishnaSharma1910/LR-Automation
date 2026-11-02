@@ -54,12 +54,18 @@ export function EmptyState({
   icon?: ReactNode
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-      <div className="bg-muted text-muted-foreground flex size-11 items-center justify-center rounded-2xl">
-        {icon ?? <Inbox className="size-5" strokeWidth={1.7} />}
+    <div className="flex flex-col items-center gap-4 px-6 py-14 text-center">
+      {/* Concentric rings behind the icon, so an empty panel looks
+          deliberately quiet rather than broken. */}
+      <div className="relative flex size-24 items-center justify-center">
+        <span className="border-primary/10 absolute inset-0 rounded-full border" />
+        <span className="border-primary/15 bg-primary/[0.03] absolute inset-3 rounded-full border" />
+        <span className="bg-accent-gradient text-primary-foreground shadow-accent relative flex size-12 items-center justify-center rounded-2xl">
+          {icon ?? <Inbox className="size-5" strokeWidth={1.8} />}
+        </span>
       </div>
       <div className="space-y-1">
-        <p className="text-sm font-medium">{title}</p>
+        <p className="font-heading text-[15px] font-semibold">{title}</p>
         {hint && (
           <p className="text-muted-foreground max-w-sm text-[13px]">{hint}</p>
         )}

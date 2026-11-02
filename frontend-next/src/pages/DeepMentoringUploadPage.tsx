@@ -194,14 +194,16 @@ export default function DeepMentoringUploadPage() {
                   }}
                   onDrop={handleDrop}
                   className={cn(
-                    'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors duration-200',
+                    'group/drop flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-all duration-300',
                     dragging
-                      ? 'border-primary bg-primary/8'
-                      : 'border-border hover:border-primary/50 hover:bg-muted/40',
+                      ? 'border-primary bg-primary/8 scale-[1.01]'
+                      : 'border-primary/25 bg-primary/[0.025] hover:border-primary/60 hover:bg-primary/[0.05]',
                     uploading && 'pointer-events-none opacity-60',
                   )}
                 >
-                  <UploadCloud className="text-muted-foreground size-6" strokeWidth={1.7} />
+                  <span className="bg-accent-gradient text-primary-foreground shadow-accent mb-1 flex size-12 items-center justify-center rounded-2xl transition-transform duration-300 group-hover/drop:-translate-y-1">
+                    <UploadCloud className="size-6" strokeWidth={1.8} />
+                  </span>
                   <p className="text-[14px] font-medium">
                     {file ? file.name : 'Drop the Zoom export here, or click to browse'}
                   </p>

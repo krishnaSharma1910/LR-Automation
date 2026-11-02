@@ -133,11 +133,17 @@ export function TechnologyMinutesChart({ data }: { data: TechnologyMinutes[] }) 
   return (
     <ResponsiveContainer width="100%" height={300}>
       <BarChart data={data} margin={{ top: 22, right: 12, left: 4, bottom: 4 }}>
+        <defs>
+          <linearGradient id="tech-bar-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={1} />
+            <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0.55} />
+          </linearGradient>
+        </defs>
         <CartesianGrid vertical={false} stroke="var(--border)" strokeOpacity={0.6} />
         <XAxis dataKey="technology_name" interval={0} height={44} {...AXIS} />
         <YAxis width={48} tickFormatter={asHours} {...AXIS} />
         <Tooltip
-          cursor={{ fill: 'var(--muted)', opacity: 0.5 }}
+          cursor={{ fill: 'var(--accent)', opacity: 0.06, radius: 8 }}
           content={tooltipFor<TechnologyMinutes>((row) => (
             <TooltipShell
               title={row.technology_name}
@@ -151,8 +157,8 @@ export function TechnologyMinutesChart({ data }: { data: TechnologyMinutes[] }) 
         />
         <Bar
           dataKey="total_minutes"
-          fill="var(--chart-1)"
-          radius={[6, 6, 0, 0]}
+          fill="url(#tech-bar-fill)"
+          radius={[8, 8, 0, 0]}
           maxBarSize={54}
           animationDuration={600}
         >
@@ -192,6 +198,12 @@ export function CompanyEngagementChart({ data }: { data: CompanyEngagement[] }) 
         layout="vertical"
         margin={{ top: 4, right: 46, left: 8, bottom: 4 }}
       >
+        <defs>
+          <linearGradient id="company-bar-fill" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.55} />
+            <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={1} />
+          </linearGradient>
+        </defs>
         <CartesianGrid horizontal={false} stroke="var(--border)" strokeOpacity={0.6} />
         <XAxis type="number" domain={[0, 100]} tickFormatter={asPercent} {...AXIS} />
         <YAxis
@@ -204,7 +216,7 @@ export function CompanyEngagementChart({ data }: { data: CompanyEngagement[] }) 
           {...AXIS}
         />
         <Tooltip
-          cursor={{ fill: 'var(--muted)', opacity: 0.5 }}
+          cursor={{ fill: 'var(--accent)', opacity: 0.06, radius: 8 }}
           content={tooltipFor<CompanyEngagement>((row) => (
             <TooltipShell
               title={row.company_name}
@@ -216,11 +228,11 @@ export function CompanyEngagementChart({ data }: { data: CompanyEngagement[] }) 
             />
           ))}
         />
-        <Bar dataKey="attendance_rate" radius={[0, 6, 6, 0]} animationDuration={600}>
+        <Bar dataKey="attendance_rate" radius={[0, 8, 8, 0]} animationDuration={600}>
           {data.map((row, index) => (
             <Cell
               key={index}
-              fill="var(--chart-1)"
+              fill="url(#company-bar-fill)"
               fillOpacity={row.is_small_sample ? 0.4 : 1}
             />
           ))}
@@ -266,7 +278,7 @@ export function CycleTrendChart({ data }: { data: CycleEngagement[] }) {
           type="monotone"
           dataKey="total_minutes"
           stroke="var(--chart-1)"
-          strokeWidth={2}
+          strokeWidth={2.5}
           fill="url(#cycle-trend-fill)"
           dot={{ r: 3.5, fill: 'var(--surface)', strokeWidth: 2 }}
           activeDot={{ r: 5 }}
@@ -311,9 +323,9 @@ export function ParticipationSpreadChart({ data }: { data: CompanyShare[] }) {
         <Radar
           dataKey="count"
           stroke="var(--chart-1)"
-          strokeWidth={2}
+          strokeWidth={2.5}
           fill="var(--chart-1)"
-          fillOpacity={0.24}
+          fillOpacity={0.22}
           animationDuration={600}
         />
       </RadarChart>

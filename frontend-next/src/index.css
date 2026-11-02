@@ -1,7 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/plus-jakarta-sans";
 
 /* ---------------------------------------------------------
    Theming
@@ -12,7 +13,8 @@
    <html> by the inline script in index.html:
 
      data-theme="light|dark"            - surface/text palette
-     data-accent="violet|blue|emerald"  - brand + chart hues
+     data-accent="violet|blue|emerald|sunset|rose|maroon"
+                                        - palette: brand + chart hues
 
    shadcn ships a class-based dark variant (`.dark`). We point
    it at the data attribute instead: the existing app already
@@ -29,8 +31,11 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    /* Inter for everything you read, Plus Jakarta Sans for
+       everything you scan for - titles, headings and the big
+       numbers - so the two jobs look different at a glance. */
+    --font-heading: 'Plus Jakarta Sans Variable', 'Inter Variable', sans-serif;
+    --font-sans: 'Inter Variable', sans-serif;
 
     /* shadcn's semantic tokens, mapped onto the LR palette
        below. This is what makes every shadcn component pick up
@@ -83,6 +88,8 @@
     --color-danger: var(--danger);
     --color-danger-soft: var(--danger-soft);
 
+    --color-accent-2: var(--accent-2);
+
     --color-chart-1: var(--chart-1);
     --color-chart-2: var(--chart-2);
     --color-chart-3: var(--chart-3);
@@ -117,53 +124,72 @@
 }
 
 :root {
-    --bg: #f6f5fb;
+    /* Cool neutral greys rather than lavender: the palette colour
+       should come from the accent, not leak into every surface,
+       or nothing stands out against anything else. */
+    --bg: #f3f4f8;
     --surface: #ffffff;
     --surface-raised: #ffffff;
-    --border: #eae8f4;
-    --text: #16151f;
-    --text-muted: #6c6a80;
-    --text-faint: #a3a1b8;
+    --border: #e4e6ee;
+    --text: #0f1222;
+    --text-muted: #5a6078;
+    --text-faint: #979db2;
 
     --success: #067647;
-    --success-soft: #ecfdf3;
+    --success-soft: #e3f8ec;
     --warning: #b54708;
-    --warning-soft: #fffaeb;
-    --danger: #b42318;
-    --danger-soft: #fef3f2;
-    --neutral-soft: #f2f1f8;
+    --warning-soft: #fff4e0;
+    --danger: #c0261b;
+    --danger-soft: #feecea;
+    --neutral-soft: #eff1f6;
 
-    --chrome-bg: #f2f0fb;
-    --chrome-border: #e6e2f4;
-    --chrome-text: #16151f;
-    --chrome-text-muted: #726f88;
-    --chrome-hover-bg: #e7e3f7;
+    --chrome-bg: #ffffff;
+    --chrome-border: #e7e9f0;
+    --chrome-text: #0f1222;
+    --chrome-text-muted: #5a6078;
+    --chrome-hover-bg: #f1f2f7;
 
     /* Text that sits ON the accent. Fixed white rather than
-       derived: every accent below is a mid-to-dark tone chosen
+       derived: every palette below is a mid-to-dark tone chosen
        to carry white text, in both modes. */
     --accent-contrast: #ffffff;
 
-    /* Chart palette, used in this order so the same series gets
-       the same colour across every chart on the page. --chart-1
-       is overridden per accent; the rest stay fixed so a
-       multi-series chart keeps distinct hues whatever the brand
-       colour is. */
-    --chart-2: #17b26a;
-    --chart-3: #f79009;
-    --chart-4: #0ba5ec;
-    --chart-5: #ee46bc;
-    --chart-6: #667085;
-    --chart-7: #d0d5dd;
+    /* Derived from whichever palette is active, so a palette only
+       has to name its two colours. */
+    --accent-hover: color-mix(in oklch, var(--accent) 86%, black);
+    --accent-soft: color-mix(in oklch, var(--accent) 10%, white);
+    --accent-gradient: linear-gradient(
+        135deg,
+        var(--accent) 0%,
+        color-mix(in oklch, var(--accent) 55%, var(--accent-2)) 100%
+    );
 
-    --bg-glow-1: rgba(109, 91, 246, 0.08);
-    --bg-glow-2: rgba(11, 165, 236, 0.06);
+    /* Chart palette, used in this order so the same series gets
+       the same colour across every chart on the page. The first
+       two follow the palette; the rest are chosen per palette so
+       no two series ever share a hue. */
+    --chart-1: var(--accent);
+    --chart-2: var(--accent-2);
+    --chart-3: #f59e0b;
+    --chart-4: #10b981;
+    --chart-5: #ec4899;
+    --chart-6: #64748b;
+    --chart-7: #cbd2dd;
+
+    --bg-glow-1: color-mix(in oklch, var(--accent) 9%, transparent);
+    --bg-glow-2: color-mix(in oklch, var(--accent-2) 8%, transparent);
 
     --radius: 12px;
-    --radius-lg-token: 18px;
-    --shadow-sm: 0 1px 2px rgba(30, 20, 90, 0.05);
-    --shadow-md: 0 10px 30px rgba(45, 30, 130, 0.1);
-    --shadow-lift: 0 6px 20px rgba(45, 30, 130, 0.09);
+    --radius-lg-token: 20px;
+
+    /* Elevation. Two layers each - a tight contact shadow plus a
+       soft ambient one - which is what reads as depth rather than
+       as a grey outline. These names double as Tailwind's own
+       shadow-sm / shadow-md, so every component picks them up. */
+    --shadow-sm: 0 1px 2px rgba(15, 18, 34, 0.04), 0 2px 8px -2px rgba(15, 18, 34, 0.06);
+    --shadow-md: 0 2px 4px rgba(15, 18, 34, 0.04), 0 16px 40px -12px rgba(15, 18, 34, 0.16);
+    --shadow-lift: 0 4px 8px -2px rgba(15, 18, 34, 0.05), 0 18px 36px -12px rgba(15, 18, 34, 0.18);
+    --shadow-accent: 0 6px 20px -6px color-mix(in oklch, var(--accent) 55%, transparent);
 
     /* Motion. Two easings do almost all the work: ease-out for
        things entering (decelerating into place) and ease-spring
@@ -172,20 +198,23 @@
     --ease-out-token: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-spring-token: cubic-bezier(0.34, 1.4, 0.64, 1);
     --dur-fast: 140ms;
-    --dur-base: 240ms;
+    --dur-base: 260ms;
     --dur-slow: 420ms;
 
     color-scheme: light;
 }
 
 [data-theme="dark"] {
-    --bg: #0d0d13;
-    --surface: #16161f;
-    --surface-raised: #1c1c27;
-    --border: #26262f;
-    --text: #f2f1f7;
-    --text-muted: #9d9bb0;
-    --text-faint: #6e6c82;
+    /* Four clearly separated steps - page, chrome, card, raised -
+       so a card visibly sits on the page instead of melting into
+       it. */
+    --bg: #090a0f;
+    --surface: #13141c;
+    --surface-raised: #1b1c26;
+    --border: #262836;
+    --text: #f4f5fa;
+    --text-muted: #a3a8bf;
+    --text-faint: #6d7290;
 
     --success: #3ccb7f;
     --success-soft: rgba(60, 203, 127, 0.14);
@@ -193,87 +222,114 @@
     --warning-soft: rgba(245, 181, 68, 0.14);
     --danger: #f97066;
     --danger-soft: rgba(249, 112, 102, 0.14);
-    --neutral-soft: #22222d;
+    --neutral-soft: #1d1f2a;
 
-    --chrome-bg: #0a0a10;
-    --chrome-border: #22222c;
-    --chrome-text: #f2f1f7;
-    --chrome-text-muted: #9d9bb0;
-    --chrome-hover-bg: #1c1c27;
+    --chrome-bg: #0d0e14;
+    --chrome-border: #1e2030;
+    --chrome-text: #f4f5fa;
+    --chrome-text-muted: #9a9fb8;
+    --chrome-hover-bg: #191b25;
 
-    --chart-6: #8b8aa3;
-    --chart-7: #3a3a47;
+    --accent-hover: color-mix(in oklch, var(--accent) 84%, white);
+    --accent-soft: color-mix(in oklch, var(--accent) 17%, transparent);
 
-    --bg-glow-1: rgba(109, 91, 246, 0.13);
-    --bg-glow-2: rgba(11, 165, 236, 0.08);
+    --chart-6: #8b90a8;
+    --chart-7: #343747;
 
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.5);
-    --shadow-lift: 0 6px 20px rgba(0, 0, 0, 0.5);
+    --bg-glow-1: color-mix(in oklch, var(--accent) 16%, transparent);
+    --bg-glow-2: color-mix(in oklch, var(--accent-2) 10%, transparent);
+
+    --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 1px 2px rgba(0, 0, 0, 0.5);
+    --shadow-md: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 40px -12px rgba(0, 0, 0, 0.7);
+    --shadow-lift: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 18px 36px -12px rgba(0, 0, 0, 0.75);
+    --shadow-accent: 0 6px 22px -6px color-mix(in oklch, var(--accent) 60%, transparent);
 
     color-scheme: dark;
 }
 
-/* ---- Accent: Violet (default) ---- */
+/* ---------------------------------------------------------
+   Palettes
+
+   Each names two colours: --accent (buttons, active nav, the
+   first chart series) and --accent-2 (gradients and the second
+   series). Dark mode gets its own lighter pair - a mid-tone that
+   reads on white is too dark on near-black. Where a palette's
+   own colours would collide with the shared chart colours, it
+   swaps those too.
+
+   The keys violet/blue/emerald predate the refresh and stay so
+   anyone's saved choice still resolves.
+   --------------------------------------------------------- */
+
+/* ---- Indigo (default) ---- */
 :root,
 [data-accent="violet"] {
-    --accent: #6d5bf6;
-    --accent-hover: #5a47e8;
-    --accent-soft: #eeebfe;
-    --chart-1: #6d5bf6;
+    --accent: #5b45e8;
+    --accent-2: #0ea5e9;
 }
 [data-theme="dark"],
 [data-theme="dark"][data-accent="violet"] {
-    --accent: #8f80f8;
-    --accent-hover: #a396fa;
-    --accent-soft: rgba(143, 128, 248, 0.16);
-    --chart-1: #8f80f8;
+    --accent: #7c6cf8;
+    --accent-2: #38bdf8;
 }
 
-/* ---- Accent: Blue ---- */
+/* ---- Ocean ---- */
 [data-accent="blue"] {
-    --accent: #2e6ff2;
-    --accent-hover: #1f59d6;
-    --accent-soft: #e8f0fe;
-    --chart-1: #2e6ff2;
-    --bg-glow-1: rgba(46, 111, 242, 0.08);
-    --chrome-bg: #eef3fd;
-    --chrome-border: #e0e9fa;
-    --chrome-hover-bg: #e3ecfc;
+    --accent: #1f62e0;
+    --accent-2: #06b6d4;
 }
 [data-theme="dark"][data-accent="blue"] {
-    --accent: #5b93ff;
-    --accent-hover: #7dabff;
-    --accent-soft: rgba(91, 147, 255, 0.16);
-    --chart-1: #5b93ff;
-    --bg-glow-1: rgba(91, 147, 255, 0.13);
-    --chrome-bg: #0a0a10;
-    --chrome-border: #22222c;
-    --chrome-hover-bg: #1c1c27;
+    --accent: #4b8bff;
+    --accent-2: #22d3ee;
 }
 
-/* ---- Accent: Emerald ---- */
+/* ---- Emerald ---- */
 [data-accent="emerald"] {
-    --accent: #0e9f6e;
-    --accent-hover: #0b8159;
-    --accent-soft: #e6f7f0;
-    --chart-1: #0e9f6e;
-    --chart-2: #6d5bf6;
-    --bg-glow-1: rgba(14, 159, 110, 0.08);
-    --chrome-bg: #ecf7f2;
-    --chrome-border: #dcefe6;
-    --chrome-hover-bg: #e1f2ea;
+    --accent: #047857;
+    --accent-2: #0ea5e9;
+    --chart-3: #6366f1;
+    --chart-4: #f59e0b;
 }
 [data-theme="dark"][data-accent="emerald"] {
-    --accent: #34d399;
-    --accent-hover: #5ee0ae;
-    --accent-soft: rgba(52, 211, 153, 0.16);
-    --chart-1: #34d399;
-    --chart-2: #8f80f8;
-    --bg-glow-1: rgba(52, 211, 153, 0.12);
-    --chrome-bg: #0a0a10;
-    --chrome-border: #22222c;
-    --chrome-hover-bg: #1c1c27;
+    --accent: #10b981;
+    --accent-2: #38bdf8;
+}
+
+/* ---- Sunset ---- */
+[data-accent="sunset"] {
+    --accent: #e0531c;
+    --accent-2: #f59e0b;
+    --chart-3: #6366f1;
+    --chart-5: #0ea5e9;
+}
+[data-theme="dark"][data-accent="sunset"] {
+    --accent: #f26b33;
+    --accent-2: #fbbf24;
+}
+
+/* ---- Rose ---- */
+[data-accent="rose"] {
+    --accent: #d61f69;
+    --accent-2: #a855f7;
+    --chart-5: #0ea5e9;
+}
+[data-theme="dark"][data-accent="rose"] {
+    --accent: #ec4899;
+    --accent-2: #c084fc;
+}
+
+/* ---- NF Maroon ----
+   The Nasscom Foundation wordmark colour, paired with the gold
+   from the mosaic in its "25". */
+[data-accent="maroon"] {
+    --accent: #8e1b3f;
+    --accent-2: #e08a1e;
+    --chart-3: #0d9488;
+    --chart-4: #6366f1;
+}
+[data-theme="dark"][data-accent="maroon"] {
+    --accent: #c43a68;
+    --accent-2: #f2a93b;
 }
 
 /* ---- Theme switch: circular reveal ----
@@ -303,12 +359,13 @@
     }
 
     body {
-        @apply bg-background text-foreground;
-        /* Two very soft accent-tinted glows. They give the flat
-           background some depth without reading as a gradient. */
+        @apply bg-background text-foreground antialiased;
+        /* Two soft glows in the palette's own colours. They give
+           the flat background some depth without reading as a
+           gradient, and they recolour with the palette. */
         background-image:
             radial-gradient(
-                60rem 40rem at 15% -10%,
+                60rem 40rem at 10% -10%,
                 var(--bg-glow-1),
                 transparent 60%
             ),
@@ -322,6 +379,85 @@
 
     html {
         @apply font-sans;
+        font-feature-settings: "cv11", "ss01";
+    }
+
+    /* Plus Jakarta Sans sets narrow word gaps; tightened tracking
+       on top of that runs words together ("Recentbatchruns"), so
+       headings get a touch of word spacing back. */
+    h1,
+    h2,
+    h3,
+    .font-heading {
+        font-family: var(--font-heading);
+        word-spacing: 0.08em;
+    }
+
+    /* Numbers in tables and cards line up digit under digit. */
+    td,
+    .tabular-nums {
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+@utility bg-accent-gradient {
+    background-image: var(--accent-gradient);
+}
+
+@utility text-accent-gradient {
+    background-image: var(--accent-gradient);
+    background-clip: text;
+    color: transparent;
+}
+
+@utility shadow-lift {
+    box-shadow: var(--shadow-lift);
+}
+
+@utility shadow-accent {
+    box-shadow: var(--shadow-accent);
+}
+
+/* ---------------------------------------------------------
+   Login backdrop
+
+   Flowing lines draw themselves along their path and fade, while
+   a handful of outlined shapes drift. Pure CSS on inline SVG -
+   no animation library - so it costs nothing once painted, and
+   the reduced-motion rule below freezes it into a still image.
+   --------------------------------------------------------- */
+@keyframes path-flow {
+    from {
+        stroke-dashoffset: 1;
+    }
+    to {
+        stroke-dashoffset: -1;
+    }
+}
+
+@keyframes shape-drift {
+    0%,
+    100% {
+        transform: translate(0, 0) rotate(0deg);
+    }
+    33% {
+        transform: translate(var(--dx, 24px), var(--dy, -30px)) rotate(var(--rot, 40deg));
+    }
+    66% {
+        transform: translate(calc(var(--dx, 24px) * -0.6), calc(var(--dy, -30px) * 0.5))
+            rotate(calc(var(--rot, 40deg) * -0.5));
+    }
+}
+
+@keyframes glow-pulse {
+    0%,
+    100% {
+        opacity: 0.55;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.9;
+        transform: scale(1.08);
     }
 }
 

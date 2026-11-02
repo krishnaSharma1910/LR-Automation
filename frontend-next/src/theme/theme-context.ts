@@ -1,15 +1,27 @@
 import { createContext, use } from 'react'
 
 export const THEMES = ['light', 'dark'] as const
-export const ACCENTS = ['violet', 'blue', 'emerald'] as const
+export const ACCENTS = ['violet', 'blue', 'emerald', 'sunset', 'rose', 'maroon'] as const
 
 export type Theme = (typeof THEMES)[number]
 export type Accent = (typeof ACCENTS)[number]
 
-export const ACCENT_SWATCHES: Record<Accent, { label: string; swatch: string }> = {
-  violet: { label: 'Violet', swatch: '#6d5bf6' },
-  blue: { label: 'Blue', swatch: '#2e6ff2' },
-  emerald: { label: 'Emerald', swatch: '#0e9f6e' },
+/**
+ * The palettes the Customizer offers. `swatch` and `swatch2` are
+ * the light-mode --accent / --accent-2 from index.css, repeated
+ * here only to draw the preview chip - the stylesheet is what
+ * actually themes the app.
+ */
+export const ACCENT_SWATCHES: Record<
+  Accent,
+  { label: string; swatch: string; swatch2: string; note: string }
+> = {
+  violet: { label: 'Indigo', swatch: '#5b45e8', swatch2: '#0ea5e9', note: 'Calm and focused' },
+  blue: { label: 'Ocean', swatch: '#1f62e0', swatch2: '#06b6d4', note: 'Crisp and corporate' },
+  emerald: { label: 'Emerald', swatch: '#047857', swatch2: '#0ea5e9', note: 'Fresh and natural' },
+  sunset: { label: 'Sunset', swatch: '#e0531c', swatch2: '#f59e0b', note: 'Warm and energetic' },
+  rose: { label: 'Rose', swatch: '#d61f69', swatch2: '#a855f7', note: 'Bold and vivid' },
+  maroon: { label: 'NF Maroon', swatch: '#8e1b3f', swatch2: '#e08a1e', note: 'Nasscom Foundation brand' },
 }
 
 export interface ThemeState {

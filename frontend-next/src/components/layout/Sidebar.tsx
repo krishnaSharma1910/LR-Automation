@@ -33,12 +33,12 @@ export function Sidebar() {
         )}
         title="Learning Report Automation"
       >
-        <div className="bg-primary text-primary-foreground flex size-9 shrink-0 items-center justify-center rounded-xl text-[13px] font-semibold">
+        <div className="bg-accent-gradient text-primary-foreground shadow-accent font-heading flex size-9 shrink-0 items-center justify-center rounded-xl text-[13px] font-bold tracking-tight">
           LR
         </div>
         {!sidebarCollapsed && (
           <div className="min-w-0 leading-tight">
-            <div className="text-sidebar-foreground truncate text-[13.5px] font-semibold">
+            <div className="text-sidebar-foreground font-heading truncate text-[14px] font-bold tracking-tight">
               Learning Report
             </div>
             <div className="text-chrome-muted truncate text-[11.5px]">
@@ -56,7 +56,7 @@ export function Sidebar() {
           return (
             <div key={group} className="space-y-1">
               {!sidebarCollapsed && (
-                <div className="text-chrome-muted px-3 pb-1 text-[11px] font-medium tracking-wide uppercase">
+                <div className="text-text-faint px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.08em] uppercase">
                   {group}
                 </div>
               )}
@@ -68,15 +68,18 @@ export function Sidebar() {
                   title={view.title}
                   className={({ isActive }) =>
                     cn(
-                      'flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-colors duration-150',
+                      'group/nav flex items-center gap-3 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-all duration-200',
                       sidebarCollapsed && 'justify-center px-0',
                       isActive
-                        ? 'bg-primary/12 text-primary'
+                        ? 'bg-accent-gradient text-primary-foreground shadow-accent'
                         : 'text-chrome-muted hover:bg-sidebar-accent hover:text-sidebar-foreground',
                     )
                   }
                 >
-                  <view.icon className="size-[18px] shrink-0" strokeWidth={1.7} />
+                  <view.icon
+                    className="size-[18px] shrink-0 transition-transform duration-200 group-hover/nav:scale-110"
+                    strokeWidth={1.8}
+                  />
                   {!sidebarCollapsed && <span className="truncate">{view.title}</span>}
                 </NavLink>
               ))}

@@ -14,7 +14,7 @@ import { ACCENTS, ACCENT_SWATCHES, THEMES, useTheme } from '@/theme/theme-contex
 import { cn } from '@/lib/utils'
 
 /**
- * Appearance panel: light/dark and the three accents.
+ * Appearance panel: light/dark and the colour palettes.
  *
  * Both settings are per-browser, which the footnote says out
  * loud - otherwise it reads like an account setting that
@@ -38,14 +38,14 @@ export function Customizer() {
         </Button>
       </SheetTrigger>
 
-      <SheetContent className="w-[320px] gap-0">
+      <SheetContent className="w-[340px] gap-0">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2 text-[15px]">
             <Palette className="size-[18px]" strokeWidth={1.7} />
             Customize
           </SheetTitle>
           <SheetDescription className="sr-only">
-            Change the colour mode and accent colour
+            Change the colour mode and palette
           </SheetDescription>
         </SheetHeader>
 
@@ -84,32 +84,44 @@ export function Customizer() {
 
           <section className="space-y-2.5">
             <h3 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-              Accent colour
+              Colour palette
             </h3>
-            <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-2">
               {ACCENTS.map((option) => {
                 const active = accent === option
+                const { label, swatch, swatch2, note } = ACCENT_SWATCHES[option]
 
                 return (
                   <button
                     key={option}
                     type="button"
                     onClick={() => setAccent(option)}
+                    aria-pressed={active}
                     className={cn(
-                      'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-[13px] font-medium transition-colors',
+                      'group relative flex flex-col gap-2.5 rounded-2xl border p-2.5 text-left transition-all duration-200',
                       active
-                        ? 'border-primary bg-primary/10'
-                        : 'border-border hover:bg-muted',
+                        ? 'border-primary ring-primary/25 bg-primary/5 ring-3'
+                        : 'border-border hover:border-foreground/20 hover:-translate-y-0.5 hover:shadow-sm',
                     )}
                   >
                     <span
-                      className="size-4 shrink-0 rounded-full"
-                      style={{ background: ACCENT_SWATCHES[option].swatch }}
-                    />
-                    <span className="flex-1 text-left">
-                      {ACCENT_SWATCHES[option].label}
+                      className="relative h-12 overflow-hidden rounded-xl"
+                      style={{
+                        background: `linear-gradient(135deg, ${swatch} 0%, ${swatch} 45%, ${swatch2} 130%)`,
+                      }}
+                    >
+                      <span className="absolute -right-3 -bottom-4 size-12 rounded-full bg-white/20" />
+                      <span className="absolute right-5 -bottom-6 size-9 rounded-full bg-white/15" />
+                      {active && (
+                        <span className="absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-white/95">
+                          <Check className="size-3" style={{ color: swatch }} strokeWidth={3} />
+                        </span>
+                      )}
                     </span>
-                    {active && <Check className="text-primary size-4" />}
+                    <span className="px-0.5 leading-tight">
+                      <span className="block text-[13px] font-semibold">{label}</span>
+                      <span className="text-muted-foreground block text-[11px]">{note}</span>
+                    </span>
                   </button>
                 )
               })}

@@ -153,19 +153,17 @@ export default function UploadPage() {
               }}
               onDrop={handleDrop}
               className={cn(
-                'flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-6 py-14 text-center transition-colors duration-200',
+                'group/drop flex cursor-pointer flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed px-6 py-16 text-center transition-all duration-300',
                 dragging
-                  ? 'border-primary bg-primary/8'
-                  : 'border-border hover:border-primary/50 hover:bg-muted/40',
+                  ? 'border-primary bg-primary/8 scale-[1.01]'
+                  : 'border-primary/25 bg-primary/[0.025] hover:border-primary/60 hover:bg-primary/[0.05]',
                 uploading && 'pointer-events-none opacity-60',
               )}
             >
               <div
                 className={cn(
-                  'flex size-12 items-center justify-center rounded-2xl transition-colors',
-                  dragging
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-muted text-muted-foreground',
+                  'bg-accent-gradient text-primary-foreground shadow-accent flex size-14 items-center justify-center rounded-2xl transition-transform duration-300 group-hover/drop:-translate-y-1',
+                  dragging && '-translate-y-1 scale-105',
                 )}
               >
                 {uploading ? (
@@ -176,7 +174,7 @@ export default function UploadPage() {
               </div>
 
               <div className="space-y-1">
-                <p className="text-[15px] font-medium">
+                <p className="font-heading text-[16px] font-semibold">
                   {uploading
                     ? `Processing ${busyCount} file${busyCount === 1 ? '' : 's'}…`
                     : 'Drop Zoom or LMS files here'}

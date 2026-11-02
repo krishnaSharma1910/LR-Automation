@@ -39,7 +39,7 @@ export function ChartCard({
     <Card className={`gap-0 overflow-hidden p-0 ${className}`}>
       <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5 pb-3">
         <div className="min-w-0 space-y-0.5">
-          <h2 className="text-[14.5px] font-semibold tracking-tight">{title}</h2>
+          <h2 className="text-[15.5px] font-bold tracking-tight">{title}</h2>
           {description && (
             <p className="text-muted-foreground text-[12.5px]">{description}</p>
           )}

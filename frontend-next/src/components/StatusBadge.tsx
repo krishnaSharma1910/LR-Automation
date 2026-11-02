@@ -19,12 +19,18 @@ const TONES: Record<string, string> = {
   ignored: '',
 }
 
+/** Takes the badge's text colour, so one dot fits every tone. */
+export function Dot() {
+  return <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+}
+
 export function AttendanceStatusBadge({ status }: { status: string }) {
   return (
     <Badge
       variant="secondary"
       className={cn('capitalize', TONES[status.toLowerCase()] ?? '')}
     >
+      <Dot />
       {status}
     </Badge>
   )
@@ -36,6 +42,7 @@ export function ActiveBadge({ active }: { active: boolean }) {
       variant="secondary"
       className={active ? 'bg-success-soft text-success' : ''}
     >
+      <Dot />
       {active ? 'Active' : 'Inactive'}
     </Badge>
   )

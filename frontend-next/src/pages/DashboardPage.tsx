@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Building2, CircleCheckBig, Users } from 'lucide-react'
+import { Building2, CircleCheckBig, FolderUp, Users } from 'lucide-react'
 
 import type {
   BatchRun,
@@ -11,6 +11,7 @@ import type {
 import { EmptyState, ErrorState, LoadingRows } from '@/components/DataState'
 import { PageHeader } from '@/components/PageHeader'
 import { StatCard } from '@/components/StatCard'
+import { Dot } from '@/components/StatusBadge'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
@@ -38,6 +39,23 @@ const BATCH_TONES: Record<string, string> = {
   completed: 'bg-success-soft text-success',
   completed_with_errors: 'bg-warning-soft text-warning',
   failed: 'bg-danger-soft text-danger',
+}
+
+/**
+ * The stored folder path is a server temp directory - accurate,
+ * but meaningless to a reader. Where the run came from is what
+ * matters, and the full path stays in the cell's tooltip.
+ */
+function runSource(folderPath: string): string {
+  return /[\\/]uploads[\\/]batch_/.test(folderPath) ? 'Uploaded in the app' : 'Command-line run'
+}
+
+function runDuration(run: BatchRun): string | null {
+  if (!run.completed_at) return null
+  const ms = new Date(run.completed_at).getTime() - new Date(run.started_at).getTime()
+  if (!(ms >= 0)) return null
+  const minutes = Math.round(ms / 60000)
+  return minutes < 1 ? 'under a minute' : `${minutes} min`
 }
 
 export default function DashboardPage() {
@@ -88,7 +106,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-3 lg:grid-cols-[1.5fr_1fr]">
         <Card className="gap-0 overflow-hidden p-0">
-          <h2 className="px-5 pt-5 pb-3 text-[14.5px] font-semibold tracking-tight">
+          <h2 className="px-5 pt-5 pb-3 text-[15.5px] font-bold tracking-tight">
             Recent batch runs
           </h2>
           <Separator />
@@ -103,7 +121,7 @@ export default function DashboardPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Folder</TableHead>
+                  <TableHead>Run</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Started</TableHead>
                   <TableHead>Completed</TableHead>
@@ -112,24 +130,33 @@ export default function DashboardPage() {
               <TableBody>
                 {batches.data.items.map((run) => (
                   <TableRow key={run.id}>
-                    <TableCell
-                      className="text-muted-foreground max-w-[18rem] truncate text-[12.5px]"
-                      title={run.folder_path}
-                    >
-                      {run.folder_path}
+                    <TableCell title={run.folder_path}>
+                      <span className="flex items-center gap-3">
+                        <span className="bg-primary/10 text-primary flex size-8 shrink-0 items-center justify-center rounded-lg">
+                          <FolderUp className="size-4" strokeWidth={1.8} />
+                        </span>
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-[13px] font-semibold">Run #{run.id}</span>
+                          <span className="text-muted-foreground block text-[11.5px]">
+                            {runSource(run.folder_path)}
+                            {runDuration(run) && ` · ${runDuration(run)}`}
+                          </span>
+                        </span>
+                      </span>
                     </TableCell>
                     <TableCell>
                       <Badge
                         variant="secondary"
-                        className={cn('text-[10.5px]', BATCH_TONES[run.status] ?? '')}
+                        className={cn('capitalize', BATCH_TONES[run.status] ?? '')}
                       >
+                        <Dot />
                         {run.status.replace(/_/g, ' ')}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-muted-foreground whitespace-nowrap">
+                    <TableCell className="text-muted-foreground text-[12.5px] whitespace-nowrap">
                       {formatDateTime(run.started_at)}
                     </TableCell>
-                    <TableCell className="text-muted-foreground whitespace-nowrap">
+                    <TableCell className="text-muted-foreground text-[12.5px] whitespace-nowrap">
                       {formatDateTime(run.completed_at)}
                     </TableCell>
                   </TableRow>
@@ -141,7 +168,7 @@ export default function DashboardPage() {
 
         <Card className="gap-0 overflow-hidden p-0">
           <div className="flex items-center justify-between px-5 pt-5 pb-3">
-            <h2 className="text-[14.5px] font-semibold tracking-tight">
+            <h2 className="text-[15.5px] font-bold tracking-tight">
               Needs review
             </h2>
             {pendingCount > 0 && (
@@ -181,8 +208,9 @@ export default function DashboardPage() {
                   </span>
                   <Badge
                     variant="secondary"
-                    className="bg-warning-soft text-warning shrink-0 text-[10.5px]"
+                    className="bg-warning-soft text-warning shrink-0"
                   >
+                    <Dot />
                     Review
                   </Badge>
                 </li>
