@@ -599,6 +599,7 @@ def _reconcile_and_report(
             # describes, never separately.
             db_session.get(BatchRunFile, batch_run_file.id),
             status="success",
+            detail=cycle_info.get("note"),
             reporting_cycle=reporting_cycle,
             technology=technology_lookup.get(
                 normalize_text(technology)
@@ -758,6 +759,9 @@ def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
     Logger.success(f"Duration   : {metadata.duration}")
     Logger.success(f"Meeting ID : {metadata.meeting_id}")
 
+    if metadata.month_note:
+        Logger.warning(metadata.month_note)
+
     if metadata.technology == "Unknown":
 
         Logger.error(
@@ -827,7 +831,11 @@ def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
         "cohort": metadata.cohort,
         "phase": metadata.phase,
         "month": metadata.month,
-        "year": metadata.year
+        "year": metadata.year,
+        # Shown against this file in batch history and the upload
+        # results, so a month taken from the meeting date instead of
+        # the Topic is never a silent decision.
+        "note": metadata.month_note or None
     }
 
     succeeded = run_reconciliation_and_report(
@@ -993,6 +1001,36 @@ def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_sessi
     )
 
 
+def _lms_skip_reason(zoom_output_paths):
+    """
+    Why an LMS file in a batch couldn't be placed, in words the
+    upload page can show - the LMS export names no month itself,
+    so it joins whichever single report this batch's Zoom files
+    went to (see process_lms_report()).
+    """
+
+    months = sorted(
+        f"{match.group('month')} {match.group('year')}"
+        for match in (
+            re.search(r"_(?P<month>[A-Za-z]+)(?P<year>\d{4})\.xlsx$", path.name)
+            for path in zoom_output_paths
+        )
+        if match
+    )
+
+    if len(months) > 1:
+        return (
+            f"This upload's Zoom files covered more than one month "
+            f"({', '.join(months)}), so the LMS file couldn't tell which "
+            f"report to join. Upload it again with one month's Zoom files."
+        )
+
+    return (
+        "The LMS export doesn't say which month it belongs to. Upload it "
+        "together with that month's Zoom files."
+    )
+
+
 def run_batch(folder, display_names=None):
     """
     Processes every .csv/.xlsx report found in folder
@@ -1127,6 +1165,8 @@ def run_batch(folder, display_names=None):
 
         batch_run_file = batch_run_files[file_path]
 
+        skip_detail = "See log above for reason"
+
         try:
 
             if file_path in zoom_files:
@@ -1154,6 +1194,18 @@ def run_batch(folder, display_names=None):
                     batch_run_file=batch_run_file,
                     db_session=db_session
                 )
+
+                # Only the "which report?" failures get the specific
+                # wording; anything else (e.g. no rows for this cohort)
+                # keeps pointing at the log.
+                if not succeeded and (
+                    len(zoom_output_paths) > 1
+                    or (
+                        not zoom_output_paths
+                        and len(list(OUTPUT_DIR.glob("Learning_Report_Cohort*.xlsx"))) != 1
+                    )
+                ):
+                    skip_detail = _lms_skip_reason(zoom_output_paths)
 
                 # LMS doesn't hand its resolved path back the way
                 # process_zoom_report() does - known_output_path
@@ -1198,7 +1250,7 @@ def run_batch(folder, display_names=None):
                 results.append({
                     "file": label(file_path),
                     "status": "success",
-                    "detail": None
+                    "detail": batch_run_file.detail
                 })
 
             else:
@@ -1211,7 +1263,7 @@ def run_batch(folder, display_names=None):
                 results.append({
                     "file": label(file_path),
                     "status": "skipped",
-                    "detail": "See log above for reason"
+                    "detail": skip_detail
                 })
 
                 # Only finish here if run_reconciliation_and_report
@@ -1224,7 +1276,7 @@ def run_batch(folder, display_names=None):
                         db_session,
                         batch_run_file,
                         status="skipped",
-                        detail="See log above for reason"
+                        detail=skip_detail
                     )
 
         except Exception as exc:

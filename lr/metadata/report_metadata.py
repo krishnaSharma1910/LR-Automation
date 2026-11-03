@@ -45,3 +45,8 @@ class ReportMetadata:
     actual_start: str
 
     duration: int
+
+    # Set when the Topic named a different month from the one the
+    # meeting actually ran in, and month/year above were taken from
+    # the meeting date instead. Empty when the two agreed.
+    month_note: str = ""
