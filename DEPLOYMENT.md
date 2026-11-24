@@ -58,14 +58,41 @@ again each round:
    so a push before step 2 puts already-deployed code in front of a
    schema it doesn't have yet - fine if truly nothing queries the new
    shape yet, a real outage if anything does.
-4. If a `send-engine-staging`-style branch exists and needs the same
-   change, apply it there too, in the same sitting - not "later,
-   when something needs it." Two branches silently drifting apart is
-   exactly what produced the false "staging schema was wiped" alarm on
-   2026-09-16 (see ARCHITECTURE_CONTRACT.md's Graph-direct entries):
-   the real cause was one branch simply never having gotten a
-   migration the other one had. Parity is cheaper than re-diagnosing
-   the gap later.
+4. **Every migration goes to BOTH databases, in the same sitting. No
+   exceptions, no "if it needs it":**
+
+   | Environment | Render service | Neon branch | Database |
+   |---|---|---|---|
+   | Production | `lr-automation-api` | `production` | `neondb` |
+   | Staging | `lr-automation-send-engine-staging` | `send-engine-staging` (`br-quiet-frog-aetktgpr`) | `lr_send_engine_staging` (**not** that branch's unused `neondb`) |
+
+   Confirm each with `SELECT current_database(), version_num FROM
+   alembic_version` on that database itself, and compare against
+   `alembic heads` - not against `/health`, which only compares the
+   database with whatever code is *already running* there. A staging
+   service still running old code reports `ok` against an old
+   database, so the gap stays invisible until its next deploy.
+
+   Skipping this step caused the false "staging schema was wiped"
+   alarm on 2026-09-16, the `roster_order` 500 on 2026-09-21, and on
+   2026-11-24 a staging outage: `a3c9e1f7b2d4` (attendance
+   corrections, shipped 2026-10-13) reached production but not
+   staging, and staging only went `schema_drift` six weeks later,
+   when a Manual Deploy finally brought it up to the code.
+5. **A destructive migration is split across two deploys.** Old code
+   keeps serving while a migration runs - you migrate before pushing,
+   and Render keeps the previous version live until the new one is
+   healthy - so a migration must never remove or rename anything the
+   currently-running code still uses. Instead:
+   1. **Add.** Migrate in the new shape alongside the old one (a new
+      column/table, both populated), then deploy code that uses only
+      the new shape.
+   2. **Remove.** Once that deploy is live on both services, a second
+      migration drops the old column/table, in its own deploy.
+
+   Drops, renames, type changes that the old code would read wrongly,
+   and data rewrites all count. A migration that only adds is safe in a
+   single deploy.
 
 This checklist was written after the third such incident and didn't
 prevent the fourth (2026-09-21: `roster_order` shipped to production
@@ -147,6 +174,15 @@ redoing:
   traffic. The first request after a quiet stretch takes ~30-50 seconds
   to wake back up — expected, not a bug. Fine for testing/internal use;
   would matter for anything time-sensitive at real scale.
+
+  **Open production-readiness item (cutover list):** production
+  (`lr-automation-api`) is on this tier, so the first Power Automate
+  call after a quiet 15 minutes waits out a 30-50 second cold start.
+  That can time out the flow's HTTP action, or trip its retry policy
+  into duplicate calls, before the backend even answers. Not solved
+  yet; decide before the Send Engine or Graph flows run against
+  production (options: a paid instance that doesn't sleep, or a
+  scheduled warm-up call ahead of each flow run).
 - **Neon free tier**: no forced expiration (unlike Render's free Postgres,
   which auto-deletes after 90 days), but the compute does auto-suspend
   after inactivity and wake on the next query — first query after a
