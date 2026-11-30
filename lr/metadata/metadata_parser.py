@@ -18,6 +18,7 @@ Author:
 
 import csv
 import re
+from datetime import date
 from pathlib import Path
 
 from config.technologies import TECHNOLOGY_KEYWORDS
@@ -128,7 +129,7 @@ class MetadataParser:
 
         actual_start = metadata.get("Actual Start Time", "")
 
-        month, year, month_note = MetadataParser._reconcile_month(
+        month, year, month_note, session_date = MetadataParser._reconcile_month(
             month, year, actual_start
         )
 
@@ -166,6 +167,8 @@ class MetadataParser:
 
             month_note=month_note,
 
+            session_date=session_date,
+
         )
 
     @staticmethod
@@ -183,23 +186,35 @@ class MetadataParser:
         that matches EITHER reading counts as agreeing, so a switch
         to month-first can never move a correctly titled file.
 
-        Returns (month, year, note) - note is empty when nothing
-        was changed, including when the date can't be read.
+        A Topic that leaves the year or the month out (November
+        2026's Cyber Security sessions: "... | Session 6 | November",
+        and one with no month at all) takes it from the meeting date,
+        with a note saying so.
+
+        Returns (month, year, note, session_date). note is empty when
+        nothing was changed. session_date is the day the meeting ran -
+        what tells two sessions of one technology in a month apart -
+        or None when the start time can't be read, in which case
+        month/year are left as the Topic had them.
         """
 
         match = re.match(r"\s*(\d{1,2})/(\d{1,2})/(\d{4})", actual_start)
 
         if not match:
-            return month, year, ""
+            return month, year, "", None
 
         first, second, start_year = (int(part) for part in match.groups())
 
-        readings = [
-            (m, start_year) for m in (second, first) if 1 <= m <= 12
-        ]
+        # Day-first first, as every export seen so far is.
+        readings = []
+        for day, month_number in ((first, second), (second, first)):
+            try:
+                readings.append(date(start_year, month_number, day))
+            except ValueError:
+                pass
 
         if not readings:
-            return month, year, ""
+            return month, year, "", None
 
         topic_month = (
             MONTH_NAMES.index(month.capitalize()) + 1
@@ -207,20 +222,33 @@ class MetadataParser:
             else None
         )
         topic_year = int(year) if year.isdigit() else None
+        ran_on = actual_start.split()[0]
 
-        if any(
-            reading == (topic_month, topic_year) for reading in readings
-        ):
-            return month, year, ""
+        for reading in readings:
+            if (reading.month, reading.year) == (topic_month, topic_year):
+                return month, year, "", reading
 
-        # Day-first, as every export seen so far is.
-        start_month, start_year = readings[0]
-        corrected_month = MONTH_NAMES[start_month - 1]
+        if topic_year is None:
+            for reading in readings:
+                if reading.month == topic_month:
+                    return month, str(reading.year), (
+                        f"Topic has no year - used {reading.year} from the "
+                        f"session date ({ran_on})."
+                    ), reading
 
-        note = (
-            f"Topic says {month or 'no month'} {year}".rstrip()
-            + f", but the session ran on {actual_start.split()[0]} - "
-            f"counted under {corrected_month} {start_year}."
-        )
+        session_date = readings[0]
+        corrected_month = MONTH_NAMES[session_date.month - 1]
 
-        return corrected_month, str(start_year), note
+        if topic_month is None:
+            note = (
+                f"Topic names no month - used {corrected_month} "
+                f"{session_date.year} from the session date ({ran_on})."
+            )
+        else:
+            note = (
+                f"Topic says {month} {year}".rstrip()
+                + f", but the session ran on {ran_on} - counted under "
+                f"{corrected_month} {session_date.year}."
+            )
+
+        return corrected_month, str(session_date.year), note, session_date

@@ -1140,6 +1140,11 @@ export interface components {
             technology_id: number;
             /** Technology Name */
             technology_name: string;
+            /**
+             * Session Label
+             * @description "Cyber Security 2" when the technology ran more than once that month; null when it ran once.
+             */
+            session_label?: string | null;
             /** Reporting Cycle Id */
             reporting_cycle_id: number;
             /** Cohort */
@@ -2038,6 +2043,11 @@ export interface components {
             technology_id: number;
             /** Technology Name */
             technology_name: string;
+            /**
+             * Session Label
+             * @description "Cyber Security 2" when the technology ran more than once that month; null when it ran once.
+             */
+            session_label?: string | null;
             /** Reporting Cycle Id */
             reporting_cycle_id: number;
             /** Cohort */

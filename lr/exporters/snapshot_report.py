@@ -72,6 +72,7 @@ from lr.exporters.excel_safety import write_cell
 from lr.exporters.excel_styles import CORRECTED_FILL, REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
 from lr.reports.company_report import CompanyReport
+from lr.reports.session_columns import session_dates, write_technology_sessions
 
 # The row immediately under the header - kept blank as a style
 # scaffold when a sheet is slimmed (see slim_template()), and
@@ -477,6 +478,7 @@ def generate_from_snapshot(
     ignored_df,
     suggestions_df,
     technology,
+    technology_row=None,
 ):
     """
     The roster-snapshot generation path - as of Phase 5 cutover,
@@ -504,6 +506,14 @@ def generate_from_snapshot(
     write_roster_rows() ends up a no-op per company and generation
     proceeds against whatever rows the worksheet already has (its
     own template's, if any).
+
+    technology_row (the Technology this file is for), when given,
+    turns on session handling: if that technology has more than one
+    session stored for this cycle, every one of its numbered columns
+    ("Cyber Security 1", "Cyber Security 2") is rebuilt from the
+    database (session_columns.write_technology_sessions()) instead of
+    writing this file's lookups into a single column. The caller must
+    have written this file's AttendanceRecords first.
     """
 
     cycle = session.get(ReportingCycle, reporting_cycle_id)
@@ -543,16 +553,31 @@ def generate_from_snapshot(
 
     _write_snapshot_roster(workbook, session, snapshot_rows)
 
-    processed_companies, skipped_companies = (
-        LearningReport.apply_attendance_updates(
-            workbook,
-            final_attendance_df,
-            review_candidates_df,
-            ignored_df,
-            suggestions_df,
-            technology,
+    if technology_row is not None and len(
+        session_dates(session, reporting_cycle_id, technology_row.id)
+    ) > 1:
+
+        cells = write_technology_sessions(
+            workbook, session, reporting_cycle_id, technology_row
         )
-    )
+        Logger.info(
+            f"{technology}: more than one session this month - rebuilt its "
+            f"session columns from the database ({cells} cells)"
+        )
+        processed_companies, skipped_companies = [], []
+
+    else:
+
+        processed_companies, skipped_companies = (
+            LearningReport.apply_attendance_updates(
+                workbook,
+                final_attendance_df,
+                review_candidates_df,
+                ignored_df,
+                suggestions_df,
+                technology,
+            )
+        )
 
     apply_cohort_hours(workbook, session, reporting_cycle_id)
 
@@ -674,12 +699,24 @@ def regenerate_cycle(
     touched_worksheets = set()
     skipped_records = 0
 
+    # A technology that ran more than once this cycle gets one
+    # numbered column per session, written by
+    # write_technology_sessions() below instead of this loop.
+    multi_session = {
+        technology.id: technology
+        for _, technology in records
+        if len(session_dates(session, reporting_cycle_id, technology.id)) > 1
+    }
+
     # Cached per worksheet so repeated lookups across many records
     # don't re-scan the same sheet's header/rows every time.
     column_map_cache: dict[str, dict] = {}
     participant_rows_cache: dict[str, dict] = {}
 
     for record, technology in records:
+
+        if technology.id in multi_session:
+            continue
 
         sheet_name = worksheet_by_participant_id.get(record.participant_id)
         email = email_by_participant_id.get(record.participant_id)
@@ -735,6 +772,9 @@ def regenerate_cycle(
             cell.fill = REVIEW_FILL
 
         touched_worksheets.add(sheet_name)
+
+    for technology in multi_session.values():
+        write_technology_sessions(workbook, session, reporting_cycle_id, technology)
 
     # Drop every technology column this cycle has no AttendanceRecord
     # for at all - across every company, not just this sheet - so a

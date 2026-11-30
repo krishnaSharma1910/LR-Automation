@@ -77,4 +77,4 @@ def test_lms_skip_reason_names_the_months_it_had_to_choose_between(tmp_path):
         tmp_path / "Learning_Report_Cohort6_Phase2_August2026.xlsx",
     })
 
-    assert "August 2026, October 2026" in reason
+    assert "Cohort 6 Phase 2 - August 2026; Cohort 6 Phase 2 - October 2026" in reason

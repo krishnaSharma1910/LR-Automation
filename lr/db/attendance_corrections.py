@@ -24,6 +24,11 @@ Usage:
     Email, Subject, Minutes to apply, Reason, and optionally
     "Apply?" (only rows marked Yes are used).
 
+    In a month where a subject ran more than once, Subject names the
+    session as its report column does - "Cyber Security 1",
+    "Cyber Security 2" (date order); plain "Cyber Security" is then
+    refused as ambiguous.
+
 Author:
     Krishna Sharma
 =========================================================
@@ -46,7 +51,8 @@ from lr.db.models import (
     ReportingCycle,
     Technology,
 )
-from lr.reports.company_report import normalize_text
+from lr.reports.company_report import base_technology_header, normalize_text
+from lr.reports.session_columns import session_dates
 
 
 @dataclass(frozen=True)
@@ -186,6 +192,13 @@ def _resolve(session: Session, corrections: list[Correction]) -> list[tuple]:
         ))
         matches = participants.get(correction.email, [])
         technology = technologies.get(normalize_text(correction.technology))
+        session_number = None
+
+        if technology is None:
+            base = base_technology_header(correction.technology)
+            technology = technologies.get(normalize_text(base))
+            if technology is not None:
+                session_number = int(correction.technology.strip()[len(base):])
 
         if cycle is None:
             errors.append(
@@ -212,13 +225,33 @@ def _resolve(session: Session, corrections: list[Correction]) -> list[tuple]:
         if cycle is None or len(matches) != 1 or technology is None:
             continue
 
-        key = (cycle.id, matches[0].id, technology.id)
+        dates = session_dates(session, cycle.id, technology.id)
+        session_date = dates[0] if dates else None
+
+        if session_number is None and len(dates) > 1:
+            errors.append(
+                f"{label}: {technology.name} ran {len(dates)} times that month - "
+                f"say which session, e.g. '{technology.name} 1'"
+            )
+            continue
+
+        if session_number is not None:
+            if not 1 <= session_number <= max(len(dates), 1):
+                errors.append(
+                    f"{label}: {technology.name} has no session {session_number} "
+                    f"that month"
+                )
+                continue
+            if dates:
+                session_date = dates[session_number - 1]
+
+        key = (cycle.id, matches[0].id, technology.id, session_date)
 
         if key in seen:
             errors.append(f"{label}: listed more than once")
 
         seen.add(key)
-        resolved.append((correction, cycle, matches[0], technology))
+        resolved.append((correction, cycle, matches[0], technology, session_date))
 
     if errors:
         raise CorrectionError(
@@ -250,7 +283,7 @@ def apply_corrections(
 
     try:
 
-        for correction, cycle, participant, technology in resolved:
+        for correction, cycle, participant, technology, session_date in resolved:
 
             new_status = "Present" if correction.minutes > 0 else "Absent"
 
@@ -259,6 +292,7 @@ def apply_corrections(
                     AttendanceRecord.participant_id == participant.id,
                     AttendanceRecord.technology_id == technology.id,
                     AttendanceRecord.reporting_cycle_id == cycle.id,
+                    AttendanceRecord.session_date.is_not_distinct_from(session_date),
                 )
             ).scalar_one_or_none()
 
@@ -285,6 +319,7 @@ def apply_corrections(
                     participant_id=participant.id,
                     technology_id=technology.id,
                     reporting_cycle_id=cycle.id,
+                    session_date=session_date,
                     raw_minutes=0,
                     raw_minutes_is_exact=True,
                     status="Absent",

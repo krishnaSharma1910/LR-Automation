@@ -68,12 +68,13 @@ Author:
 =========================================================
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -521,9 +522,13 @@ class ReportingCycleSnapshotEvent(Base):
 class AttendanceRecord(Base):
     __tablename__ = "attendance_records"
     __table_args__ = (
+        # NULLS NOT DISTINCT: a null session_date (LMS, and every
+        # record written before sessions existed) is still one
+        # record per participant/technology/cycle, not unlimited.
         UniqueConstraint(
-            "participant_id", "technology_id", "reporting_cycle_id",
-            name="uq_attendance_participant_technology_cycle"
+            "participant_id", "technology_id", "reporting_cycle_id", "session_date",
+            name="uq_attendance_participant_technology_cycle_session",
+            postgresql_nulls_not_distinct=True,
         ),
     )
 
@@ -543,6 +548,17 @@ class AttendanceRecord(Base):
     reporting_cycle_id: Mapped[int] = mapped_column(
         ForeignKey("reporting_cycles.id"), index=True
     )
+
+    # The day this session ran (the Zoom export's Actual Start
+    # Time). A technology can run more than once in a month -
+    # November 2026 had Cyber Security on the 12th and the 27th -
+    # and each session is its own record and its own report
+    # column ("Cyber Security 1", "Cyber Security 2", in date
+    # order; see lr/reports/session_columns.py). Null for LMS,
+    # which has no sessions, and for records written before this
+    # existed - the first dated file for that technology and cycle
+    # takes those over (write_path.write_attendance()).
+    session_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Deduplicated but uncapped minutes - see module docstring.
     raw_minutes: Mapped[int] = mapped_column(Integer, default=0)
@@ -645,8 +661,9 @@ class UnmatchedAttendee(Base):
     __tablename__ = "unmatched_attendees"
     __table_args__ = (
         UniqueConstraint(
-            "reporting_cycle_id", "technology_id", "raw_email",
-            name="uq_unmatched_cycle_technology_email"
+            "reporting_cycle_id", "technology_id", "session_date", "raw_email",
+            name="uq_unmatched_cycle_technology_session_email",
+            postgresql_nulls_not_distinct=True,
         ),
     )
 
@@ -658,6 +675,10 @@ class UnmatchedAttendee(Base):
     technology_id: Mapped[int] = mapped_column(
         ForeignKey("technologies.id"), index=True
     )
+
+    # Which session of that technology this attendee was in - same
+    # meaning as AttendanceRecord.session_date.
+    session_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     raw_email: Mapped[str] = mapped_column(String(255))
     raw_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -17,6 +17,7 @@ Author:
 =========================================================
 """
 
+import re
 from copy import copy
 
 from openpyxl.utils import get_column_letter
@@ -34,6 +35,23 @@ def normalize_text(value) -> str:
     """
 
     return str(value).strip().lower()
+
+
+_SESSION_SUFFIX = re.compile(r"^(?P<base>.*\S)\s+(?P<number>\d+)$")
+
+
+def base_technology_header(header) -> str:
+    """
+    'Cyber Security 2' -> 'Cyber Security'; any other header comes
+    back unchanged. A technology that ran more than once in a month
+    gets one numbered column per session (lr/reports/session_columns.py),
+    and everything that decides by technology - keeping or dropping a
+    column - has to see them as that one technology.
+    """
+
+    text = str(header or "").strip()
+    match = _SESSION_SUFFIX.match(text)
+    return match.group("base") if match else text
 
 
 COHORT_HOURS_HEADER = "Total Cohort Hours"
@@ -558,11 +576,18 @@ class CompanyReport:
 
         keep_keys = {normalize_text(header) for header in keep}
 
+        # A numbered session column ("Cyber Security 2") stays with
+        # its technology.
+        def kept(header) -> bool:
+            return (
+                normalize_text(header) in keep_keys
+                or normalize_text(base_technology_header(header)) in keep_keys
+            )
+
         to_delete = sorted(
             column
             for column in CompanyReport.get_technology_columns(worksheet)
-            if normalize_text(worksheet.cell(row=1, column=column).value)
-            not in keep_keys
+            if not kept(worksheet.cell(row=1, column=column).value)
         )
 
         if not to_delete:

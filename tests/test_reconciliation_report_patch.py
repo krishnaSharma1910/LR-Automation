@@ -33,6 +33,11 @@ class _Db:
 def _call(tmp_path, monkeypatch, filename="Learning_Report_Cohort6_Phase2_September2026.xlsx", patch=None):
     monkeypatch.setattr(service, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(service.LearningReport, "patch_participant_cell", patch or (lambda **kwargs: None))
+    # Single-session column name; the session lookup needs a real
+    # database (covered in tests/test_technology_sessions.py).
+    monkeypatch.setattr(
+        service, "label_for", lambda db, cycle_id, technology, session_date: technology.name
+    )
     cycle = SimpleNamespace(
         id=237, month="September", year="2026", output_filename=filename,
         snapshot_status="none", latest_snapshot_version=None,

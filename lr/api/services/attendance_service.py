@@ -10,6 +10,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from lr.reports.company_report import CompanyReport
+from lr.reports.session_columns import SessionLabelCache
 from lr.db.models import (
     AttendanceRecord,
     Participant,
@@ -65,7 +66,15 @@ def list_attendance(
         .limit(page_size)
     ).all()
 
-    items = [_attendance_dict(*row) for row in rows]
+    label = SessionLabelCache(db)
+
+    items = [
+        {
+            **_attendance_dict(*row),
+            "session_label": label(row[4].id, row[3], row[0].session_date),
+        }
+        for row in rows
+    ]
 
     return items, total
 

@@ -65,7 +65,7 @@ export function CompanyDetailDialog({
                       <TableCell className="font-medium">
                         {record.participant_name}
                       </TableCell>
-                      <TableCell>{record.technology_name}</TableCell>
+                      <TableCell>{record.session_label ?? record.technology_name}</TableCell>
                       <TableCell className="text-muted-foreground whitespace-nowrap">
                         {record.month} {record.year}
                       </TableCell>

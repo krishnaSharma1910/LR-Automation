@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, aliased
 from config.settings import OUTPUT_DIR
 from lr.core.logger import Logger
 from lr.reports.company_report import CompanyReport
+from lr.reports.session_columns import SessionLabelCache, label_for
 from lr.exporters.excel_styles import REVIEW_FILL
 from lr.exporters.learning_report import LearningReport
 from lr.db.models import (
@@ -197,11 +198,14 @@ def resolve_unmatched_for_email(
         technology = db.get(Technology, row.technology_id)
         cycle = db.get(ReportingCycle, row.reporting_cycle_id)
 
+        # The same session this attendee was unmatched in - a
+        # technology can run more than once a month.
         record = db.execute(
             select(AttendanceRecord).where(
                 AttendanceRecord.participant_id == participant.id,
                 AttendanceRecord.technology_id == row.technology_id,
                 AttendanceRecord.reporting_cycle_id == row.reporting_cycle_id,
+                AttendanceRecord.session_date.is_not_distinct_from(row.session_date),
             )
         ).scalar_one_or_none()
 
@@ -210,6 +214,7 @@ def resolve_unmatched_for_email(
                 participant_id=participant.id,
                 technology_id=row.technology_id,
                 reporting_cycle_id=row.reporting_cycle_id,
+                session_date=row.session_date,
             )
             db.add(record)
 
@@ -229,7 +234,9 @@ def resolve_unmatched_for_email(
         row.resolved_at = now
         row.review_status = "approved"
 
-        report, warning = _patch_report_cell(db, participant, technology, cycle, minutes)
+        report, warning = _patch_report_cell(
+            db, participant, technology, cycle, minutes, session_date=row.session_date
+        )
 
         if warning:
             warnings.append(warning)
@@ -254,6 +261,7 @@ def _patch_report_cell(
     cycle: ReportingCycle | None,
     minutes: int | str,
     fill=None,
+    session_date=None,
 ) -> tuple[dict | None, str | None]:
     """
     Best-effort patch of the one cell this resolution affects in
@@ -321,7 +329,9 @@ def _patch_report_cell(
             output_path=output_path,
             worksheet_name=company.worksheet_name,
             participant_email=participant_email,
-            technology_name=technology.name,
+            # "Cyber Security 2" when the technology ran more than
+            # once this month, its plain name otherwise.
+            technology_name=label_for(db, cycle.id, technology, session_date),
             minutes=minutes,
             max_minutes=technology.max_minutes,
             **({"fill": fill} if fill is not None else {}),
@@ -431,6 +441,7 @@ def _swap_review_placeholder(
             UnmatchedAttendee.id != row.id,
             UnmatchedAttendee.reporting_cycle_id == row.reporting_cycle_id,
             UnmatchedAttendee.technology_id == row.technology_id,
+            UnmatchedAttendee.session_date.is_not_distinct_from(row.session_date),
             UnmatchedAttendee.suggested_participant_id == row.suggested_participant_id,
             UnmatchedAttendee.review_status == "pending",
         )
@@ -444,6 +455,7 @@ def _swap_review_placeholder(
             AttendanceRecord.participant_id == row.suggested_participant_id,
             AttendanceRecord.technology_id == row.technology_id,
             AttendanceRecord.reporting_cycle_id == row.reporting_cycle_id,
+            AttendanceRecord.session_date.is_not_distinct_from(row.session_date),
         )
     ).scalar_one_or_none()
 
@@ -476,6 +488,7 @@ def _swap_review_placeholder(
         db.get(ReportingCycle, row.reporting_cycle_id),
         value,
         fill,
+        session_date=row.session_date,
     )
 
 
@@ -551,6 +564,7 @@ def _unmatched_row_dict(db: Session, row: UnmatchedAttendee) -> dict:
         "reason": row.reason,
         "technology_id": technology.id,
         "technology_name": technology.name,
+        "session_label": SessionLabelCache(db)(cycle.id, technology, row.session_date),
         "reporting_cycle_id": cycle.id,
         "cohort": cycle.cohort,
         "phase": cycle.phase,
@@ -642,6 +656,8 @@ def list_pending(
         .limit(page_size)
     ).all()
 
+    label = SessionLabelCache(db)
+
     items = [
         {
             "id": record.id,
@@ -652,6 +668,7 @@ def list_pending(
             "reason": record.reason,
             "technology_id": technology.id,
             "technology_name": technology.name,
+            "session_label": label(cycle.id, technology, record.session_date),
             "reporting_cycle_id": cycle.id,
             "cohort": cycle.cohort,
             "phase": cycle.phase,

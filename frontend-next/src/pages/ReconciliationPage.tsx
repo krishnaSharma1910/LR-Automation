@@ -448,7 +448,7 @@ export default function ReconciliationPage() {
                     </TableCell>
 
                     <TableCell className="text-muted-foreground whitespace-nowrap">
-                      {row.technology_name} — {row.month} {row.year}
+                      {row.session_label ?? row.technology_name} — {row.month} {row.year}
                     </TableCell>
 
                     <TableCell>

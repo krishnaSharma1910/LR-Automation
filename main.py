@@ -482,36 +482,6 @@ def _reconcile_and_report(
         f"{len(corrected_attendance_df)}"
     )
 
-    from lr.exporters.snapshot_report import (
-        ensure_slim_template,
-        generate_from_snapshot,
-    )
-
-    Logger.info(f"Report output : {output_path}")
-
-    # LOAD-BEARING, same as STEP 5.5 above. Reads this cycle's roster from
-    # roster_snapshot (captured above), never from the live
-    # participant table - see ROSTER_SNAPSHOTS.md. Builds the
-    # slimmed, layout-only template once, lazily, the first time
-    # it's needed; the real Company_Layout_Template.xlsx is never
-    # written to.
-    slim_template_path = ensure_slim_template(
-        MASTER_DIR / "Company_Layout_Template.xlsx",
-        MASTER_DIR / "Company_Layout_Template.slim.xlsx",
-    )
-
-    generate_from_snapshot(
-        db_session,
-        reporting_cycle.id,
-        slim_template_path,
-        output_path,
-        final_attendance_df=final_attendance_df,
-        review_candidates_df=name_suggestions_df,
-        ignored_df=ignored_df,
-        suggestions_df=suggestions_df,
-        technology=technology
-    )
-
     # =====================================================
     # STEP 10 : Persist to database (write-path)
     # =====================================================
@@ -570,7 +540,8 @@ def _reconcile_and_report(
         technology_name=technology,
         technology_lookup=technology_lookup,
         reporting_cycle=reporting_cycle,
-        batch_run_file=batch_run_file
+        batch_run_file=batch_run_file,
+        session_date=cycle_info.get("session_date"),
     )
 
     write_path.promote_reconciliation_suggestions(
@@ -587,7 +558,45 @@ def _reconcile_and_report(
         technology_name=technology,
         technology_lookup=technology_lookup,
         reporting_cycle=reporting_cycle,
-        batch_run_file=batch_run_file
+        batch_run_file=batch_run_file,
+        session_date=cycle_info.get("session_date"),
+    )
+
+    # The report is written after the database, not before: when a
+    # technology ran more than once this month, its numbered session
+    # columns are rebuilt from the stored records - which need this
+    # file's session in them (see lr/reports/session_columns.py).
+    # Still one unit of work: run_reconciliation_and_report() rolls
+    # the database back and restores the file if anything fails.
+    from lr.exporters.snapshot_report import (
+        ensure_slim_template,
+        generate_from_snapshot,
+    )
+
+    Logger.info(f"Report output : {output_path}")
+
+    # LOAD-BEARING, same as STEP 5.5 above. Reads this cycle's roster from
+    # roster_snapshot (captured above), never from the live
+    # participant table - see ROSTER_SNAPSHOTS.md. Builds the
+    # slimmed, layout-only template once, lazily, the first time
+    # it's needed; the real Company_Layout_Template.xlsx is never
+    # written to.
+    slim_template_path = ensure_slim_template(
+        MASTER_DIR / "Company_Layout_Template.xlsx",
+        MASTER_DIR / "Company_Layout_Template.slim.xlsx",
+    )
+
+    generate_from_snapshot(
+        db_session,
+        reporting_cycle.id,
+        slim_template_path,
+        output_path,
+        final_attendance_df=final_attendance_df,
+        review_candidates_df=name_suggestions_df,
+        ignored_df=ignored_df,
+        suggestions_df=suggestions_df,
+        technology=technology,
+        technology_row=technology_lookup.get(normalize_text(technology)),
     )
 
     if batch_run_file is not None:
@@ -727,7 +736,17 @@ class _ReportFileGuard:
             self.backup = None
 
 
-def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
+class FileSkipped(Exception):
+    """
+    A file deliberately not processed, for a reason the person
+    uploading it can act on - carried to the upload results and
+    batch history verbatim, instead of "See log above for reason".
+    """
+
+
+def process_zoom_report(
+    zoom_file, batch_run_file=None, db_session=None, batch_cohort_phase=None
+):
     """
     Processes a single technology's Zoom attendance report.
 
@@ -740,6 +759,14 @@ def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
     batch_run_file, when given, tags any attendance/
     reconciliation records this run writes to the database with
     which ingested file produced them (see lr/db/write_path.py).
+
+    batch_cohort_phase, when given, is the one (cohort, phase) every
+    other Zoom file in the same upload names. A Topic that leaves
+    the cohort or phase out (November 2026's second Cyber Security
+    session: "WWRT | Advanced Tech Webinar | Cybersecurity | ...")
+    takes it from there, with a note. With no such agreement to
+    fall back on, the file is skipped (FileSkipped) - never filed
+    under a blank cohort.
     """
 
     Logger.info(f"Reading {zoom_file.name}")
@@ -759,8 +786,33 @@ def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
     Logger.success(f"Duration   : {metadata.duration}")
     Logger.success(f"Meeting ID : {metadata.meeting_id}")
 
-    if metadata.month_note:
-        Logger.warning(metadata.month_note)
+    notes = [metadata.month_note] if metadata.month_note else []
+
+    if not (metadata.cohort and metadata.phase):
+
+        missing = " and ".join(
+            name for name, value in
+            (("cohort", metadata.cohort), ("phase", metadata.phase))
+            if not value
+        )
+
+        if batch_cohort_phase is None:
+            raise FileSkipped(
+                f"The Zoom Topic names no {missing}, and the other files in "
+                f"this upload don't agree on one to use. Upload it together "
+                f"with the same cohort's other files."
+            )
+
+        metadata.cohort = metadata.cohort or batch_cohort_phase[0]
+        metadata.phase = metadata.phase or batch_cohort_phase[1]
+
+        notes.append(
+            f"Topic names no {missing} - used Cohort {metadata.cohort} "
+            f"Phase {metadata.phase} from the other files in this upload."
+        )
+
+    for note in notes:
+        Logger.warning(note)
 
     if metadata.technology == "Unknown":
 
@@ -832,10 +884,14 @@ def process_zoom_report(zoom_file, batch_run_file=None, db_session=None):
         "phase": metadata.phase,
         "month": metadata.month,
         "year": metadata.year,
+        # Which session of this technology this file is, when it
+        # ran more than once this month (see
+        # AttendanceRecord.session_date).
+        "session_date": metadata.session_date,
         # Shown against this file in batch history and the upload
-        # results, so a month taken from the meeting date instead of
-        # the Topic is never a silent decision.
-        "note": metadata.month_note or None
+        # results, so anything taken from somewhere other than the
+        # Topic is never a silent decision.
+        "note": " ".join(notes) or None
     }
 
     succeeded = run_reconciliation_and_report(
@@ -1001,6 +1057,27 @@ def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_sessi
     )
 
 
+def _batch_cohort_phase(zoom_files):
+    """
+    The one (cohort, phase) this batch's Zoom Topics agree on, for a
+    file whose Topic leaves them out (see process_zoom_report()).
+    None when no file names both, or files name different ones -
+    there is then nothing safe to fill in.
+    """
+
+    named = set()
+
+    for file_path in zoom_files:
+        try:
+            metadata = MetadataParser.extract(file_path)
+        except Exception:
+            continue
+        if metadata.cohort and metadata.phase:
+            named.add((metadata.cohort, metadata.phase))
+
+    return next(iter(named)) if len(named) == 1 else None
+
+
 def _lms_skip_reason(zoom_output_paths):
     """
     Why an LMS file in a batch couldn't be placed, in words the
@@ -1009,20 +1086,28 @@ def _lms_skip_reason(zoom_output_paths):
     went to (see process_lms_report()).
     """
 
-    months = sorted(
+    # Whole reports, not just months: November 2026's upload split
+    # into Cohort 6 Phase 2 and a blank-cohort report, both
+    # "November 2026".
+    reports = sorted(
+        f"Cohort {match.group('cohort')} Phase {match.group('phase')} - "
         f"{match.group('month')} {match.group('year')}"
         for match in (
-            re.search(r"_(?P<month>[A-Za-z]+)(?P<year>\d{4})\.xlsx$", path.name)
+            re.match(
+                r"Learning_Report_Cohort(?P<cohort>[\w\-]*?)_Phase(?P<phase>[\w\-]*?)_"
+                r"(?P<month>[A-Za-z]+)(?P<year>\d{4})\.xlsx$",
+                path.name,
+            )
             for path in zoom_output_paths
         )
         if match
     )
 
-    if len(months) > 1:
+    if len(reports) > 1:
         return (
-            f"This upload's Zoom files covered more than one month "
-            f"({', '.join(months)}), so the LMS file couldn't tell which "
-            f"report to join. Upload it again with one month's Zoom files."
+            f"This upload's Zoom files went to more than one report "
+            f"({'; '.join(reports)}), so the LMS file couldn't tell which "
+            f"to join. Upload it again with one report's Zoom files."
         )
 
     return (
@@ -1128,6 +1213,8 @@ def run_batch(folder, display_names=None):
     # once a Zoom-based technology has already been processed.
     batch_files = zoom_files + lms_files
 
+    batch_cohort_phase = _batch_cohort_phase(zoom_files)
+
     Logger.info(
         f"Batch processing {len(batch_files)} report(s) from:\n{folder}"
         + (
@@ -1174,7 +1261,11 @@ def run_batch(folder, display_names=None):
                 succeeded, output_path = process_zoom_report(
                     file_path,
                     batch_run_file=batch_run_file,
-                    db_session=db_session
+                    db_session=db_session,
+                    **(
+                        {"batch_cohort_phase": batch_cohort_phase}
+                        if batch_cohort_phase else {}
+                    ),
                 )
 
                 if output_path:
@@ -1278,6 +1369,22 @@ def run_batch(folder, display_names=None):
                         status="skipped",
                         detail=skip_detail
                     )
+
+        except FileSkipped as exc:
+
+            Logger.warning(
+                f"[{index}/{len(batch_files)}] {label(file_path)}: SKIPPED - {exc}"
+            )
+
+            results.append({
+                "file": label(file_path),
+                "status": "skipped",
+                "detail": str(exc)
+            })
+
+            write_path.finish_batch_run_file(
+                db_session, batch_run_file, status="skipped", detail=str(exc)
+            )
 
         except Exception as exc:
 

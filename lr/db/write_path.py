@@ -141,7 +141,24 @@ def get_or_create_reporting_cycle(
     skip capturing a snapshot when was_created is False are what
     keeps a grandfathered cycle from ever getting one retroactively
     just because a later file happens to touch it again.
+
+    Refuses a blank cohort, phase, month or year: a Zoom Topic that
+    left the cohort out (November 2026's second Cyber Security
+    session) used to create a separate blank-cohort cycle, and that
+    file's attendance went into a report nobody was looking at.
     """
+
+    missing = [
+        name for name, value in
+        (("cohort", cohort), ("phase", phase), ("month", month), ("year", year))
+        if not str(value or "").strip()
+    ]
+
+    if missing:
+        raise ValueError(
+            f"Can't file attendance under a reporting cycle with no "
+            f"{', '.join(missing)}."
+        )
 
     cycle = session.execute(
         select(ReportingCycle).where(
@@ -228,11 +245,12 @@ def write_attendance(
     technology_name: str,
     technology_lookup: dict,
     reporting_cycle: ReportingCycle,
-    batch_run_file: BatchRunFile | None
+    batch_run_file: BatchRunFile | None,
+    session_date=None,
 ) -> int:
     """
     Writes one AttendanceRecord per active participant for
-    this (technology, reporting_cycle), using the exact same
+    this (technology, reporting_cycle, session_date), using the exact same
     per-participant decision (CompanyReport.resolve_attendance)
     that decides what gets written to the Excel cell - so the
     database can never disagree with the report it's backing.
@@ -246,6 +264,14 @@ def write_attendance(
     logged loudly rather than silently overwritten, but still
     allowed to proceed (blocking the run over it would be a
     bigger behavior change than this milestone should make).
+
+    session_date separates two sessions of one technology in the
+    same month (see AttendanceRecord.session_date); a re-run of
+    the same session's file updates its own records. Undated
+    records for this technology and cycle - written before
+    sessions existed - are taken over by the first dated file
+    rather than left beside it, so re-uploading an old month's
+    file doesn't turn one session into two.
     """
 
     technology = technology_lookup.get(normalize_text(technology_name))
@@ -275,15 +301,30 @@ def write_attendance(
     ignored_lookup = CompanyReport.build_ignored_lookup(ignored_df)
     corrected_lookup = CompanyReport.build_corrected_lookup(suggestions_df)
 
-    existing_by_participant = {
-        record.participant_id: record
-        for record in session.execute(
-            select(AttendanceRecord).where(
-                AttendanceRecord.technology_id == technology.id,
-                AttendanceRecord.reporting_cycle_id == reporting_cycle.id,
-            )
-        ).scalars()
-    }
+    this_session = {}
+    undated = {}
+
+    for record in session.execute(
+        select(AttendanceRecord).where(
+            AttendanceRecord.technology_id == technology.id,
+            AttendanceRecord.reporting_cycle_id == reporting_cycle.id,
+        )
+    ).scalars():
+        if record.session_date == session_date:
+            this_session[record.participant_id] = record
+        elif record.session_date is None:
+            undated[record.participant_id] = record
+
+    # Every undated record moves to this session - including ones
+    # this run won't otherwise touch (a hand correction, someone no
+    # longer on the roster). Left undated, they would show up as a
+    # session of their own.
+    if session_date is not None:
+        for participant_id, record in undated.items():
+            if participant_id not in this_session:
+                record.session_date = session_date
+
+    existing_by_participant = {**undated, **this_session}
 
     # A person's decision outranks re-reading the same file.
     corrected_record_ids = set(
@@ -326,7 +367,8 @@ def write_attendance(
             record = AttendanceRecord(
                 participant_id=participant_id,
                 technology_id=technology.id,
-                reporting_cycle_id=reporting_cycle.id
+                reporting_cycle_id=reporting_cycle.id,
+                session_date=session_date,
             )
 
             session.add(record)
@@ -417,6 +459,7 @@ def write_unmatched_attendees(
     technology_lookup: dict,
     reporting_cycle: ReportingCycle,
     batch_run_file: BatchRunFile | None,
+    session_date=None,
 ) -> int:
     """
     Persists every attendee this run couldn't confidently
@@ -458,15 +501,28 @@ def write_unmatched_attendees(
         for participant in session.execute(select(Participant)).scalars()
     }
 
-    existing_by_email = {
-        record.raw_email: record
-        for record in session.execute(
-            select(UnmatchedAttendee).where(
-                UnmatchedAttendee.technology_id == technology.id,
-                UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
-            )
-        ).scalars()
-    }
+    # Per session, same as write_attendance(): undated rows (from
+    # before sessions existed) move to the first dated file's session.
+    this_session = {}
+    undated = {}
+
+    for record in session.execute(
+        select(UnmatchedAttendee).where(
+            UnmatchedAttendee.technology_id == technology.id,
+            UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
+        )
+    ).scalars():
+        if record.session_date == session_date:
+            this_session[record.raw_email] = record
+        elif record.session_date is None:
+            undated[record.raw_email] = record
+
+    if session_date is not None:
+        for email, record in undated.items():
+            if email not in this_session:
+                record.session_date = session_date
+
+    existing_by_email = {**undated, **this_session}
 
     written = 0
 
@@ -509,6 +565,7 @@ def write_unmatched_attendees(
             record = UnmatchedAttendee(
                 reporting_cycle_id=reporting_cycle.id,
                 technology_id=technology.id,
+                session_date=session_date,
                 raw_email=email,
             )
             session.add(record)

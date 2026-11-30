@@ -121,7 +121,16 @@ def process_uploaded_file(filename: str, content: bytes) -> dict:
 
         if report_type == "zoom":
 
-            succeeded, output_path = pipeline.process_zoom_report(staging_path)
+            try:
+                succeeded, output_path = pipeline.process_zoom_report(staging_path)
+            except pipeline.FileSkipped as exc:
+                return {
+                    "file_name": name,
+                    "detected_type": report_type,
+                    "status": "skipped",
+                    "detail": str(exc),
+                    "output_path": None,
+                }
 
         elif report_type == "lms":
 

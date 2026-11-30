@@ -74,7 +74,7 @@ export function ParticipantAttendanceDialog({
                   {attendance.data.items.map((record) => (
                     <TableRow key={record.id}>
                       <TableCell className="font-medium">
-                        {record.technology_name}
+                        {record.session_label ?? record.technology_name}
                       </TableCell>
                       <TableCell className="text-muted-foreground whitespace-nowrap">
                         {record.month} {record.year}

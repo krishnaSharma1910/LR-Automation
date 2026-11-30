@@ -13,6 +13,10 @@ class AttendanceRecordOut(BaseModel):
     company_name: str
     technology_id: int
     technology_name: str
+    # "Cyber Security 2" when the technology ran more than once
+    # that month (lr/reports/session_columns.py); None when it ran
+    # once and technology_name says it all.
+    session_label: str | None = None
     reporting_cycle_id: int
     cohort: str
     phase: str
