@@ -11,7 +11,9 @@ This is deliberately **not** the long-term platform choice — see
 project through the next 2-3 months (before real participants/scheduling
 are live), proven out end-to-end rather than left as an unexecuted plan.
 
-- **Frontend**: Vercel — https://lr-automation-krishnasharma1910s-projects.vercel.app
+- **Frontend**: Vercel — https://wwrt-test.vercel.app (the older
+  `lr-automation-krishnasharma1910s-projects.vercel.app` alias returns
+  410 Gone since 2026-11)
 - **Backend**: Render (free web service, Oregon) — https://lr-automation-api.onrender.com
 - **Database**: Neon (free tier) — migrated from the old local Postgres
   install via `pg_dump`/`pg_restore`, verified row-for-row identical
@@ -146,6 +148,43 @@ disagree. Two things worth knowing about it before it surprises you:
 own environment lets it boot and serve against a known-mismatched
 database anyway - read per request, so flipping it takes effect
 without a redeploy. For deliberate, known-safe situations only.
+
+### Build Commands: migrations enforced at deploy time (2026-11-30)
+
+Step 4 above was skipped five times, so the deploy itself now enforces
+it. Both run as Render **Build Commands**: Pre-Deploy Commands need a
+paid instance and both services are free tier. A failed build fails the
+deploy, and Render keeps the previous version serving.
+
+| Service | Build Command | What it does |
+|---|---|---|
+| `lr-automation-send-engine-staging` | `pip install -r requirements.txt && alembic upgrade head && python -m lr.db.schema_gate` | Migrates its own database, then confirms it reached the head |
+| `lr-automation-api` (production) | `pip install -r requirements.txt && python -m lr.db.schema_gate` | **Checks only, never migrates** |
+
+- **Production still has to be migrated by hand, before the push**
+  (checklist steps 2-3). The gate (`lr/db/schema_gate.py`) only refuses
+  a deploy whose database is behind the code, has never been migrated,
+  or can't be reached. A database *ahead* of the code passes - that's
+  the migrate-then-push window. Staging migrates itself.
+- **Each build only touches its own database.** Both commands use the
+  service's own `DATABASE_URL`, and both print which database they
+  used: `alembic target: host/database` (staging only) and
+  `schema gate target: host/database`. Expect `lr_send_engine_staging`
+  on staging and `neondb` on production.
+- **An unset `DATABASE_URL` fails the gate** (`not a Postgres URL`)
+  instead of passing. The app would otherwise fall back to a local
+  SQLite file. On staging, the gate after `alembic upgrade head` is
+  what catches a migration that went to that SQLite file instead of
+  Neon.
+- **Staging auto-deploys from `main`** (On Commit), so a push now
+  migrates staging within minutes. Don't push to `main` in the middle
+  of a long staging test: the old instance is stopped about 60 seconds
+  after the new one goes live (SIGTERM, then SIGKILL 30 seconds later
+  by default).
+- **Destructive migrations still go across two deploys** (step 5): the
+  migration runs while the previous version is still serving.
+- First verified 2026-11-30: both builds printed the right target and
+  `schema gate: PASS - Schema at repo head (c7e2d9a4f1b3).`
 
 All three were provisioned and configured via each platform's REST API
 directly (Render and Vercel personal access tokens, both stored in the
