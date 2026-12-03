@@ -21,10 +21,10 @@ Purpose:
     session), then fetch one report with $expand=attendanceRecords for
     the actual per-participant data. Both need
     OnlineMeetingArtifact.Read.All (application permission, admin
-    consent) AND a per-organiser Teams application access policy -
-    neither granted yet (ARCHITECTURE_CONTRACT.md) - so these calls
-    are built and tested against a mocked Graph API but cannot be
-    exercised live until IT grants both.
+    consent) AND a per-organiser Teams application access policy.
+
+    Every /onlineMeetings path takes the organiser's Entra object ID,
+    not their UPN - see lr/graph/organiser.py.
 
 Version:
     v1.0.0
@@ -84,7 +84,7 @@ def _post(url: str, json: dict) -> dict:
     return response.json()
 
 
-def _resolve_online_meeting_id(organiser_upn: str, join_url: str) -> str | None:
+def _resolve_online_meeting_id(organiser_id: str, join_url: str) -> str | None:
     """The event POST response has no onlineMeeting.id - only Graph's
     dedicated onlineMeetings collection does, filtered by the
     joinUrl the event just returned. None if Graph has no matching
@@ -92,7 +92,7 @@ def _resolve_online_meeting_id(organiser_upn: str, join_url: str) -> str | None:
     failure) - the caller stores what it has rather than blocking
     meeting creation on a value only attendance retrieval needs."""
 
-    url = f"{GRAPH_BASE_URL}/users/{quote(organiser_upn)}/onlineMeetings"
+    url = f"{GRAPH_BASE_URL}/users/{quote(organiser_id)}/onlineMeetings"
     result = _get(url, params={"$filter": f"JoinWebUrl eq '{join_url}'"})
     meetings = result.get("value") or []
     return meetings[0]["id"] if meetings else None
@@ -100,13 +100,16 @@ def _resolve_online_meeting_id(organiser_upn: str, join_url: str) -> str | None:
 
 def create_teams_meeting(
     organiser_upn: str,
+    organiser_id: str,
     subject: str,
     start_utc: datetime,
     end_utc: datetime,
     webinar_title: str | None,
 ) -> dict:
     """Returns {"graph_event_id", "graph_online_meeting_id",
-    "graph_join_url", "graph_ical_uid"}."""
+    "graph_join_url", "graph_ical_uid"}. The event is created under
+    the UPN; the onlineMeeting lookup needs the object ID (see
+    lr/graph/organiser.py)."""
 
     event_body = {
         "subject": subject,
@@ -123,7 +126,7 @@ def create_teams_meeting(
     )
 
     join_url = event["onlineMeeting"]["joinUrl"]
-    online_meeting_id = _resolve_online_meeting_id(organiser_upn, join_url)
+    online_meeting_id = _resolve_online_meeting_id(organiser_id, join_url)
 
     return {
         "graph_event_id": event["id"],
@@ -133,26 +136,26 @@ def create_teams_meeting(
     }
 
 
-def list_attendance_reports(organiser_upn: str, online_meeting_id: str) -> list[dict]:
+def list_attendance_reports(organiser_id: str, online_meeting_id: str) -> list[dict]:
     """Report summaries only (id, meetingStartDateTime, ...) - a
     meeting can have more than one report, so this is always a list,
     never a single fetch."""
 
     url = (
-        f"{GRAPH_BASE_URL}/users/{quote(organiser_upn)}/onlineMeetings/"
+        f"{GRAPH_BASE_URL}/users/{quote(organiser_id)}/onlineMeetings/"
         f"{quote(online_meeting_id)}/attendanceReports"
     )
     return _get(url).get("value") or []
 
 
 def get_attendance_report(
-    organiser_upn: str, online_meeting_id: str, report_id: str
+    organiser_id: str, online_meeting_id: str, report_id: str
 ) -> dict:
     """One report, expanded to its per-participant attendanceRecords -
     the shape TeamsParser.load() consumes (lr/parsers/teams_parser.py)."""
 
     url = (
-        f"{GRAPH_BASE_URL}/users/{quote(organiser_upn)}/onlineMeetings/"
+        f"{GRAPH_BASE_URL}/users/{quote(organiser_id)}/onlineMeetings/"
         f"{quote(online_meeting_id)}/attendanceReports/{quote(report_id)}"
     )
     return _get(url, params={"$expand": "attendanceRecords"})

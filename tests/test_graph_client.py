@@ -43,6 +43,7 @@ from lr.graph.client import (
 )
 
 ORGANISER = "organiser@example.com"
+ORGANISER_ID = "11111111-2222-3333-4444-555555555555"
 START = datetime(2026, 9, 10, 9, 30, tzinfo=timezone.utc)
 END = datetime(2026, 9, 10, 10, 30, tzinfo=timezone.utc)
 
@@ -55,7 +56,7 @@ def _fake_token(monkeypatch):
 @respx.mock
 def test_create_teams_meeting_makes_two_calls_and_returns_all_four_fields():
     events_url = f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/events"
-    meetings_url = f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings"
+    meetings_url = f"{GRAPH_BASE_URL}/users/{ORGANISER_ID}/onlineMeetings"
 
     events_route = respx.post(events_url).mock(
         return_value=httpx.Response(
@@ -75,6 +76,7 @@ def test_create_teams_meeting_makes_two_calls_and_returns_all_four_fields():
 
     result = create_teams_meeting(
         organiser_upn=ORGANISER,
+        organiser_id=ORGANISER_ID,
         subject="Test Webinar",
         start_utc=START,
         end_utc=END,
@@ -108,12 +110,13 @@ def test_online_meeting_id_stays_null_when_graph_has_not_resolved_it_yet():
             },
         )
     )
-    respx.get(f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings").mock(
+    respx.get(f"{GRAPH_BASE_URL}/users/{ORGANISER_ID}/onlineMeetings").mock(
         return_value=httpx.Response(200, json={"value": []})
     )
 
     result = create_teams_meeting(
         organiser_upn=ORGANISER,
+        organiser_id=ORGANISER_ID,
         subject="Test Webinar",
         start_utc=START,
         end_utc=END,
@@ -134,6 +137,7 @@ def test_a_failed_event_creation_raises_graph_request_error():
     with pytest.raises(GraphRequestError) as exc_info:
         create_teams_meeting(
             organiser_upn=ORGANISER,
+            organiser_id=ORGANISER_ID,
             subject="Test Webinar",
             start_utc=START,
             end_utc=END,
@@ -149,7 +153,7 @@ ONLINE_MEETING_ID = "MSo123abc"
 @respx.mock
 def test_list_attendance_reports_returns_the_value_array():
     url = (
-        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{GRAPH_BASE_URL}/users/{ORGANISER_ID}/onlineMeetings/"
         f"{ONLINE_MEETING_ID}/attendanceReports"
     )
     respx.get(url).mock(
@@ -159,7 +163,7 @@ def test_list_attendance_reports_returns_the_value_array():
         )
     )
 
-    reports = list_attendance_reports(ORGANISER, ONLINE_MEETING_ID)
+    reports = list_attendance_reports(ORGANISER_ID, ONLINE_MEETING_ID)
 
     assert [r["id"] for r in reports] == ["report-1", "report-2"]
 
@@ -167,18 +171,18 @@ def test_list_attendance_reports_returns_the_value_array():
 @respx.mock
 def test_list_attendance_reports_empty_value_returns_empty_list():
     url = (
-        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{GRAPH_BASE_URL}/users/{ORGANISER_ID}/onlineMeetings/"
         f"{ONLINE_MEETING_ID}/attendanceReports"
     )
     respx.get(url).mock(return_value=httpx.Response(200, json={"value": []}))
 
-    assert list_attendance_reports(ORGANISER, ONLINE_MEETING_ID) == []
+    assert list_attendance_reports(ORGANISER_ID, ONLINE_MEETING_ID) == []
 
 
 @respx.mock
 def test_get_attendance_report_expands_attendance_records():
     url = (
-        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{GRAPH_BASE_URL}/users/{ORGANISER_ID}/onlineMeetings/"
         f"{ONLINE_MEETING_ID}/attendanceReports/report-1"
     )
     route = respx.get(url).mock(
@@ -193,7 +197,7 @@ def test_get_attendance_report_expands_attendance_records():
         )
     )
 
-    report = get_attendance_report(ORGANISER, ONLINE_MEETING_ID, "report-1")
+    report = get_attendance_report(ORGANISER_ID, ONLINE_MEETING_ID, "report-1")
 
     assert route.called
     assert route.calls[0].request.url.params["$expand"] == "attendanceRecords"
@@ -207,7 +211,7 @@ def test_attendance_calls_raise_graph_request_error_on_403():
     asks, so this is the expected failure mode, not a bug."""
 
     url = (
-        f"{GRAPH_BASE_URL}/users/{quote(ORGANISER)}/onlineMeetings/"
+        f"{GRAPH_BASE_URL}/users/{ORGANISER_ID}/onlineMeetings/"
         f"{ONLINE_MEETING_ID}/attendanceReports"
     )
     respx.get(url).mock(
@@ -215,6 +219,6 @@ def test_attendance_calls_raise_graph_request_error_on_403():
     )
 
     with pytest.raises(GraphRequestError) as exc_info:
-        list_attendance_reports(ORGANISER, ONLINE_MEETING_ID)
+        list_attendance_reports(ORGANISER_ID, ONLINE_MEETING_ID)
 
     assert exc_info.value.status_code == 403

@@ -143,6 +143,7 @@ def test_a_fallback_stub_with_no_subject_or_times_is_409(world):
 
 def test_graph_failure_is_502(world, monkeypatch):
     monkeypatch.setenv("GRAPH_ORGANISER_UPN", "organiser@example.com")
+    monkeypatch.setenv("GRAPH_ORGANISER_ID", "11111111-2222-3333-4444-555555555555")
 
     def _boom(**kwargs):
         raise RuntimeError("Graph is down")
@@ -160,6 +161,7 @@ def test_creates_a_meeting_and_a_repeat_post_does_not_call_graph_again(
     world, monkeypatch
 ):
     monkeypatch.setenv("GRAPH_ORGANISER_UPN", "organiser@example.com")
+    monkeypatch.setenv("GRAPH_ORGANISER_ID", "11111111-2222-3333-4444-555555555555")
 
     calls = []
 

@@ -37,8 +37,6 @@ Author:
 =========================================================
 """
 
-import os
-
 import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -46,18 +44,13 @@ from sqlalchemy.orm import Session
 from lr.db.models import GraphAttendanceRaw, ScheduledSession
 from lr.db.repository import load_participants
 from lr.graph.client import get_attendance_report, list_attendance_reports
+from lr.graph.organiser import organiser_id
 from lr.mappers.attendance_mapper import AttendanceMapper
 from lr.parsers.teams_parser import TeamsParser
 from lr.processors.duplicate_handler import DuplicateHandler
 from lr.reconciliation.email_reconciliation import EmailReconciliation
 from lr.reconciliation.name_reconciliation import NameReconciliation
 from lr.rules.attendance_rules import classify_unmatched_attendees
-
-# Same env var graph_meeting_service.py reads (GRAPH_ORGANISER_UPN) -
-# duplicated as a plain local check rather than importing that
-# module's private helper across service modules.
-ORGANISER_UPN_ENV = "GRAPH_ORGANISER_UPN"
-
 
 class SessionNotFoundError(Exception):
     pass
@@ -110,19 +103,15 @@ def fetch_and_store_attendance(
         )
 
     try:
-        organiser_upn = os.environ.get(ORGANISER_UPN_ENV, "").strip()
-        if not organiser_upn:
-            raise GraphAttendanceFetchError(
-                f"{ORGANISER_UPN_ENV} is not set (see .env.example)"
-            )
+        organiser = organiser_id()
         reports = list_attendance_reports(
-            organiser_upn, session_row.graph_online_meeting_id
+            organiser, session_row.graph_online_meeting_id
         )
         stored = []
         for summary in reports:
             report_id = summary["id"]
             raw_response = get_attendance_report(
-                organiser_upn, session_row.graph_online_meeting_id, report_id
+                organiser, session_row.graph_online_meeting_id, report_id
             )
             row = GraphAttendanceRaw(
                 scheduled_session_id=session_row.id,

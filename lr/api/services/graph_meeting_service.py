@@ -33,16 +33,13 @@ Author:
 =========================================================
 """
 
-import os
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lr.core.logger import Logger
 from lr.db.models import ScheduledSession
 from lr.graph.client import create_teams_meeting
-
-ORGANISER_UPN_ENV = "GRAPH_ORGANISER_UPN"
+from lr.graph.organiser import organiser_id, organiser_upn
 
 
 class SessionNotFoundError(Exception):
@@ -62,15 +59,6 @@ class GraphMeetingCreationError(Exception):
     GraphAuthError, GraphRequestError) with the session id, so the
     router and logs can trace it back to a specific row."""
     pass
-
-
-def _organiser_upn() -> str:
-    upn = os.environ.get(ORGANISER_UPN_ENV, "").strip()
-    if not upn:
-        raise GraphMeetingCreationError(
-            f"{ORGANISER_UPN_ENV} is not set (see .env.example)"
-        )
-    return upn
 
 
 def create_meeting_for_session(
@@ -106,7 +94,8 @@ def create_meeting_for_session(
 
     try:
         graph_result = create_teams_meeting(
-            organiser_upn=_organiser_upn(),
+            organiser_upn=organiser_upn(),
+            organiser_id=organiser_id(),
             subject=session_row.subject,
             start_utc=session_row.starts_at,
             end_utc=session_row.ends_at,

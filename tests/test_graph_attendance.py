@@ -194,10 +194,10 @@ def test_reconciliation_before_any_fetch_is_409(world):
 
 
 def test_graph_failure_on_fetch_is_502(world, monkeypatch):
-    def _boom(organiser_upn, online_meeting_id):
+    def _boom(organiser_id, online_meeting_id):
         raise RuntimeError("Graph is down")
 
-    monkeypatch.setenv("GRAPH_ORGANISER_UPN", "organiser@example.com")
+    monkeypatch.setenv("GRAPH_ORGANISER_ID", "11111111-2222-3333-4444-555555555555")
     monkeypatch.setattr(graph_attendance_service, "list_attendance_reports", _boom)
 
     session_id = world["ids"]["with_meeting"]
@@ -210,14 +210,14 @@ def test_graph_failure_on_fetch_is_502(world, monkeypatch):
 def test_fetch_stores_raw_response_then_reconciliation_runs_the_ladder(
     world, monkeypatch
 ):
-    monkeypatch.setenv("GRAPH_ORGANISER_UPN", "organiser@example.com")
+    monkeypatch.setenv("GRAPH_ORGANISER_ID", "11111111-2222-3333-4444-555555555555")
     monkeypatch.setattr(
         graph_attendance_service, "list_attendance_reports",
-        lambda organiser_upn, online_meeting_id: [{"id": "report-1"}],
+        lambda organiser_id, online_meeting_id: [{"id": "report-1"}],
     )
     monkeypatch.setattr(
         graph_attendance_service, "get_attendance_report",
-        lambda organiser_upn, online_meeting_id, report_id: FAKE_REPORT,
+        lambda organiser_id, online_meeting_id, report_id: FAKE_REPORT,
     )
 
     session_id = world["ids"]["with_meeting"]
