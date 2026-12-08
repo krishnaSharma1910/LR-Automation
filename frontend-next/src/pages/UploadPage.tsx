@@ -70,9 +70,15 @@ export default function UploadPage() {
   const { data: cycles } = useApi<Page<ReportingCycle>>(
     '/reporting-cycles?page=1&page_size=100',
   )
-  // Only reports that exist - there is nothing to add LMS to otherwise.
+  // Only reports that exist - there is nothing to add LMS to otherwise -
+  // and that name a cohort and phase: the LMS export's rows are picked
+  // out by cohort, so a blank-cohort report can't take one (the server
+  // refuses it too).
   const lmsOptions = (cycles?.items ?? [])
-    .filter((cycle) => cycle.output_filename)
+    .filter(
+      (cycle) =>
+        cycle.output_filename && cycle.cohort?.trim() && cycle.phase?.trim(),
+    )
     .map((cycle) => ({
       value: String(cycle.id),
       label: `Cohort ${cycle.cohort} Phase ${cycle.phase} — ${cycle.month} ${cycle.year}`,

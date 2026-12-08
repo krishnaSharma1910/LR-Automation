@@ -327,11 +327,13 @@ export interface paths {
         };
         /**
          * Download Reporting Cycle
-         * @description Streams the actual generated Excel workbook for this cycle -
-         *     the same file `python main.py`/`--batch` produces, not a
-         *     regenerated copy. 404s if the cycle exists but no report has
-         *     been written for it yet, or if the file has since moved/been
-         *     deleted from data/output.
+         * @description Streams this cycle's Excel workbook - the same file `python
+         *     main.py`/`--batch` produces. If it's missing from data/output
+         *     (Render wipes the disk on every deploy), a cycle with a frozen
+         *     roster snapshot is rebuilt from the database first, exactly as
+         *     Regenerate does. 404s, saying why, if the cycle has no report
+         *     yet or its report can't be rebuilt (the pre-snapshot June-August
+         *     2026 cycles).
          */
         get: operations["download_reporting_cycle_reporting_cycles__cycle_id__download_get"];
         put?: never;
@@ -630,6 +632,11 @@ export interface paths {
          *     processed in the same Zoom-before-LMS order and isolated
          *     the same way (one bad file doesn't stop the rest); see
          *     file_processing_service.process_uploaded_batch().
+         *
+         *     lms_reporting_cycle_id (optional) is the Upload page's "Report
+         *     for LMS files" choice: the LMS export names no month, so this
+         *     is how one is run on its own. Left out, LMS joins the report
+         *     this upload's Zoom files went to, as before.
          */
         post: operations["process_file_batch_batch_files_process_batch_post"];
         delete?: never;
@@ -1261,6 +1268,8 @@ export interface components {
         Body_process_file_batch_batch_files_process_batch_post: {
             /** Files */
             files: string[];
+            /** Lms Reporting Cycle Id */
+            lms_reporting_cycle_id?: number | null;
         };
         /** Body_process_file_batch_files_process_post */
         Body_process_file_batch_files_process_post: {

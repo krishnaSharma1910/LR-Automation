@@ -239,9 +239,6 @@ def process_uploaded_batch(
 
     _refuse_duplicate_names([filename for filename, _ in files])
 
-    if lms_reporting_cycle_id is not None:
-        _refuse_unknown_cycle(lms_reporting_cycle_id)
-
     batch_dir = UPLOAD_DIR / f"batch_{uuid.uuid4().hex}"
     batch_dir.mkdir(parents=True, exist_ok=True)
 
@@ -279,6 +276,18 @@ def process_uploaded_batch(
 
         if not display_names:
             return results, []
+
+        # A report choice only matters for an LMS file: one left
+        # selected on the Upload page is dropped for a Zoom-only
+        # batch rather than refusing it over a report it never uses.
+        if lms_reporting_cycle_id is not None:
+            if any(
+                pipeline.detect_report_type(batch_dir / staged_name) == "lms"
+                for staged_name in display_names
+            ):
+                _refuse_unknown_cycle(lms_reporting_cycle_id)
+            else:
+                lms_reporting_cycle_id = None
 
         batch_results = pipeline.run_batch(
             batch_dir,

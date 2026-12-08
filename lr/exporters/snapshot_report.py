@@ -50,6 +50,8 @@ Author:
 """
 
 import hashlib
+import os
+import uuid
 from copy import copy
 from pathlib import Path
 from shutil import copy2
@@ -629,8 +631,10 @@ def regenerate_cycle(
     (or reusing a stale) snapshot on its own. Raises rather than
     silently doing the wrong thing in any of these cases.
 
-    Always overwrites output_path from a fresh copy of
-    slim_template_path - unlike generate_from_snapshot() (and
+    Always replaces output_path with a build from a fresh copy of
+    slim_template_path (built in a scratch file and moved over it
+    only once complete, so a failure leaves the old report as it
+    was) - unlike generate_from_snapshot() (and
     today's generate()), which only replaces the template on a
     cycle's very first file. Regenerate is the one place a full
     rebuild is actually intended, so it doesn't try to detect an
@@ -669,15 +673,44 @@ def regenerate_cycle(
 
     output_path = Path(output_path)
 
+    # Built in a scratch file beside the report and only moved over
+    # it once complete: copying the template straight onto the
+    # report meant any failure below left a blank template where the
+    # real report had been. The scratch name starts with "." so the
+    # LMS step's Learning_Report_Cohort*.xlsx glob never sees it.
+    scratch_path = output_path.with_name(
+        f".rebuild-{uuid.uuid4().hex}-{output_path.name}"
+    )
+
     try:
-        copy2(slim_template_path, output_path)
-        workbook = load_workbook(output_path)
+        summary = _rebuild_into(
+            session, reporting_cycle_id, snapshot_rows,
+            slim_template_path, scratch_path,
+        )
+        os.replace(scratch_path, output_path)
     except PermissionError:
         raise PermissionError(
             f"Cannot write '{output_path.name}' - it looks like the "
             f"file is open in Excel (or another program). Please "
             f"close it and run this again."
         )
+    finally:
+        scratch_path.unlink(missing_ok=True)
+
+    Logger.success(
+        f"Regenerated reporting_cycle_id={reporting_cycle_id}: {summary}"
+    )
+
+    return summary
+
+
+def _rebuild_into(
+    session, reporting_cycle_id, snapshot_rows, slim_template_path, path
+) -> dict:
+    """regenerate_cycle()'s build, written to path (a scratch file)."""
+
+    copy2(slim_template_path, path)
+    workbook = load_workbook(path)
 
     _write_snapshot_roster(workbook, session, snapshot_rows)
 
@@ -803,24 +836,11 @@ def regenerate_cycle(
 
     apply_cohort_hours(workbook, session, reporting_cycle_id)
 
-    try:
-        workbook.save(output_path)
-    except PermissionError:
-        raise PermissionError(
-            f"Cannot save '{output_path.name}' - it looks like the "
-            f"file is open in Excel (or another program). Please "
-            f"close it and run this again."
-        )
+    workbook.save(path)
 
-    summary = {
+    return {
         "snapshot_participants": len(snapshot_rows),
         "attendance_records_applied": len(records) - skipped_records,
         "attendance_records_skipped": skipped_records,
         "worksheets_touched": len(touched_worksheets),
     }
-
-    Logger.success(
-        f"Regenerated reporting_cycle_id={reporting_cycle_id}: {summary}"
-    )
-
-    return summary

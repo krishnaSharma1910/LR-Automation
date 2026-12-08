@@ -906,7 +906,9 @@ def process_zoom_report(
     return succeeded, (output_path if succeeded else None)
 
 
-def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_session=None):
+def process_lms_report(
+    lms_file, output_path=None, batch_run_file=None, db_session=None, cycle=None
+):
     """
     Processes the LMS engagement export.
 
@@ -926,12 +928,27 @@ def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_sessi
     cohort/month cycle's report exists at once (e.g. more than
     one month has been processed).
 
+    cycle, when given, is the ReportingCycle the LMS file was
+    explicitly sent to (run_batch()'s lms_reporting_cycle_id). Its
+    own cohort/phase/month/year are used, rather than read back out
+    of output_path's filename - the filename is a cleaned-up copy of
+    them and doesn't always parse back to the same values. A file
+    with no rows for its cohort then raises FileSkipped, so the
+    upload page can say so.
+
     Returns True if a report was generated, False if the file
     was skipped for a known, already-logged reason. Raises on
     unexpected failures.
     """
 
     Logger.info(f"Reading {lms_file.name}")
+
+    if cycle is not None:
+        return _process_lms_rows(
+            lms_file, output_path, batch_run_file, db_session,
+            cycle.cohort, cycle.phase, cycle.month, cycle.year,
+            chosen=True,
+        )
 
     if output_path is None:
 
@@ -978,10 +995,19 @@ def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_sessi
 
         return False
 
-    cohort = cycle_match.group("cohort")
-    phase = cycle_match.group("phase")
-    month = cycle_match.group("month")
-    year = cycle_match.group("year")
+    return _process_lms_rows(
+        lms_file, output_path, batch_run_file, db_session,
+        cycle_match.group("cohort"), cycle_match.group("phase"),
+        cycle_match.group("month"), cycle_match.group("year"),
+        chosen=False,
+    )
+
+
+def _process_lms_rows(
+    lms_file, output_path, batch_run_file, db_session,
+    cohort, phase, month, year, chosen,
+):
+    """process_lms_report() once its reporting cycle is known."""
 
     Logger.success(f"Target report : {output_path.name}")
     Logger.success(f"Cohort        : {cohort}")
@@ -1009,6 +1035,12 @@ def process_lms_report(lms_file, output_path=None, batch_run_file=None, db_sessi
         Logger.error(
             f"No LMS rows matched Cohort {cohort}. Nothing to report."
         )
+
+        if chosen:
+            raise FileSkipped(
+                f"No rows in this LMS export are for Cohort {cohort}. Check "
+                f"the report chosen under \"Report for LMS files\"."
+            )
 
         return False
 
@@ -1112,8 +1144,9 @@ def _lms_skip_reason(zoom_output_paths):
 
     return (
         "The LMS export doesn't say which month it belongs to. Choose its "
-        "report under \"Report for LMS files\" and upload it again, or "
-        "upload it together with that month's Zoom files."
+        "report under \"Report for LMS files\" on the Upload page (or "
+        "--lms-report on the command line) and run it again, or include "
+        "that month's Zoom files."
     )
 
 
@@ -1124,9 +1157,9 @@ def _cycle_label(cycle) -> str:
 def _lms_target(db_session, reporting_cycle_id):
     """
     The report an LMS file was explicitly sent to (the Upload page's
-    "Report for LMS files" picker) - the answer to "which month?"
-    that the LMS export itself can't give. Returns (report path,
-    rebuild).
+    "Report for LMS files" picker, or --lms-report) - the answer to
+    "which month?" that the LMS export itself can't give. Returns
+    (cycle, report path, rebuild).
 
     rebuild is True for a cycle with a frozen roster snapshot - every
     cycle since September 2026. Its LMS file is then run against a
@@ -1149,6 +1182,13 @@ def _lms_target(db_session, reporting_cycle_id):
     if cycle is None:
         raise FileSkipped("The report chosen for the LMS file no longer exists.")
 
+    if not (str(cycle.cohort or "").strip() and str(cycle.phase or "").strip()):
+        raise FileSkipped(
+            f"{_cycle_label(cycle)} has no cohort or phase, so the LMS "
+            f"export's rows for it can't be picked out. Choose that cohort's "
+            f"own report."
+        )
+
     if not cycle.output_filename:
         raise FileSkipped(
             f"{_cycle_label(cycle)} has no report yet - upload that month's "
@@ -1158,10 +1198,10 @@ def _lms_target(db_session, reporting_cycle_id):
     output_path = OUTPUT_DIR / cycle.output_filename
 
     if cycle.snapshot_status == "frozen":
-        return output_path, True
+        return cycle, output_path, True
 
     if output_path.exists():
-        return output_path, False
+        return cycle, output_path, False
 
     raise FileSkipped(
         f"The {_cycle_label(cycle)} report isn't on the server and this month "
@@ -1178,15 +1218,25 @@ def _finish_lms_target(db_session, reporting_cycle_id, output_path):
 
     db_session.expire_all()
 
-    regenerate_cycle(
-        db_session,
-        reporting_cycle_id,
-        ensure_slim_template(
-            MASTER_DIR / "Company_Layout_Template.xlsx",
-            MASTER_DIR / "Company_Layout_Template.slim.xlsx",
-        ),
-        output_path,
-    )
+    # The LMS attendance is already committed by now. A failed
+    # rebuild leaves the previous report as it was (regenerate_cycle()
+    # only replaces it once the new one is complete) - say both.
+    try:
+        regenerate_cycle(
+            db_session,
+            reporting_cycle_id,
+            ensure_slim_template(
+                MASTER_DIR / "Company_Layout_Template.xlsx",
+                MASTER_DIR / "Company_Layout_Template.slim.xlsx",
+            ),
+            output_path,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"The LMS attendance was saved, but rebuilding the report failed "
+            f"({exc}). The previous report is unchanged - use Regenerate on "
+            f"the Reports page to try again."
+        ) from exc
 
     Logger.info(f"Rebuilt {output_path.name} from the database with the new LMS data")
 
@@ -1206,6 +1256,33 @@ def _stored_technologies(db_session, reporting_cycle_id) -> set:
             .distinct()
         ).scalars()
     )
+
+
+def _cycle_id_for_report(report_filename) -> int:
+    """--lms-report: the reporting cycle whose report has this
+    filename. Raises ValueError, listing what exists, if none."""
+
+    from sqlalchemy import select
+
+    from lr.db.models import ReportingCycle
+
+    name = Path(report_filename).name
+    session = get_session()
+
+    try:
+        cycles = session.execute(
+            select(ReportingCycle.id, ReportingCycle.output_filename)
+            .where(ReportingCycle.output_filename.is_not(None))
+        ).all()
+    finally:
+        session.close()
+
+    for cycle_id, output_filename in cycles:
+        if output_filename == name:
+            return cycle_id
+
+    known = "\n  ".join(sorted(f for _, f in cycles)) or "(none)"
+    raise ValueError(f"No report named {name}. Reports:\n  {known}")
 
 
 def run_batch(folder, display_names=None, lms_reporting_cycle_id=None):
@@ -1235,7 +1312,8 @@ def run_batch(folder, display_names=None, lms_reporting_cycle_id=None):
     lms_reporting_cycle_id sends this batch's LMS file(s) to that
     cycle's report instead of the one its Zoom files went to - the
     only way to run an LMS file on its own once more than one
-    month's report exists (see _prepare_lms_target()).
+    month's report exists (see _lms_target()). Ignored when the batch
+    has no LMS file.
     """
 
     def label(file_path):
@@ -1305,6 +1383,12 @@ def run_batch(folder, display_names=None, lms_reporting_cycle_id=None):
                 "detail": "Unrecognized file type (not a Zoom report or LMS export)"
             })
 
+    # A report choice only means anything for an LMS file - one left
+    # selected on the Upload page must not change a Zoom-only batch
+    # (its end-of-batch column trim, below).
+    if not lms_files:
+        lms_reporting_cycle_id = None
+
     # Zoom-based technologies first, LMS last - LMS needs an
     # existing output file for this cycle, which only exists
     # once a Zoom-based technology has already been processed.
@@ -1371,9 +1455,10 @@ def run_batch(folder, display_names=None, lms_reporting_cycle_id=None):
             else:
 
                 lms_rebuild = False
+                lms_cycle = None
 
                 if lms_reporting_cycle_id is not None:
-                    known_output_path, lms_rebuild = _lms_target(
+                    lms_cycle, known_output_path, lms_rebuild = _lms_target(
                         db_session, lms_reporting_cycle_id
                     )
                 else:
@@ -1385,16 +1470,18 @@ def run_batch(folder, display_names=None, lms_reporting_cycle_id=None):
 
                 if lms_rebuild:
 
-                    # Same filename (process_lms_report() reads the
-                    # cycle from it), in a scratch folder: only the
-                    # stored attendance from this run is kept.
+                    # Run against a scratch copy (same filename, as
+                    # the cycle's output_filename is set from it):
+                    # only the stored attendance from this run is
+                    # kept, then the real report is rebuilt.
                     with tempfile.TemporaryDirectory() as scratch:
 
                         succeeded = process_lms_report(
                             file_path,
                             output_path=Path(scratch) / known_output_path.name,
                             batch_run_file=batch_run_file,
-                            db_session=db_session
+                            db_session=db_session,
+                            cycle=lms_cycle,
                         )
 
                     if succeeded:
@@ -1408,7 +1495,8 @@ def run_batch(folder, display_names=None, lms_reporting_cycle_id=None):
                         file_path,
                         output_path=known_output_path,
                         batch_run_file=batch_run_file,
-                        db_session=db_session
+                        db_session=db_session,
+                        cycle=lms_cycle,
                     )
 
                 # Only the "which report?" failures get the specific
@@ -1760,9 +1848,29 @@ if __name__ == "__main__":
         )
     )
 
+    parser.add_argument(
+        "--lms-report",
+        metavar="FILENAME",
+        help=(
+            "With --batch: the report the batch's LMS file belongs to, "
+            "by its filename in data/output - the command-line version "
+            "of the Upload page's \"Report for LMS files\". Example: "
+            "--lms-report Learning_Report_Cohort6_Phase2_November2026.xlsx"
+        )
+    )
+
     args = parser.parse_args()
 
+    if args.lms_report and not args.batch:
+        parser.error("--lms-report only works with --batch")
+
     if args.batch:
-        run_batch(args.batch)
+        try:
+            lms_cycle_id = (
+                _cycle_id_for_report(args.lms_report) if args.lms_report else None
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        run_batch(args.batch, lms_reporting_cycle_id=lms_cycle_id)
     else:
         main()

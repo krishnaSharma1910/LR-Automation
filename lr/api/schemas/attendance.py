@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AttendanceRecordOut(BaseModel):
@@ -16,7 +16,13 @@ class AttendanceRecordOut(BaseModel):
     # "Cyber Security 2" when the technology ran more than once
     # that month (lr/reports/session_columns.py); None when it ran
     # once and technology_name says it all.
-    session_label: str | None = None
+    session_label: str | None = Field(
+        None,
+        description=(
+            '"Cyber Security 2" when the technology ran more than once that '
+            "month; null when it ran once."
+        ),
+    )
     reporting_cycle_id: int
     cohort: str
     phase: str

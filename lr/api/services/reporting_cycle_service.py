@@ -1,4 +1,5 @@
 import calendar
+from pathlib import Path
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
@@ -6,6 +7,7 @@ from sqlalchemy.orm import Session
 from config.settings import MASTER_DIR, OUTPUT_DIR
 from lr.db.models import ReportingCycle, ReportingCycleParticipant
 from lr.db.roster_snapshot import (
+    SnapshotLifecycleError,
     capture_replacement_snapshot,
     list_snapshot_events,
     reset_snapshot,
@@ -183,3 +185,60 @@ def regenerate_cycle_report(db: Session, cycle_id: int) -> dict:
     slim_path = ensure_slim_template(_SLIM_TEMPLATE_SOURCE, _SLIM_TEMPLATE_PATH)
 
     return _regenerate_cycle(db, cycle_id, slim_path, output_path)
+
+
+class ReportUnavailableError(Exception):
+    """A cycle's report isn't on disk and can't be rebuilt. The
+    message says why, for the person trying to download it."""
+
+
+def report_file_for_download(db: Session, cycle: ReportingCycle) -> Path:
+    """
+    The cycle's report on disk, rebuilt from the database first if
+    it's missing. Render's disk is wiped on every deploy, so after
+    one every report is missing until something writes it again -
+    and a download is when it's needed.
+
+    Only a cycle with a frozen roster snapshot (every cycle since
+    September 2026) can be rebuilt; the grandfathered June-August
+    2026 cycles have nothing to rebuild from. Raises
+    ReportUnavailableError, with a message the Reports page shows,
+    when the report can't be served.
+    """
+
+    if not cycle.output_filename:
+        raise ReportUnavailableError(
+            "No report has been generated for this cycle yet"
+        )
+
+    # OUTPUT_DIR-relative only - output_filename is always generated
+    # by LearningReport.build_output_filename() as a plain sanitized
+    # filename, never a path, but resolving against OUTPUT_DIR and
+    # refusing anything that escapes it means a corrupted value
+    # can't be used to read (or write) an arbitrary file.
+    file_path = (OUTPUT_DIR / cycle.output_filename).resolve()
+
+    if OUTPUT_DIR.resolve() not in file_path.parents:
+        raise ReportUnavailableError("Report file not found on disk")
+
+    if file_path.is_file():
+        return file_path
+
+    if cycle.snapshot_status != "frozen":
+        raise ReportUnavailableError(
+            f"The {cycle.month} {cycle.year} report isn't on the server any "
+            f"more (it's cleared on every deploy), and this month was "
+            f"processed before roster snapshots existed, so it can't be "
+            f"rebuilt from the database. Use a saved copy, or upload the "
+            f"month's files again."
+        )
+
+    try:
+        regenerate_cycle_report(db, cycle.id)
+    except (ValueError, SnapshotLifecycleError) as exc:
+        raise ReportUnavailableError(
+            f"The report isn't on the server any more and couldn't be "
+            f"rebuilt: {exc}"
+        )
+
+    return file_path

@@ -24,6 +24,7 @@ from sqlalchemy import select
 import main
 from lr.api.services import file_processing_service
 from lr.db.models import ReportingCycle
+from lr.exporters import snapshot_report
 from lr.db.sandbox_seed import seed_sandbox
 from lr.db.sandbox_session import get_sandbox_session
 from lr.reports.company_report import CompanyReport
@@ -106,8 +107,8 @@ def _november(tmp_path, monkeypatch) -> int:
         session.close()
 
 
-def _cell(header):
-    worksheet = load_workbook(main.OUTPUT_DIR / REPORT)["Aon"]
+def _cell(header, report=REPORT):
+    worksheet = load_workbook(main.OUTPUT_DIR / report)["Aon"]
     column_map = CompanyReport.get_column_mapping(worksheet)
     row = CompanyReport.get_participant_rows(worksheet, column_map)[ASHA]
     return worksheet.cell(row=row, column=column_map[header]).value
@@ -159,3 +160,128 @@ def test_a_report_that_does_not_exist_is_refused_before_processing(monkeypatch):
         file_processing_service.process_uploaded_batch(
             [("LMS November.csv", LMS_CSV.encode())], lms_reporting_cycle_id=999999
         )
+
+
+def _update_cycle(cycle_id, **values):
+    session = get_sandbox_session()
+    try:
+        cycle = session.get(ReportingCycle, cycle_id)
+        for name, value in values.items():
+            setattr(cycle, name, value)
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_lms_goes_to_the_chosen_cycle_even_when_its_filename_does_not_parse(tmp_path, monkeypatch):
+    # The LMS step used to read cohort/phase/month back out of the
+    # report's filename - a cleaned-up copy that doesn't always parse
+    # back to the cycle's own values.
+    cycle_id = _november(tmp_path, monkeypatch)
+    _update_cycle(cycle_id, output_filename="November report (renamed).xlsx")
+
+    results = _batch(tmp_path, monkeypatch, {"lms.csv": LMS_CSV}, lms_reporting_cycle_id=cycle_id)
+
+    assert [r["status"] for r in results] == ["success"], results
+    assert _cell("lms", "November report (renamed).xlsx") == 75
+    assert _cell("ai", "November report (renamed).xlsx") == 50
+
+    # No second November cycle was created for the LMS attendance.
+    session = get_sandbox_session()
+    try:
+        assert session.execute(
+            select(ReportingCycle.id).where(ReportingCycle.month == "November")
+        ).scalars().all() == [cycle_id]
+    finally:
+        session.close()
+
+
+def test_a_report_with_no_cohort_is_refused(tmp_path, monkeypatch):
+    session = get_sandbox_session()
+    try:
+        blank = ReportingCycle(
+            cohort="", phase="2", month="November", year="2026",
+            output_filename="Learning_Report_CohortUnknownCohort_Phase2_November2026.xlsx",
+            snapshot_status="frozen",
+        )
+        session.add(blank)
+        session.commit()
+        blank_id = blank.id
+    finally:
+        session.close()
+
+    results = _batch(tmp_path, monkeypatch, {"lms.csv": LMS_CSV}, lms_reporting_cycle_id=blank_id)
+
+    assert results[0]["status"] == "skipped"
+    assert "has no cohort or phase" in results[0]["detail"]
+
+
+def test_no_rows_for_the_chosen_cohort_says_so(tmp_path, monkeypatch):
+    cycle_id = _november(tmp_path, monkeypatch)
+    other_cohort = LMS_CSV.replace("Cohort 6", "Cohort 5")
+
+    results = _batch(tmp_path, monkeypatch, {"lms.csv": other_cohort}, lms_reporting_cycle_id=cycle_id)
+
+    assert results[0]["status"] == "skipped"
+    assert "No rows in this LMS export are for Cohort 6" in results[0]["detail"]
+
+
+def test_a_failed_rebuild_keeps_the_old_report_and_says_the_data_was_saved(tmp_path, monkeypatch):
+    cycle_id = _november(tmp_path, monkeypatch)
+    before = (main.OUTPUT_DIR / REPORT).read_bytes()
+
+    def fail_partway(session, reporting_cycle_id, snapshot_rows, slim_template_path, path):
+        from shutil import copy2
+        copy2(slim_template_path, path)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(snapshot_report, "_rebuild_into", fail_partway)
+
+    results = _batch(tmp_path, monkeypatch, {"lms.csv": LMS_CSV}, lms_reporting_cycle_id=cycle_id)
+
+    assert results[0]["status"] == "failed"
+    assert "LMS attendance was saved" in results[0]["detail"]
+    assert "boom" in results[0]["detail"]
+    assert (main.OUTPUT_DIR / REPORT).read_bytes() == before
+    assert not list(main.OUTPUT_DIR.glob(".rebuild-*"))
+
+
+def test_a_report_choice_does_not_change_a_zoom_only_batch(tmp_path, monkeypatch):
+    # A choice left selected on the Upload page: this batch has no
+    # LMS file, so its column trim must work as usual (keep only
+    # this batch's technologies), not keep everything November has.
+    cycle_id = _november(tmp_path, monkeypatch)
+
+    results = _batch(
+        tmp_path, monkeypatch, {"ai.csv": _zoom("AI", 40)}, lms_reporting_cycle_id=cycle_id
+    )
+
+    assert [r["status"] for r in results] == ["success"]
+    assert _cell("ai") == 40
+    worksheet = load_workbook(main.OUTPUT_DIR / REPORT)["Aon"]
+    assert "cloud computing" not in CompanyReport.get_column_mapping(worksheet)
+
+
+def test_a_stale_report_choice_does_not_refuse_a_zoom_only_upload(monkeypatch):
+    monkeypatch.setattr(file_processing_service, "get_session", get_sandbox_session)
+    monkeypatch.setattr(main, "detect_report_type", lambda path: "zoom")
+    calls = []
+    monkeypatch.setattr(
+        main, "run_batch", lambda *args, **kwargs: calls.append(kwargs) or []
+    )
+
+    file_processing_service.process_uploaded_batch(
+        [("Cloud.csv", b"synthetic,placeholder\n")], lms_reporting_cycle_id=999999
+    )
+
+    assert calls[0]["lms_reporting_cycle_id"] is None
+
+
+def test_lms_report_flag_finds_the_cycle_by_its_filename(tmp_path, monkeypatch):
+    cycle_id = _november(tmp_path, monkeypatch)
+
+    assert main._cycle_id_for_report(REPORT) == cycle_id
+    assert main._cycle_id_for_report(f"data/output/{REPORT}") == cycle_id
+
+    with pytest.raises(ValueError, match=REPORT):
+        main._cycle_id_for_report("Learning_Report_Cohort9_Phase9_March2030.xlsx")
