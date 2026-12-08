@@ -10,12 +10,14 @@ import { toast } from 'sonner'
 
 import { api, LONG_REQUEST_TIMEOUT_MS } from '@/api/client'
 import { batchUploadCompleted } from '@/api/invalidate'
-import type { BatchUploadResult } from '@/api/types'
+import type { BatchUploadResult, Page, ReportingCycle } from '@/api/types'
 import { CycleDownloadButton } from '@/components/DownloadButton'
+import { FilterSelect } from '@/components/FilterSelect'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
+import { useApi } from '@/hooks/useApi'
 import { cn } from '@/lib/utils'
 
 const ACCEPTED = '.csv,.xlsx'
@@ -60,6 +62,21 @@ export default function UploadPage() {
   const [busyCount, setBusyCount] = useState(0)
   const [result, setResult] = useState<BatchUploadResult | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  // null = Automatic: LMS joins the report this upload's Zoom files
+  // went to. The LMS export names no month, so running one on its
+  // own needs its report chosen here.
+  const [lmsCycleId, setLmsCycleId] = useState<string | null>(null)
+
+  const { data: cycles } = useApi<Page<ReportingCycle>>(
+    '/reporting-cycles?page=1&page_size=100',
+  )
+  // Only reports that exist - there is nothing to add LMS to otherwise.
+  const lmsOptions = (cycles?.items ?? [])
+    .filter((cycle) => cycle.output_filename)
+    .map((cycle) => ({
+      value: String(cycle.id),
+      label: `Cohort ${cycle.cohort} Phase ${cycle.phase} — ${cycle.month} ${cycle.year}`,
+    }))
 
   const uploading = busyCount > 0
 
@@ -75,6 +92,7 @@ export default function UploadPage() {
     // The field name has to be "files" for every entry - that is
     // what FastAPI binds the list parameter from.
     files.forEach((file) => form.append('files', file))
+    if (lmsCycleId) form.append('lms_reporting_cycle_id', lmsCycleId)
 
     try {
       // The backend parses every file inline before responding, so
@@ -87,6 +105,9 @@ export default function UploadPage() {
       )
 
       setResult(response)
+      // Back to Automatic, so the next month's upload can't quietly
+      // land in this one's report.
+      setLmsCycleId(null)
 
       // A batch can create participants, write attendance, open
       // reconciliation rows and move every count in the app at
@@ -127,7 +148,24 @@ export default function UploadPage() {
 
       <div className="space-y-4">
         <Card className="p-0">
-          <CardContent className="p-4">
+          <CardContent className="space-y-4 p-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="text-[13px] font-medium">Report for LMS files</span>
+              <FilterSelect
+                ariaLabel="Report for LMS files"
+                className="w-[300px] max-w-full"
+                value={lmsCycleId}
+                onChange={setLmsCycleId}
+                options={lmsOptions}
+                allLabel="Automatic — from this upload's Zoom files"
+              />
+              <span className="text-muted-foreground text-[12.5px]">
+                {lmsCycleId
+                  ? 'LMS goes into this report; its other technologies are kept.'
+                  : 'Choose a report to upload an LMS file on its own.'}
+              </span>
+            </div>
+
             <div
               role="button"
               tabIndex={0}

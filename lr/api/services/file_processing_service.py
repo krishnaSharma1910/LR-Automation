@@ -54,6 +54,11 @@ class UnsupportedFileTypeError(Exception):
     pass
 
 
+class UnknownLmsReportError(Exception):
+    """The report chosen for the LMS file doesn't exist. Refused
+    before anything is processed."""
+
+
 class DuplicateUploadNameError(Exception):
     """Two files in one batch share a display name. Refused, not
     resolved: which of the two should count is the uploader's
@@ -199,7 +204,9 @@ def _refuse_duplicate_names(filenames: list[str | None]) -> None:
         )
 
 
-def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], list[dict]]:
+def process_uploaded_batch(
+    files: list[tuple[str, bytes]], lms_reporting_cycle_id: int | None = None
+) -> tuple[list[dict], list[dict]]:
     """
     The multi-file equivalent of process_uploaded_file() -
     stages every uploaded file into its own fresh directory
@@ -231,6 +238,9 @@ def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], 
     import main as pipeline
 
     _refuse_duplicate_names([filename for filename, _ in files])
+
+    if lms_reporting_cycle_id is not None:
+        _refuse_unknown_cycle(lms_reporting_cycle_id)
 
     batch_dir = UPLOAD_DIR / f"batch_{uuid.uuid4().hex}"
     batch_dir.mkdir(parents=True, exist_ok=True)
@@ -270,7 +280,11 @@ def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], 
         if not display_names:
             return results, []
 
-        batch_results = pipeline.run_batch(batch_dir, display_names=display_names)
+        batch_results = pipeline.run_batch(
+            batch_dir,
+            display_names=display_names,
+            lms_reporting_cycle_id=lms_reporting_cycle_id,
+        )
 
         return (
             results + (batch_results or []),
@@ -280,6 +294,20 @@ def process_uploaded_batch(files: list[tuple[str, bytes]]) -> tuple[list[dict], 
     finally:
 
         shutil.rmtree(batch_dir, ignore_errors=True)
+
+
+def _refuse_unknown_cycle(reporting_cycle_id: int) -> None:
+
+    session = get_session()
+
+    try:
+        if session.get(ReportingCycle, reporting_cycle_id) is None:
+            raise UnknownLmsReportError(
+                f"No report with id {reporting_cycle_id} - pick the LMS "
+                "file's report again. Nothing was processed."
+            )
+    finally:
+        session.close()
 
 
 def _reporting_cycles_touched(folder_path: str) -> list[dict]:

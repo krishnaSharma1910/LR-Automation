@@ -157,7 +157,7 @@ def test_batch_upload_names_never_choose_where_files_land(auth, tmp_path, monkey
     names = _hostile_names(tmp_path, marker)
     seen = {}
 
-    def fake_run_batch(folder, display_names=None):
+    def fake_run_batch(folder, display_names=None, **kwargs):
         folder = Path(folder)
         seen["folder"] = folder.resolve()
         seen["files"] = sorted(path.resolve() for path in folder.iterdir())
@@ -319,7 +319,7 @@ def test_the_same_name_in_two_separate_batches_is_fine(auth, monkeypatch):
 
     calls = []
 
-    def fake_run_batch(folder, display_names=None):
+    def fake_run_batch(folder, display_names=None, **kwargs):
         calls.append(sorted((display_names or {}).values()))
         return []
 
@@ -521,7 +521,7 @@ def test_a_slow_batch_upload_does_not_block_other_requests(auth, monkeypatch):
 
     pipeline_seconds = 2.0
 
-    def slow_run_batch(folder, display_names=None):
+    def slow_run_batch(folder, display_names=None, **kwargs):
         time.sleep(pipeline_seconds)
         return []
 

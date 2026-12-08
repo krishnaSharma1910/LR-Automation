@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from lr.api.dependencies import get_db, PaginationParams
@@ -13,6 +13,7 @@ from lr.api.schemas.batch import (
 from lr.api.services import batch_service, file_processing_service
 from lr.api.services.file_processing_service import (
     DuplicateUploadNameError,
+    UnknownLmsReportError,
     UnsupportedFileTypeError,
 )
 from lr.api.upload_limits import UnsafeSpreadsheetError
@@ -85,13 +86,21 @@ def process_file(file: UploadFile = File(...)):
     response_model=BatchUploadResultOut,
     dependencies=[Depends(require_role("admin"))],
 )
-def process_file_batch(files: list[UploadFile] = File(...)):
+def process_file_batch(
+    files: list[UploadFile] = File(...),
+    lms_reporting_cycle_id: int | None = Form(None),
+):
     """
     Multi-file equivalent of /batch/files/process - the API's
     version of `python main.py --batch <folder>`. Files are
     processed in the same Zoom-before-LMS order and isolated
     the same way (one bad file doesn't stop the rest); see
     file_processing_service.process_uploaded_batch().
+
+    lms_reporting_cycle_id (optional) is the Upload page's "Report
+    for LMS files" choice: the LMS export names no month, so this
+    is how one is run on its own. Left out, LMS joins the report
+    this upload's Zoom files went to, as before.
     """
 
     if not files:
@@ -100,8 +109,10 @@ def process_file_batch(files: list[UploadFile] = File(...)):
     payload = [(f.filename, f.file.read()) for f in files]
 
     try:
-        results, reporting_cycles = file_processing_service.process_uploaded_batch(payload)
-    except (UnsafeSpreadsheetError, DuplicateUploadNameError) as exc:
+        results, reporting_cycles = file_processing_service.process_uploaded_batch(
+            payload, lms_reporting_cycle_id=lms_reporting_cycle_id
+        )
+    except (UnsafeSpreadsheetError, DuplicateUploadNameError, UnknownLmsReportError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     succeeded = sum(1 for r in results if r["status"] == "success")
