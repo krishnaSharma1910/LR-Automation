@@ -22,7 +22,10 @@ Purpose:
 
     --show-participants lists the registered participants who use the
     domain (name, company, active, created date, pending queue rows
-    for their address) - personal data, so it prints to your terminal
+    for their address, and whether the address is stored lowercase -
+    matching compares lowercased addresses exactly, so a stored
+    capital would stop Zoom or Teams matching them, and the staff rule
+    would then leave them out) - personal data, so it prints to your terminal
     only; don't paste it anywhere.
 
 Usage:
@@ -89,6 +92,7 @@ QUERIES = {
 
 PARTICIPANTS_SQL = f"""
     SELECT p.name, c.name AS company, p.is_active, p.created_at::date AS created,
+           p.email = lower(trim(p.email)) AS email_normalized,
            (SELECT count(*) FROM unmatched_attendees u
             WHERE lower(trim(u.raw_email)) = lower(trim(p.email))
               AND u.review_status = 'pending') AS pending_queue_rows
@@ -145,7 +149,8 @@ def main() -> None:
                         print(
                             f"name: {row.name} | company: {row.company} | "
                             f"active: {row.is_active} | created: {row.created} | "
-                            f"pending queue rows: {row.pending_queue_rows}"
+                            f"pending queue rows: {row.pending_queue_rows} | "
+                            f"email stored lowercase: {row.email_normalized}"
                         )
                     return
                 for label, sql in QUERIES.items():
