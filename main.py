@@ -258,7 +258,16 @@ def _reconcile_and_report(
     # excluded_attendees ({email: reason}) only ever removes an
     # attendee no registered participant matched - see
     # STAFF_REASON in lr/rules/attendance_rules.py. They are
-    # counted, not queued for review.
+    # counted, not queued for review. An address with a saved
+    # mapping to a participant (applied in STEP 8.2 below) is a
+    # match too, so it is never left out either.
+
+    reconciliation_master_df = load_reconciliation_mappings(db_session)
+
+    mapped_emails = (
+        set(reconciliation_master_df["zoom_email"])
+        if "zoom_email" in reconciliation_master_df.columns else set()
+    )
 
     excluded_counts = {}
     left_out = {}
@@ -266,7 +275,10 @@ def _reconcile_and_report(
     if excluded_attendees and not unmatched_df.empty:
 
         excluded_reasons = unmatched_df["email"].map(
-            lambda email: excluded_attendees.get(str(email).strip().lower())
+            lambda email: (
+                None if str(email).strip().lower() in mapped_emails
+                else excluded_attendees.get(str(email).strip().lower())
+            )
         )
 
         for email, reason in zip(unmatched_df["email"], excluded_reasons):
@@ -351,9 +363,8 @@ def _reconcile_and_report(
     # =====================================================
     #
     # Same database-backed swap as participants above -
-    # Reconciliation_Master.xlsx is no longer read directly.
-
-    reconciliation_master_df = load_reconciliation_mappings(db_session)
+    # Reconciliation_Master.xlsx is no longer read directly
+    # (reconciliation_master_df is loaded in STEP 8.05 above).
 
     attendance_updates_df, remaining_df = ReconciliationLookup.apply(
         review_df,

@@ -243,6 +243,86 @@ def test_a_registered_participant_is_never_left_out():
     assert summary["staff_left_out"] == summary["trainers_left_out"] == 0
 
 
+def test_a_foundation_address_with_a_saved_mapping_is_matched_not_left_out():
+    observer = "observer@nasscomfoundation.org"
+    db = get_sandbox_session()
+    try:
+        rohit = db.execute(select(Participant).where(Participant.email == ROHIT)).scalar_one()
+        db.add(ReconciliationMapping(source_email=observer, registered_participant_id=rohit.id))
+        db.commit()
+    finally:
+        db.close()
+
+    session_id = _session(records=[_record(observer, "Observer", 15, identity="obs-id")], trainers=())
+
+    summary = _apply(session_id)
+
+    assert summary["staff_left_out"] == 0
+    assert _minutes(ROHIT)[:2] == (15, "Present")
+
+
+def test_closing_pending_staff_rows_skips_participants_mapped_and_decided_rows():
+    from lr.db.staff_queue_close import close_staff_rows
+
+    _apply(_session())   # a reporting cycle, plus the outsider's pending row
+
+    db = get_sandbox_session()
+    try:
+        outsider = db.execute(
+            select(UnmatchedAttendee).where(UnmatchedAttendee.raw_email == OUTSIDER)
+        ).scalar_one()
+        asha = db.execute(select(Participant).where(Participant.email == ASHA)).scalar_one()
+        db.add(Participant(
+            company_id=asha.company_id, name="Registered Staffer",
+            email="registered@nasscomfoundation.org",
+        ))
+        db.add(ReconciliationMapping(
+            source_email="mapped@nasscomfoundation.org", registered_participant_id=asha.id,
+        ))
+        for email, status in [
+            ("close.me@nasscomfoundation.org", "pending"),
+            ("CLOSE.ME.TOO@NasscomFoundation.org", "pending"),
+            ("decided@nasscomfoundation.org", "approved"),
+            ("registered@nasscomfoundation.org", "pending"),
+            ("mapped@nasscomfoundation.org", "pending"),
+        ]:
+            db.add(UnmatchedAttendee(
+                reporting_cycle_id=outsider.reporting_cycle_id,
+                technology_id=outsider.technology_id,
+                session_date=outsider.session_date,
+                raw_email=email,
+                attendance_minutes=10,
+                classification="Needs Review",
+                review_status=status,
+            ))
+        db.commit()
+
+        counts = close_staff_rows(db.connection(), apply=True)
+        db.commit()
+    finally:
+        db.close()
+
+    assert counts == {
+        "pending rows on the domain": 4,
+        "...skipped: a participant's address": 1,
+        "...skipped: a mapped address": 1,
+        "...to close": 2,
+        "closed": 2,
+    }
+    statuses = dict(_query(select(UnmatchedAttendee.raw_email, UnmatchedAttendee.review_status)))
+    assert statuses["close.me@nasscomfoundation.org"] == "rejected"
+    assert statuses["CLOSE.ME.TOO@NasscomFoundation.org"] == "rejected"
+    assert statuses["decided@nasscomfoundation.org"] == "approved"
+    assert statuses["registered@nasscomfoundation.org"] == "pending"
+    assert statuses["mapped@nasscomfoundation.org"] == "pending"
+    assert statuses[OUTSIDER] == "pending"
+    [(reason, reviewed_by)] = _query(
+        select(UnmatchedAttendee.reason, UnmatchedAttendee.reviewed_by)
+        .where(UnmatchedAttendee.raw_email == "close.me@nasscomfoundation.org")
+    )
+    assert (reason, reviewed_by) == ("Foundation staff", "auto: left out")
+
+
 def test_a_guest_approval_credits_that_session_only_and_survives_adding_it_again():
     session_id = _session()
     _apply(session_id)

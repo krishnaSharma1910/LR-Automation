@@ -20,12 +20,19 @@ Purpose:
     comparison: participants 0, queue rows 5 (2 addresses; 3 pending,
     7 minutes; 0 approved; 2 rejected), mappings 0.
 
+    --show-participants lists the registered participants who use the
+    domain (name, company, active, created date, pending queue rows
+    for their address) - personal data, so it prints to your terminal
+    only; don't paste it anywhere.
+
 Usage:
     python -m lr.db.staff_domain_check --dry-run   # target + SQL, no connection
     python -m lr.db.staff_domain_check             # run the counts
+    python -m lr.db.staff_domain_check --show-participants --dry-run
+    python -m lr.db.staff_domain_check --show-participants
 
 Version:
-    v1.0.0
+    v1.1.0
 
 Author:
     Krishna Sharma
@@ -80,6 +87,17 @@ QUERIES = {
     """,
 }
 
+PARTICIPANTS_SQL = f"""
+    SELECT p.name, c.name AS company, p.is_active, p.created_at::date AS created,
+           (SELECT count(*) FROM unmatched_attendees u
+            WHERE lower(trim(u.raw_email)) = lower(trim(p.email))
+              AND u.review_status = 'pending') AS pending_queue_rows
+    FROM participants p
+    JOIN companies c ON c.id = p.company_id
+    WHERE {DOMAIN_MATCH.format(column="p.email")}
+    ORDER BY p.created_at
+"""
+
 
 def main() -> None:
 
@@ -87,6 +105,11 @@ def main() -> None:
     parser.add_argument(
         "--dry-run", action="store_true",
         help="Print the target database and the SQL; don't connect.",
+    )
+    parser.add_argument(
+        "--show-participants", action="store_true",
+        help="List the participants on the domain instead of the counts "
+             "(prints names - keep the output to yourself).",
     )
     args = parser.parse_args()
 
@@ -96,8 +119,13 @@ def main() -> None:
     print(f"staff domain check target: {target.host or '(local file)'}/{target.database}")
     print(f"domain: @{STAFF_EMAIL_DOMAIN}\n")
 
+    queries = (
+        {"participants on the domain": PARTICIPANTS_SQL}
+        if args.show_participants else QUERIES
+    )
+
     if args.dry_run:
-        for label, sql in QUERIES.items():
+        for label, sql in queries.items():
             print(f"-- {label}\n{' '.join(sql.split())};\n")
         print("Dry run: nothing was read.")
         return
@@ -108,6 +136,18 @@ def main() -> None:
         with engine.connect() as connection:
             with connection.begin():
                 connection.execute(text("SET TRANSACTION READ ONLY"))
+                if args.show_participants:
+                    rows = connection.execute(
+                        text(PARTICIPANTS_SQL), {"domain": STAFF_EMAIL_DOMAIN}
+                    ).all()
+                    print(f"{len(rows)} participant(s) on the domain\n")
+                    for row in rows:
+                        print(
+                            f"name: {row.name} | company: {row.company} | "
+                            f"active: {row.is_active} | created: {row.created} | "
+                            f"pending queue rows: {row.pending_queue_rows}"
+                        )
+                    return
                 for label, sql in QUERIES.items():
                     value = connection.execute(
                         text(sql), {"domain": STAFF_EMAIL_DOMAIN}

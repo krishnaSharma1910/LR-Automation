@@ -68,11 +68,12 @@ BOSCH_LEGACY_SUFFIXES = (
 
 STAFF_EMAIL_DOMAIN = "nasscomfoundation.org"
 
-# Off for Zoom uploads until production's numbers have been checked
-# against the local ones (decided 2026-12-15: 0 participants on the
-# domain, 0 approved matches from it, 5 queue rows). Teams always
-# applies it.
-STAFF_DOMAIN_RULE_FOR_ZOOM = False
+# On for Zoom uploads since 2026-12-15, after production's counts were
+# checked: 1 active participant on the domain (matched first, so never
+# left out), 0 approved matches and 0 saved mappings from it. Teams
+# always applies it. False switches Zoom back to queueing these
+# addresses for review.
+STAFF_DOMAIN_RULE_FOR_ZOOM = True
 
 STAFF_REASON = "Foundation staff"
 TRAINER_REASON = "Session trainer"
