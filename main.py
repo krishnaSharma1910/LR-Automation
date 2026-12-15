@@ -34,8 +34,11 @@ from lr.reconciliation.email_reconciliation import EmailReconciliation
 from lr.reconciliation.name_reconciliation import NameReconciliation
 from lr.reconciliation.reconciliation_lookup import ReconciliationLookup
 from lr.rules.attendance_rules import (
-    classify_unmatched_attendees
+    STAFF_DOMAIN_RULE_FOR_ZOOM,
+    classify_unmatched_attendees,
+    staff_by_domain,
 )
+from config.schema import ZOOM_COLUMNS
 
 
 LMS_SIGNATURE_COLUMNS = {"email", "batch name", "module"}
@@ -105,6 +108,9 @@ def _reconcile_and_report(
     cycle_info,
     batch_run_file,
     db_session,
+    excluded_attendees=None,
+    guests=None,
+    run_stats=None,
 ):
     """
     The pipeline itself, from participant mapping to report
@@ -244,6 +250,34 @@ def _reconcile_and_report(
     Logger.success(
         f"Unregistered Attendees  : {mapping_stats['unregistered_attendees']}"
     )
+
+    # =====================================================
+    # STEP 8.05 : Leave out staff and trainers
+    # =====================================================
+    #
+    # excluded_attendees ({email: reason}) only ever removes an
+    # attendee no registered participant matched - see
+    # STAFF_REASON in lr/rules/attendance_rules.py. They are
+    # counted, not queued for review.
+
+    excluded_counts = {}
+    left_out = {}
+
+    if excluded_attendees and not unmatched_df.empty:
+
+        excluded_reasons = unmatched_df["email"].map(
+            lambda email: excluded_attendees.get(str(email).strip().lower())
+        )
+
+        for email, reason in zip(unmatched_df["email"], excluded_reasons):
+            if isinstance(reason, str):
+                left_out[email] = reason
+                excluded_counts[reason] = excluded_counts.get(reason, 0) + 1
+
+        unmatched_df = unmatched_df[excluded_reasons.isna()].reset_index(drop=True)
+
+        for reason, count in excluded_counts.items():
+            Logger.success(f"Left out ({reason}) : {count}")
 
     print("\nMapped Attendance\n")
 
@@ -562,6 +596,45 @@ def _reconcile_and_report(
         session_date=cycle_info.get("session_date"),
     )
 
+    write_path.close_left_out_attendees(
+        db_session,
+        left_out,
+        technology_name=technology,
+        technology_lookup=technology_lookup,
+        reporting_cycle=reporting_cycle,
+        session_date=cycle_info.get("session_date"),
+    )
+
+    # Teams guests who joined with no email - nothing above can
+    # match them, so they go straight to the review queue.
+    guests_queued = write_path.write_guest_attendees(
+        db_session,
+        guests or [],
+        technology_name=technology,
+        technology_lookup=technology_lookup,
+        reporting_cycle=reporting_cycle,
+        session_date=cycle_info.get("session_date"),
+        batch_run_file=batch_run_file,
+    )
+
+    if run_stats is not None:
+
+        review_emails = set(name_unmatched_df["email"]) if "email" in name_unmatched_df.columns else set()
+
+        if not name_suggestions_df.empty:
+            review_emails |= set(name_suggestions_df["zoom_email"])
+
+        run_stats.update({
+            "reporting_cycle_id": reporting_cycle.id,
+            "registered_participants": int(mapping_stats["registered_participants"]),
+            "matched_participants": int(mapping_stats["matched_participants"]),
+            "previously_reconciled": len(attendance_updates_df),
+            "auto_corrected": len(corrected_attendance_df),
+            "left_out": dict(excluded_counts),
+            "queued_for_review": len(review_emails),
+            "guests_queued": guests_queued,
+        })
+
     # The report is written after the database, not before: when a
     # technology ran more than once this month, its numbered session
     # columns are rebuilt from the stored records - which need this
@@ -625,7 +698,10 @@ def run_reconciliation_and_report(
     output_path,
     cycle_info,
     batch_run_file=None,
-    db_session=None
+    db_session=None,
+    excluded_attendees=None,
+    guests=None,
+    run_stats=None,
 ):
     """
     Runs one file's attendance through the pipeline
@@ -656,6 +732,15 @@ def run_reconciliation_and_report(
     itself always uses its own PipelineSession, so batch history
     the caller records (the BatchRun, a failed file) is never
     rolled back along with a failed run.
+
+    The last three are for Teams attendance
+    (lr/api/services/teams_attendance_service.py), and for Zoom's
+    staff rule once it is switched on:
+    excluded_attendees ({email: reason}) leaves those attendees out
+    when no registered participant matched them - counted, never
+    queued; guests (Teams identities with no email) are queued for
+    review in the same transaction; run_stats, a dict, is filled
+    with the run's counts.
     """
 
     run_session = get_pipeline_session(
@@ -673,6 +758,9 @@ def run_reconciliation_and_report(
             cycle_info,
             batch_run_file,
             run_session,
+            excluded_attendees=excluded_attendees,
+            guests=guests,
+            run_stats=run_stats,
         )
 
         if succeeded:
@@ -900,7 +988,11 @@ def process_zoom_report(
         output_path=output_path,
         cycle_info=cycle_info,
         batch_run_file=batch_run_file,
-        db_session=db_session
+        db_session=db_session,
+        excluded_attendees=(
+            staff_by_domain(attendance_df[ZOOM_COLUMNS["email"]])
+            if STAFF_DOMAIN_RULE_FOR_ZOOM else None
+        ),
     )
 
     return succeeded, (output_path if succeeded else None)

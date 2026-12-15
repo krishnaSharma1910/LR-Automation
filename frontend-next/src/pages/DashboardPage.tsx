@@ -47,6 +47,8 @@ const BATCH_TONES: Record<string, string> = {
  * matters, and the full path stays in the cell's tooltip.
  */
 function runSource(folderPath: string): string {
+  // teams_attendance_service.FOLDER_PREFIX
+  if (folderPath.startsWith('teams-session:')) return 'Teams attendance'
   return /[\\/]uploads[\\/]batch_/.test(folderPath) ? 'Uploaded in the app' : 'Command-line run'
 }
 
@@ -210,7 +212,7 @@ export default function DashboardPage() {
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-[13px] font-medium">
-                      {row.raw_name || row.raw_email}
+                      {row.raw_name || row.raw_email || 'Teams guest (no email)'}
                     </span>
                     <span className="text-muted-foreground block truncate text-[11.5px]">
                       {row.technology_name} — {row.month} {row.year}

@@ -18,9 +18,12 @@ Purpose:
     reusable unchanged (ARCHITECTURE_CONTRACT.md clause 13).
 
     An anonymous or external Teams join can have no resolvable email
-    (identity.displayName only) - such rows are dropped, the same
-    treatment ZoomParser gives a blank email, since nothing downstream
-    can match an attendee with no address at all.
+    (identity.displayName only). load() drops those rows, the same
+    treatment ZoomParser gives a blank email, since nothing in the
+    email-keyed pipeline can match them. records() keeps them, with
+    their Teams identity and tenant, for
+    lr/api/services/teams_attendance_service.py, which queues them for
+    review and tells Foundation staff apart by tenant.
 
 Version:
     v1.0.0
@@ -52,41 +55,67 @@ def _interval_bounds(record: dict) -> tuple[str | None, str | None]:
     return (min(joins) if joins else None, max(leaves) if leaves else None)
 
 
+COLUMNS = [
+    ZOOM_COLUMNS["name"],
+    ZOOM_COLUMNS["email"],
+    ZOOM_COLUMNS["join_time"],
+    ZOOM_COLUMNS["leave_time"],
+    ZOOM_COLUMNS["minutes"],
+]
+
+
 class TeamsParser:
     """Reads one Graph attendanceReport (already fetched and stored by
     lr/api/services/graph_attendance_service.py)."""
 
     @staticmethod
-    def load(raw_response: dict) -> pd.DataFrame:
+    def records(raw_response: dict) -> list[dict]:
+        """Every attendance record, email or not: email ("" when
+        none), name, identity_id, tenant_id, join, leave, minutes."""
 
-        name_column = ZOOM_COLUMNS["name"]
-        email_column = ZOOM_COLUMNS["email"]
-        join_column = ZOOM_COLUMNS["join_time"]
-        leave_column = ZOOM_COLUMNS["leave_time"]
-        minutes_column = ZOOM_COLUMNS["minutes"]
-
-        rows = []
+        out = []
 
         for record in raw_response.get("attendanceRecords") or []:
 
-            email = str(record.get("emailAddress") or "").strip().lower()
-            if not email:
-                continue
-
+            identity = record.get("identity") or {}
             join_time, leave_time = _interval_bounds(record)
 
-            rows.append({
-                name_column: record.get("identity", {}).get("displayName", ""),
-                email_column: email,
-                join_column: join_time,
-                leave_column: leave_time,
-                minutes_column: round(
-                    record.get("totalAttendanceInSeconds", 0) / 60
-                ),
+            out.append({
+                "email": str(record.get("emailAddress") or "").strip().lower(),
+                "name": identity.get("displayName") or "",
+                "identity_id": str(identity.get("id") or "").strip(),
+                "tenant_id": str(identity.get("tenantId") or "").strip().lower(),
+                "join": join_time,
+                "leave": leave_time,
+                "minutes": round((record.get("totalAttendanceInSeconds") or 0) / 60),
             })
 
-        columns = [name_column, email_column, join_column, leave_column, minutes_column]
-        df = pd.DataFrame(rows, columns=columns)
-        df[minutes_column] = df[minutes_column].astype(int)
+        return out
+
+    @staticmethod
+    def frame(records: list[dict]) -> pd.DataFrame:
+        """records() rows that have an email, in ZoomParser.load()'s
+        shape."""
+
+        df = pd.DataFrame(
+            [
+                {
+                    ZOOM_COLUMNS["name"]: record["name"],
+                    ZOOM_COLUMNS["email"]: record["email"],
+                    ZOOM_COLUMNS["join_time"]: record["join"],
+                    ZOOM_COLUMNS["leave_time"]: record["leave"],
+                    ZOOM_COLUMNS["minutes"]: record["minutes"],
+                }
+                for record in records
+                if record["email"]
+            ],
+            columns=COLUMNS,
+        )
+        df[ZOOM_COLUMNS["minutes"]] = df[ZOOM_COLUMNS["minutes"]].astype(int)
 
         return df.reset_index(drop=True)
+
+    @staticmethod
+    def load(raw_response: dict) -> pd.DataFrame:
+
+        return TeamsParser.frame(TeamsParser.records(raw_response))

@@ -445,6 +445,8 @@ def rejected_review_emails(
                 UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
                 UnmatchedAttendee.technology_id == technology.id,
                 UnmatchedAttendee.review_status == "rejected",
+                # A Teams guest with no email has nothing to compare.
+                UnmatchedAttendee.raw_email.is_not(None),
             )
         ).scalars()
     }
@@ -510,6 +512,8 @@ def write_unmatched_attendees(
         select(UnmatchedAttendee).where(
             UnmatchedAttendee.technology_id == technology.id,
             UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
+            # Email-less Teams guests: write_guest_attendees().
+            UnmatchedAttendee.raw_email.is_not(None),
         )
     ).scalars():
         if record.session_date == session_date:
@@ -630,6 +634,134 @@ def write_unmatched_attendees(
         )
 
     return written
+
+
+def close_left_out_attendees(
+    session,
+    left_out: dict,
+    technology_name: str,
+    technology_lookup: dict,
+    reporting_cycle: ReportingCycle,
+    session_date,
+) -> int:
+    """
+    Pending queue rows, for this session, of attendees this run left
+    out ({email: reason} - Foundation staff, the session's trainers).
+    A session processed before a trainer was set, or before the staff
+    rule applied, queued them; they are closed now as rejected, with
+    the reason, rather than left for someone to reject by hand.
+    Rows someone already decided are not touched.
+    """
+
+    technology = technology_lookup.get(normalize_text(technology_name))
+
+    if technology is None or not left_out:
+        return 0
+
+    rows = session.execute(
+        select(UnmatchedAttendee).where(
+            UnmatchedAttendee.technology_id == technology.id,
+            UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
+            UnmatchedAttendee.session_date == session_date,
+            UnmatchedAttendee.review_status == "pending",
+            UnmatchedAttendee.raw_email.in_(list(left_out)),
+        )
+    ).scalars().all()
+
+    now = datetime.now(timezone.utc)
+
+    for row in rows:
+        row.review_status = "rejected"
+        row.reviewed_by = "auto: left out"
+        row.reason = left_out[row.raw_email]
+        row.resolved_at = now
+
+    session.commit()
+
+    if rows:
+        Logger.success(
+            f"Database: closed {len(rows)} queued attendee(s) now left out "
+            f"(staff or trainers) for {technology_name}"
+        )
+
+    return len(rows)
+
+
+GUEST_REASON = "No email (Teams guest)"
+
+
+def write_guest_attendees(
+    session,
+    guests: list[dict],
+    technology_name: str,
+    technology_lookup: dict,
+    reporting_cycle: ReportingCycle,
+    batch_run_file: BatchRunFile | None,
+    session_date,
+) -> int:
+    """
+    Queues Teams guests who joined with no email address - one
+    UnmatchedAttendee per Teams identity per session, raw_email null.
+    guests are dicts with identity_id, name and minutes, already
+    narrowed to people who attended (zero-minute guests are only
+    counted - see teams_attendance_service).
+
+    Upserts on (cycle, technology, session, identity), so adding the
+    same session's attendance again updates minutes rather than
+    adding rows, and never changes a review decision already made.
+    Approving one credits this session only
+    (reconciliation_service.approve_guest).
+    """
+
+    technology = technology_lookup.get(normalize_text(technology_name))
+
+    if technology is None or not guests:
+        return 0
+
+    existing = {
+        record.raw_identity_id: record
+        for record in session.execute(
+            select(UnmatchedAttendee).where(
+                UnmatchedAttendee.technology_id == technology.id,
+                UnmatchedAttendee.reporting_cycle_id == reporting_cycle.id,
+                UnmatchedAttendee.session_date == session_date,
+                UnmatchedAttendee.raw_email.is_(None),
+            )
+        ).scalars()
+    }
+
+    for guest in guests:
+
+        record = existing.get(guest["identity_id"])
+
+        if record is None:
+            record = UnmatchedAttendee(
+                reporting_cycle_id=reporting_cycle.id,
+                technology_id=technology.id,
+                session_date=session_date,
+                raw_email=None,
+                raw_identity_id=guest["identity_id"],
+            )
+            session.add(record)
+            existing[guest["identity_id"]] = record
+
+        record.raw_name = guest.get("name") or None
+        record.attendance_minutes = int(guest["minutes"])
+        record.classification = "Needs Review"
+        record.reason = GUEST_REASON
+        record.source_batch_run_file_id = (
+            batch_run_file.id if batch_run_file else None
+        )
+
+    session.commit()
+
+    Logger.success(
+        f"Database: queued {len(guests)} Teams guest(s) with no email for "
+        f"{technology_name} / Cohort {reporting_cycle.cohort} Phase "
+        f"{reporting_cycle.phase} {reporting_cycle.month} {reporting_cycle.year}"
+    )
+
+    return len(guests)
 
 
 # =========================================================

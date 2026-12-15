@@ -31,6 +31,7 @@ const CompaniesPage = lazy(() => import('@/pages/CompaniesPage'))
 const AttendancePage = lazy(() => import('@/pages/AttendancePage'))
 const ReconciliationPage = lazy(() => import('@/pages/ReconciliationPage'))
 const UploadPage = lazy(() => import('@/pages/UploadPage'))
+const SessionsPage = lazy(() => import('@/pages/SessionsPage'))
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
 const DeepMentoringUploadPage = lazy(() => import('@/pages/DeepMentoringUploadPage'))
 const DeepMentoringReviewPage = lazy(() => import('@/pages/DeepMentoringReviewPage'))
@@ -50,6 +51,7 @@ const PAGES: Record<ViewId, ComponentType> = {
   attendance: AttendancePage,
   reconciliation: ReconciliationPage,
   upload: UploadPage,
+  sessions: SessionsPage,
   reports: ReportsPage,
   deepMentoringUpload: DeepMentoringUploadPage,
   deepMentoringReview: DeepMentoringReviewPage,

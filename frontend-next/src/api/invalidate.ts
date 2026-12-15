@@ -87,3 +87,9 @@ export function batchUploadCompleted(): void {
 export function deepMentoringChanged(): void {
   invalidate('deep-mentoring')
 }
+
+/** Editing a session's report link, format or trainers, adding a
+ * trainer, or fetching a session's attendance from Graph. */
+export function sessionsChanged(): void {
+  invalidate('sessions', 'trainers')
+}

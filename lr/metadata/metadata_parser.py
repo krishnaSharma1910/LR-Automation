@@ -65,7 +65,71 @@ class MetadataParser:
 
         topic = metadata.get("Topic", "")
 
+        parsed = MetadataParser.parse_topic(topic)
+
+        technology = parsed["technology"]
+        cohort = parsed["cohort"]
+        phase = parsed["phase"]
+        session = parsed["session"]
+        month = parsed["month"]
+        year = parsed["year"]
+
+        actual_start = metadata.get("Actual Start Time", "")
+
+        month, year, month_note, session_date = MetadataParser._reconcile_month(
+            month, year, actual_start
+        )
+
+        duration = metadata.get("Actual Duration (minutes)", 0)
+
+        try:
+
+            duration = int(duration)
+
+        except ValueError:
+
+            duration = 0
+
+        return ReportMetadata(
+
+            topic=topic,
+
+            technology=technology,
+
+            cohort=cohort,
+
+            phase=phase,
+
+            session=session,
+
+            month=month,
+
+            year=year,
+
+            meeting_id=metadata.get("Webinar ID", ""),
+
+            actual_start=actual_start,
+
+            duration=duration,
+
+            month_note=month_note,
+
+            session_date=session_date,
+
+        )
+
+    @staticmethod
+    def parse_topic(topic: str) -> dict:
+        """
+        What a Zoom Topic (or a Teams session subject written the
+        same way, "WWRT | Cohort 6 | Phase 2 | Cyber Security | ...")
+        says: technology ("Unknown" when no keyword matches), cohort,
+        phase, session, month and year - "" for anything it leaves out.
+        """
+
         technology = "Unknown"
+
+        topic = topic or ""
 
         topic_lower = topic.lower()
 
@@ -127,49 +191,14 @@ class MetadataParser:
 
             year = year_match.group(1)
 
-        actual_start = metadata.get("Actual Start Time", "")
-
-        month, year, month_note, session_date = MetadataParser._reconcile_month(
-            month, year, actual_start
-        )
-
-        duration = metadata.get("Actual Duration (minutes)", 0)
-
-        try:
-
-            duration = int(duration)
-
-        except ValueError:
-
-            duration = 0
-
-        return ReportMetadata(
-
-            topic=topic,
-
-            technology=technology,
-
-            cohort=cohort,
-
-            phase=phase,
-
-            session=session,
-
-            month=month,
-
-            year=year,
-
-            meeting_id=metadata.get("Webinar ID", ""),
-
-            actual_start=actual_start,
-
-            duration=duration,
-
-            month_note=month_note,
-
-            session_date=session_date,
-
-        )
+        return {
+            "technology": technology,
+            "cohort": cohort,
+            "phase": phase,
+            "session": session,
+            "month": month,
+            "year": year,
+        }
 
     @staticmethod
     def _reconcile_month(month: str, year: str, actual_start: str):

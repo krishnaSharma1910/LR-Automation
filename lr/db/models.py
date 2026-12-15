@@ -83,6 +83,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    false,
     text,
     true,
 )
@@ -95,6 +96,7 @@ from lr.core.option_sets import (
     DELIVERY_STATUSES,
     GROUP_TYPES,
     LIFECYCLE_STATUSES,
+    MEETING_FORMATS,
     SESSION_TYPES,
 )
 from lr.core.roles import ROLES
@@ -660,10 +662,19 @@ class UnmatchedAttendee(Base):
 
     __tablename__ = "unmatched_attendees"
     __table_args__ = (
+        # raw_identity_id is null on every row that has an email, so
+        # with NULLS NOT DISTINCT this is still one row per email per
+        # session; a Teams guest with no email is one row per
+        # identity per session.
         UniqueConstraint(
-            "reporting_cycle_id", "technology_id", "session_date", "raw_email",
-            name="uq_unmatched_cycle_technology_session_email",
+            "reporting_cycle_id", "technology_id", "session_date",
+            "raw_email", "raw_identity_id",
+            name="uq_unmatched_cycle_technology_session_attendee",
             postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(
+            "raw_email IS NOT NULL OR raw_identity_id IS NOT NULL",
+            name="ck_unmatched_attendees_email_or_identity",
         ),
     )
 
@@ -680,7 +691,13 @@ class UnmatchedAttendee(Base):
     # meaning as AttendanceRecord.session_date.
     session_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
-    raw_email: Mapped[str] = mapped_column(String(255))
+    # Null only for a Teams guest who joined with no email address
+    # (an anonymous or external join) - raw_identity_id holds their
+    # Teams identity instead. Approving one credits that session
+    # only (reconciliation_service.approve_guest); with no address
+    # there is nothing a permanent ReconciliationMapping could key on.
+    raw_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    raw_identity_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     raw_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attendance_minutes: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -1061,6 +1078,9 @@ class ScheduledSession(Base):
             "lifecycle_status", LIFECYCLE_STATUSES,
             "ck_scheduled_sessions_lifecycle_status",
         ),
+        _in_check(
+            "meeting_format", MEETING_FORMATS, "ck_scheduled_sessions_meeting_format"
+        ),
         *_external_ref_constraints("scheduled_sessions"),
         UniqueConstraint(
             "graph_event_id", name="uq_scheduled_sessions_graph_event_id"
@@ -1135,11 +1155,87 @@ class ScheduledSession(Base):
     )
     sequence_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # Which monthly report this session's Teams attendance goes into
+    # (lr/api/services/teams_attendance_service.py). Set on the
+    # Sessions page, pre-filled from the subject when it follows the
+    # Zoom Topic format. Month and year are not stored: they come
+    # from starts_at in India time, as a Zoom file's come from its
+    # Actual Start Time. Null on Deep Mentoring sessions, which have
+    # their own attendance tables.
+    technology_id: Mapped[int | None] = mapped_column(
+        ForeignKey("technologies.id"), nullable=True, index=True
+    )
+    cohort: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    phase: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    # "lecture" / "doubt_clearing" (MEETING_FORMATS) - picks the
+    # Teams meeting settings (attendee mic on only for
+    # doubt-clearing). Null until someone chooses; the Sessions page
+    # preselects lecture.
+    meeting_format: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    trainers: Mapped[list["Trainer"]] = relationship(
+        secondary="scheduled_session_trainers", order_by="Trainer.name"
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class Trainer(Base):
+    """
+    Someone who delivers sessions. The same trainers return month
+    after month, so they are entered once and picked per session
+    (ScheduledSessionTrainer). A session's trainers are left out of
+    its Teams attendance (counted in the summary, never queued for
+    review), and will be its only presenters once meeting settings
+    are applied after creation.
+    """
+
+    __tablename__ = "trainers"
+    __table_args__ = (UniqueConstraint("email", name="uq_trainers_email"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+
+    # Stored stripped and lowercased, like every other address here.
+    email: Mapped[str] = mapped_column(String(255))
+
+    # Staff of the Foundation (same Microsoft 365 tenant) rather than
+    # an external expert.
+    is_internal: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+
+    # Entra object ID, when known. Whether an external trainer can be
+    # made presenter by email alone is still to be confirmed (2d).
+    entra_object_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # Retired rather than deleted: past sessions still name them.
+    active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true()
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ScheduledSessionTrainer(Base):
+    __tablename__ = "scheduled_session_trainers"
+
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("scheduled_sessions.id"), primary_key=True
+    )
+    trainer_id: Mapped[int] = mapped_column(
+        ForeignKey("trainers.id"), primary_key=True, index=True
     )
 
 

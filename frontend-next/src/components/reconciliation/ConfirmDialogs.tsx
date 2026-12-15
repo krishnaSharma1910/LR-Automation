@@ -59,7 +59,10 @@ export function RejectDialog({
           <DialogHeader>
             <DialogTitle>Not a match</DialogTitle>
             <DialogDescription className="break-all">
-              Confirms {row?.raw_name ? `${row.raw_name} (${row.raw_email})` : row?.raw_email}{' '}
+              Confirms{' '}
+              {row?.raw_name
+                ? `${row.raw_name} (${row.raw_email ?? 'no email, Teams guest'})`
+                : row?.raw_email}{' '}
               is not any registered participant. No attendance is written and no
               report changes.
             </DialogDescription>
@@ -119,7 +122,7 @@ export function ResetDialog({
         <DialogHeader>
           <DialogTitle>Reset to pending</DialogTitle>
           <DialogDescription className="break-all">
-            Puts {row?.raw_email} back in the review queue.
+            Puts {row?.raw_email ?? row?.raw_name ?? 'this guest'} back in the review queue.
           </DialogDescription>
         </DialogHeader>
 

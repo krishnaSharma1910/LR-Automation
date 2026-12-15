@@ -76,6 +76,9 @@ function reportsUpdated(reports: UpdatedReport[]) {
   return `The ${list} ${periods.length > 1 ? 'reports were' : 'report was'} updated`
 }
 
+/** A Teams guest who joined with no email address. */
+const GUEST_EMAIL_LABEL = 'No email (Teams guest)'
+
 const MATCH_HEADER: Record<string, string> = {
   pending: 'Suggested match',
   approved: 'Approved match',
@@ -163,6 +166,8 @@ export default function ReconciliationPage() {
    * whole thing failed and click again.
    */
   async function approve(row: UnmatchedAttendee, participantId: number) {
+    if (row.raw_email === null) return approveGuest(row, participantId)
+
     setBusyId(row.id)
 
     try {
@@ -210,6 +215,51 @@ export default function ReconciliationPage() {
       } else {
         toast.success('Mapping approved', {
           description: 'Future reports will count this email for this participant.',
+        })
+      }
+
+      reconciliationChanged()
+      refetch()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not approve')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  /**
+   * A Teams guest with no email: credited for this one session, no
+   * mapping saved - there is no address a later run could match.
+   */
+  async function approveGuest(row: UnmatchedAttendee, participantId: number) {
+    setBusyId(row.id)
+
+    try {
+      const result = await api<UnmatchedAttendeeAction>(
+        `/reconciliation/pending/${row.id}/approve-guest`,
+        { method: 'POST', body: { registered_participant_id: participantId } },
+      )
+
+      const reports = result.updated_reports ?? []
+
+      if (result.warning) {
+        toast.warning('Credited — but the report file was not updated', {
+          description: result.warning,
+          duration: 12000,
+          action: reportAction(reports),
+        })
+      } else if (reports.length) {
+        toast.success('Credited for this session', {
+          description: `${reportsUpdated(reports)}. Download it to get the new numbers.`,
+          duration: 12000,
+          action: reportAction(reports),
+        })
+      } else {
+        toast.success('Credited for this session', {
+          description:
+            'No report file was found to update. Use Regenerate on the Reports page to include this.',
+          duration: 12000,
+          action: reportAction([]),
         })
       }
 
@@ -440,10 +490,10 @@ export default function ReconciliationPage() {
                   <TableRow key={row.id}>
                     <TableCell>
                       <span className="block font-medium">
-                        {row.raw_name || row.raw_email}
+                        {row.raw_name || row.raw_email || GUEST_EMAIL_LABEL}
                       </span>
                       <span className="text-muted-foreground block text-[12px] break-all">
-                        {row.raw_email}
+                        {row.raw_email ?? GUEST_EMAIL_LABEL}
                       </span>
                     </TableCell>
 
@@ -538,7 +588,10 @@ export default function ReconciliationPage() {
       </Card>
 
       <AssignParticipantDialog
-        zoomEmail={assigning?.raw_email ?? null}
+        zoomEmail={
+          assigning ? (assigning.raw_email ?? assigning.raw_name ?? 'this guest') : null
+        }
+        guest={assigning?.raw_email === null}
         onClose={() => setAssigning(null)}
         onPick={(participant: Participant) => {
           const row = assigning

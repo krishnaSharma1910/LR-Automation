@@ -7,6 +7,7 @@ from lr.api.schemas.common import Page
 from lr.api.schemas.reconciliation import (
     ReconciliationMappingOut,
     ReconciliationApproveRequest,
+    GuestApproveRequest,
     ReconciliationRejectRequest,
     ReconciliationResetRequest,
     UnmatchedAttendeeOut,
@@ -18,6 +19,7 @@ from lr.api.services.reconciliation_service import (
     ParticipantNotFoundError,
     UnmatchedAttendeeNotFoundError,
     InvalidReviewTransitionError,
+    NotAGuestError,
 )
 
 router = APIRouter(
@@ -134,6 +136,36 @@ def reset_unmatched(
         raise HTTPException(status_code=404, detail=str(exc))
 
     except InvalidReviewTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post(
+    "/pending/{row_id}/approve-guest",
+    response_model=UnmatchedAttendeeActionOut,
+    dependencies=[Depends(require_role("admin"))],
+)
+def approve_guest(
+    row_id: int,
+    request: GuestApproveRequest,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(require_role("admin")),
+):
+    """
+    Credits a Teams guest who joined with no email to a registered
+    participant, for that one session only - no mapping is saved.
+    See reconciliation_service.approve_guest.
+    """
+
+    try:
+
+        return reconciliation_service.approve_guest(
+            db, row_id, request.registered_participant_id, user.email
+        )
+
+    except (UnmatchedAttendeeNotFoundError, ParticipantNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    except (InvalidReviewTransitionError, NotAGuestError) as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
 

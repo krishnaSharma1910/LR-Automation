@@ -195,48 +195,7 @@ def resolve_unmatched_for_email(
 
     for row in rows:
 
-        technology = db.get(Technology, row.technology_id)
-        cycle = db.get(ReportingCycle, row.reporting_cycle_id)
-
-        # The same session this attendee was unmatched in - a
-        # technology can run more than once a month.
-        record = db.execute(
-            select(AttendanceRecord).where(
-                AttendanceRecord.participant_id == participant.id,
-                AttendanceRecord.technology_id == row.technology_id,
-                AttendanceRecord.reporting_cycle_id == row.reporting_cycle_id,
-                AttendanceRecord.session_date.is_not_distinct_from(row.session_date),
-            )
-        ).scalar_one_or_none()
-
-        if record is None:
-            record = AttendanceRecord(
-                participant_id=participant.id,
-                technology_id=row.technology_id,
-                reporting_cycle_id=row.reporting_cycle_id,
-                session_date=row.session_date,
-            )
-            db.add(record)
-
-        # Someone can attend part of a session on their registered
-        # email and part on this one - add, don't replace. Review /
-        # Ignored placeholders hold no real minutes.
-        already = (record.raw_minutes or 0) if record.status in ("Present", "Absent") else 0
-        minutes = already + row.attendance_minutes
-
-        record.raw_minutes = minutes
-        record.raw_minutes_is_exact = True
-        record.status = "Present" if minutes > 0 else "Absent"
-        record.is_corrected = True
-        record.source_batch_run_file_id = row.source_batch_run_file_id
-
-        row.resolved_participant_id = participant.id
-        row.resolved_at = now
-        row.review_status = "approved"
-
-        report, warning = _patch_report_cell(
-            db, participant, technology, cycle, minutes, session_date=row.session_date
-        )
+        report, warning = _credit_row(db, row, participant, now)
 
         if warning:
             warnings.append(warning)
@@ -252,6 +211,119 @@ def resolve_unmatched_for_email(
     )
 
     return len(rows), warnings, list(updated.values())
+
+
+def _credit_row(
+    db: Session, row: UnmatchedAttendee, participant: Participant, now: datetime
+) -> tuple[dict | None, str | None]:
+    """
+    Credits one queue row's minutes to participant for that row's
+    session, marks the row approved and patches the report cell.
+    Doesn't commit. Returns (report, warning) as _patch_report_cell().
+    """
+
+    technology = db.get(Technology, row.technology_id)
+    cycle = db.get(ReportingCycle, row.reporting_cycle_id)
+
+    # The same session this attendee was unmatched in - a
+    # technology can run more than once a month.
+    record = db.execute(
+        select(AttendanceRecord).where(
+            AttendanceRecord.participant_id == participant.id,
+            AttendanceRecord.technology_id == row.technology_id,
+            AttendanceRecord.reporting_cycle_id == row.reporting_cycle_id,
+            AttendanceRecord.session_date.is_not_distinct_from(row.session_date),
+        )
+    ).scalar_one_or_none()
+
+    if record is None:
+        record = AttendanceRecord(
+            participant_id=participant.id,
+            technology_id=row.technology_id,
+            reporting_cycle_id=row.reporting_cycle_id,
+            session_date=row.session_date,
+        )
+        db.add(record)
+
+    # Someone can attend part of a session on their registered
+    # email and part on this one - add, don't replace. Review /
+    # Ignored placeholders hold no real minutes.
+    already = (record.raw_minutes or 0) if record.status in ("Present", "Absent") else 0
+    minutes = already + row.attendance_minutes
+
+    record.raw_minutes = minutes
+    record.raw_minutes_is_exact = True
+    record.status = "Present" if minutes > 0 else "Absent"
+    record.is_corrected = True
+    record.source_batch_run_file_id = row.source_batch_run_file_id
+
+    row.resolved_participant_id = participant.id
+    row.resolved_at = now
+    row.review_status = "approved"
+
+    return _patch_report_cell(
+        db, participant, technology, cycle, minutes, session_date=row.session_date
+    )
+
+
+class NotAGuestError(Exception):
+    pass
+
+
+def approve_guest(
+    db: Session, row_id: int, registered_participant_id: int, approved_by: str
+) -> dict:
+    """
+    Approves a Teams guest who joined with no email: their minutes
+    are credited to the chosen participant for that one session.
+    No ReconciliationMapping is saved - with no address there is
+    nothing a later run could recognise them by. Adding the same
+    session's Teams attendance again keeps the credit (see
+    teams_attendance_service), and Reset puts the row back to
+    pending as for any other row.
+    """
+
+    row = db.get(UnmatchedAttendee, row_id)
+
+    if row is None:
+        raise UnmatchedAttendeeNotFoundError(f"No unmatched attendee with id {row_id}")
+
+    if row.raw_email is not None:
+        raise NotAGuestError(
+            f"{row.raw_email} has an email address - approve it as a mapping "
+            f"instead, so later sessions match it too."
+        )
+
+    if row.review_status != "pending":
+        raise InvalidReviewTransitionError(
+            f"Can't approve - this row is already '{row.review_status}'. "
+            f"Reset it to pending first."
+        )
+
+    participant = db.get(Participant, registered_participant_id)
+
+    if participant is None:
+        raise ParticipantNotFoundError(
+            f"No participant with id {registered_participant_id}"
+        )
+
+    report, warning = _credit_row(db, row, participant, datetime.now(timezone.utc))
+    row.reviewed_by = approved_by
+
+    db.commit()
+    db.refresh(row)
+
+    Logger.success(
+        f"Reconciliation: Teams guest {row.raw_name or row.raw_identity_id} "
+        f"(id {row.id}) credited to participant {participant.id} for one session "
+        f"by {approved_by}"
+    )
+
+    result = _unmatched_row_dict(db, row)
+    result["warning"] = warning
+    result["updated_reports"] = [report] if report else []
+
+    return result
 
 
 def _patch_report_cell(
@@ -409,7 +481,7 @@ def reject_unmatched(
     db.refresh(row)
 
     Logger.success(
-        f"Reconciliation: rejected unmatched attendee {row.raw_email} "
+        f"Reconciliation: rejected unmatched attendee {row.raw_email or row.raw_name} "
         f"(id {row.id}) by {reviewed_by}"
     )
 
@@ -533,7 +605,7 @@ def reset_unmatched(db: Session, row_id: int, reviewed_by: str) -> dict:
     db.refresh(row)
 
     Logger.success(
-        f"Reconciliation: reset unmatched attendee {row.raw_email} "
+        f"Reconciliation: reset unmatched attendee {row.raw_email or row.raw_name} "
         f"(id {row.id}) to pending by {reviewed_by}"
     )
 
@@ -691,7 +763,14 @@ def list_pending(
                 resolved_participant.email if resolved_participant else None
             ),
             "resolved_at": record.resolved_at,
-            "approved_by": mapping.approved_by if mapping else None,
+            # A Teams guest's approval saves no mapping; who approved
+            # it is on the row.
+            "approved_by": (
+                mapping.approved_by if mapping
+                else record.reviewed_by if record.raw_email is None
+                and record.review_status == "approved"
+                else None
+            ),
             "reviewed_by": record.reviewed_by,
             "updated_at": record.updated_at,
         }

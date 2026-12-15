@@ -28,11 +28,14 @@ const MIN_SEARCH = 2
  */
 export function AssignParticipantDialog({
   zoomEmail,
+  guest = false,
   onClose,
   onPick,
 }: {
-  /** Null when closed. */
+  /** Null when closed. The attendee's email, or a guest's name. */
   zoomEmail: string | null
+  /** A Teams guest with no email: credited for one session only. */
+  guest?: boolean
   onClose: () => void
   onPick: (participant: Participant) => void
 }) {
@@ -61,8 +64,18 @@ export function AssignParticipantDialog({
         <DialogHeader>
           <DialogTitle>Assign to a participant</DialogTitle>
           <DialogDescription className="break-all">
-            Links <span className="font-medium">{zoomEmail}</span> to whoever you
-            choose, and backfills their attendance.
+            {guest ? (
+              <>
+                Credits <span className="font-medium">{zoomEmail}</span>'s minutes
+                for this one session to whoever you choose. They joined with no
+                email, so nothing is saved for later sessions.
+              </>
+            ) : (
+              <>
+                Links <span className="font-medium">{zoomEmail}</span> to whoever
+                you choose, and backfills their attendance.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 

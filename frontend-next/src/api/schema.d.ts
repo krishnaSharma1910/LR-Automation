@@ -532,6 +532,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reconciliation/pending/{row_id}/approve-guest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Guest
+         * @description Credits a Teams guest who joined with no email to a registered
+         *     participant, for that one session only - no mapping is saved.
+         *     See reconciliation_service.approve_guest.
+         */
+        post: operations["approve_guest_reconciliation_pending__row_id__approve_guest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/reconciliation/mappings/approve": {
         parameters: {
             query?: never;
@@ -1035,6 +1057,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sessions */
+        get: operations["list_sessions_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Session */
+        patch: operations["update_session_sessions__session_id__patch"];
+        trace?: never;
+    };
+    "/sessions/{session_id}/attendance/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Attendance
+         * @description Adds the session's fetched Teams attendance to its monthly report,
+         *     the way uploading a Zoom file does. Safe to repeat: the session's
+         *     figures are replaced, not added to. A plain `def` (run in the
+         *     threadpool) for the same reason as the upload routes.
+         */
+        post: operations["apply_attendance_sessions__session_id__attendance_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trainers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Trainers */
+        get: operations["list_trainers_trainers_get"];
+        put?: never;
+        /** Create Trainer */
+        post: operations["create_trainer_trainers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trainers/{trainer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Trainer */
+        patch: operations["update_trainer_trainers__trainer_id__patch"];
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -1094,6 +1209,69 @@ export interface components {
             engagement_by_cycle: components["schemas"]["CycleEngagement"][];
             /** Attendance Status Breakdown */
             attendance_status_breakdown: components["schemas"]["StatusCount"][];
+        };
+        /** AttendanceApplyOut */
+        AttendanceApplyOut: {
+            /** Session Id */
+            session_id: number;
+            /** Reporting Cycle Id */
+            reporting_cycle_id: number;
+            /** Report Filename */
+            report_filename: string;
+            /** Batch Run Id */
+            batch_run_id: number;
+            /**
+             * Session Date
+             * Format: date
+             */
+            session_date: string;
+            /** Reports Used */
+            reports_used: number;
+            /**
+             * Attendance Records
+             * @description Graph attendance records read, email or not.
+             */
+            attendance_records: number;
+            /** Attendees With Email */
+            attendees_with_email: number;
+            /** Registered Participants */
+            registered_participants: number;
+            /** Matched Participants */
+            matched_participants: number;
+            /**
+             * Staff Left Out
+             * @description Foundation staff (same tenant, or an @nasscomfoundation.org address) nobody registered matched - counted, not queued.
+             */
+            staff_left_out: number;
+            /** Trainers Left Out */
+            trainers_left_out: number;
+            /**
+             * Queued For Review
+             * @description Attendees with an email waiting in the review queue.
+             */
+            queued_for_review: number;
+            /**
+             * Guests Queued
+             * @description Guests with no email waiting in the review queue.
+             */
+            guests_queued: number;
+            /**
+             * Guests Credited
+             * @description Guests with no email already approved for this session, credited again.
+             */
+            guests_credited: number;
+            /**
+             * Guests Zero Minutes
+             * @description Guests with no email who attended for 0 minutes - counted only.
+             */
+            guests_zero_minutes: number;
+            /**
+             * Guests Without Identity
+             * @description Records with neither an email nor a Teams identity - counted only.
+             */
+            guests_without_identity: number;
+            /** Warning */
+            warning?: string | null;
         };
         /** AttendanceFetchOut */
         AttendanceFetchOut: {
@@ -1443,6 +1621,11 @@ export interface components {
             /** Output Path */
             output_path: string | null;
         };
+        /** GuestApproveRequest */
+        GuestApproveRequest: {
+            /** Registered Participant Id */
+            registered_participant_id: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1576,6 +1759,19 @@ export interface components {
         Page_ReportingCycleOut_: {
             /** Items */
             items: components["schemas"]["ReportingCycleOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total Pages */
+            total_pages: number;
+        };
+        /** Page[SessionOut] */
+        Page_SessionOut_: {
+            /** Items */
+            items: components["schemas"]["SessionOut"][];
             /** Total */
             total: number;
             /** Page */
@@ -1949,6 +2145,97 @@ export interface components {
             /** Delivery Method */
             delivery_method: number | null;
         };
+        /** SessionOut */
+        SessionOut: {
+            /** Id */
+            id: number;
+            /** Subject */
+            subject?: string | null;
+            /** Webinar Title */
+            webinar_title?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Ends At */
+            ends_at?: string | null;
+            /** Lifecycle Status */
+            lifecycle_status: string;
+            /** Technology Id */
+            technology_id?: number | null;
+            /** Technology Name */
+            technology_name?: string | null;
+            /** Cohort */
+            cohort?: string | null;
+            /** Phase */
+            phase?: string | null;
+            /**
+             * Report Month
+             * @description From starts_at in India time; null with no start time.
+             */
+            report_month?: string | null;
+            /** Report Year */
+            report_year?: string | null;
+            /** Meeting Format */
+            meeting_format?: ("lecture" | "doubt_clearing") | null;
+            /**
+             * Trainers
+             * @default []
+             */
+            trainers: components["schemas"]["TrainerOut"][];
+            /**
+             * Has Meeting
+             * @description A Teams meeting has been created for this session.
+             * @default false
+             */
+            has_meeting: boolean;
+            /**
+             * Has Online Meeting Id
+             * @description Graph has resolved the meeting's id - attendance can't be fetched until it has.
+             * @default false
+             */
+            has_online_meeting_id: boolean;
+            /**
+             * Attendance Reports
+             * @default 0
+             */
+            attendance_reports: number;
+            /** Attendance Fetched At */
+            attendance_fetched_at?: string | null;
+            /**
+             * Attendance Added At
+             * @description When this session's attendance last went into its report.
+             */
+            attendance_added_at?: string | null;
+            suggestion?: components["schemas"]["SessionSuggestion"] | null;
+        };
+        /**
+         * SessionSuggestion
+         * @description Read from the subject when it follows the Zoom Topic format -
+         *     a pre-fill for the form, not saved.
+         */
+        SessionSuggestion: {
+            /** Technology Id */
+            technology_id?: number | null;
+            /** Cohort */
+            cohort?: string | null;
+            /** Phase */
+            phase?: string | null;
+        };
+        /**
+         * SessionUpdate
+         * @description Only the fields sent are changed; send null to clear one.
+         */
+        SessionUpdate: {
+            /** Technology Id */
+            technology_id?: number | null;
+            /** Cohort */
+            cohort?: string | null;
+            /** Phase */
+            phase?: string | null;
+            /** Meeting Format */
+            meeting_format?: ("lecture" | "doubt_clearing") | null;
+            /** Trainer Ids */
+            trainer_ids?: number[] | null;
+        };
         /** SnapshotReplacementResultOut */
         SnapshotReplacementResultOut: {
             /** Snapshot Version */
@@ -1999,6 +2286,51 @@ export interface components {
             /** Total Minutes */
             total_minutes: number;
         };
+        /** TrainerCreate */
+        TrainerCreate: {
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /**
+             * Is Internal
+             * @default false
+             */
+            is_internal: boolean;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
+        };
+        /** TrainerOut */
+        TrainerOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /** Is Internal */
+            is_internal: boolean;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
+            /** Active */
+            active: boolean;
+        };
+        /**
+         * TrainerUpdate
+         * @description Only the fields sent are changed.
+         */
+        TrainerUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Is Internal */
+            is_internal?: boolean | null;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
+            /** Active */
+            active?: boolean | null;
+        };
         /**
          * UnmatchedAttendeeActionOut
          * @description Response for /pending/{id}/reject and /pending/{id}/reset -
@@ -2011,7 +2343,7 @@ export interface components {
             /** Id */
             id: number;
             /** Raw Email */
-            raw_email: string;
+            raw_email?: string | null;
             /** Review Status */
             review_status: string;
             /** Reviewed By */
@@ -2038,8 +2370,11 @@ export interface components {
         UnmatchedAttendeeOut: {
             /** Id */
             id: number;
-            /** Raw Email */
-            raw_email: string;
+            /**
+             * Raw Email
+             * @description Null for a Teams guest who joined with no email - approve one with /pending/{id}/approve-guest, which credits that session only.
+             */
+            raw_email?: string | null;
             /** Raw Name */
             raw_name: string | null;
             /** Attendance Minutes */
@@ -3098,6 +3433,41 @@ export interface operations {
             };
         };
     };
+    approve_guest_reconciliation_pending__row_id__approve_guest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                row_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmatchedAttendeeActionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     approve_mapping_reconciliation_mappings_approve_post: {
         parameters: {
             query?: never;
@@ -3866,6 +4236,236 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_sessions_sessions_get: {
+        parameters: {
+            query?: {
+                /** @description 1-indexed page number */
+                page?: number;
+                /** @description Rows per page (max 100) */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SessionOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_session_sessions__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_attendance_sessions__session_id__attendance_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttendanceApplyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trainers_trainers_get: {
+        parameters: {
+            query?: {
+                include_inactive?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainerOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_trainer_trainers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainerCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_trainer_trainers__trainer_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trainer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainerUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

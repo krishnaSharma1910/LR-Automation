@@ -56,6 +56,7 @@ from lr.api.routers import (
     graph_meetings,
     graph_attendance,
     deep_mentoring,
+    sessions,
 )
 from lr.api.services import analytics_service
 from lr.api.upload_limits import UploadSizeLimitMiddleware
@@ -319,6 +320,7 @@ def create_app() -> FastAPI:
     app.include_router(graph_meetings.router)
     app.include_router(graph_attendance.router)
     app.include_router(deep_mentoring.router)
+    app.include_router(sessions.router)
 
     @app.get("/health", tags=["health"])
     def health():

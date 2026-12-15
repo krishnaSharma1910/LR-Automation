@@ -67,6 +67,12 @@ LIFECYCLE_STATUSES: frozenset[str] = frozenset(
     {"scheduled", "cancelled", "completed"}
 )
 
+# How a Teams session is run - decides the meeting settings applied
+# after creation (mic on for doubt-clearing, off for a lecture). Not
+# session_type: that is Dataverse's programme type (contract D22).
+# Homegrown, not a Dataverse option set.
+MEETING_FORMATS: frozenset[str] = frozenset({"lecture", "doubt_clearing"})
+
 # The only external system anything references today. The
 # send-engine routes resolve Dataverse GUIDs during the
 # transition (contract D16); nothing else sets external refs.

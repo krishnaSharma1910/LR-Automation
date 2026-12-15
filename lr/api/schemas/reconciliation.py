@@ -72,7 +72,13 @@ class UnmatchedAttendeeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    raw_email: str
+    raw_email: str | None = Field(
+        None,
+        description=(
+            "Null for a Teams guest who joined with no email - approve one "
+            "with /pending/{id}/approve-guest, which credits that session only."
+        ),
+    )
     raw_name: str | None
     attendance_minutes: int
     classification: str
@@ -121,6 +127,11 @@ class UnmatchedAttendeeOut(BaseModel):
     updated_at: datetime
 
 
+class GuestApproveRequest(BaseModel):
+    # approved_by is the signed-in user, never taken from the body.
+    registered_participant_id: int
+
+
 class ReconciliationRejectRequest(BaseModel):
     # reviewed_by is the signed-in user, never taken from the body.
     reason: str | None = None
@@ -142,7 +153,7 @@ class UnmatchedAttendeeActionOut(BaseModel):
     """
 
     id: int
-    raw_email: str
+    raw_email: str | None = None
     review_status: str
     reviewed_by: str | None
     resolved_at: datetime | None

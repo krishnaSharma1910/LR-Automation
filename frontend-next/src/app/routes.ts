@@ -11,6 +11,7 @@ import {
   Upload,
   UploadCloud,
   Users,
+  Video,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -24,6 +25,7 @@ export type ViewId =
   | 'attendance'
   | 'reconciliation'
   | 'upload'
+  | 'sessions'
   | 'reports'
   | 'deepMentoringUpload'
   | 'deepMentoringReview'
@@ -115,6 +117,15 @@ export const VIEWS: ViewDefinition[] = [
     icon: Upload,
     group: 'Workspace',
     keywords: 'import batch files zoom lms csv excel',
+  },
+  {
+    id: 'sessions',
+    path: '/sessions',
+    title: 'Sessions',
+    icon: Video,
+    group: 'Workspace',
+    keywords: 'teams meetings graph attendance trainers fetch add report',
+    requiresRole: 'admin',
   },
   {
     id: 'reports',

@@ -99,3 +99,16 @@ export type RosterLinkReview = Schemas['RosterLinkReviewOut']
 export type ResolveZoomAttendeeRequest = Schemas['ResolveZoomAttendeeRequest']
 export type ResolveRosterLinkRequest = Schemas['ResolveRosterLinkRequest']
 export type ReviewResolution = Schemas['ReviewResolutionOut']
+
+export type ScheduledSession = Schemas['SessionOut']
+export type SessionUpdateRequest = Schemas['SessionUpdate']
+export type Trainer = Schemas['TrainerOut']
+export type TrainerCreateRequest = Schemas['TrainerCreate']
+export type AttendanceFetchResult = Schemas['AttendanceFetchOut']
+export type AttendanceApplyResult = Schemas['AttendanceApplyOut']
+
+/** ScheduledSession.meeting_format - see lr/core/option_sets.py. */
+export const MEETING_FORMATS = [
+  { value: 'lecture', label: 'Lecture' },
+  { value: 'doubt_clearing', label: 'Doubt-clearing' },
+] as const

@@ -16,11 +16,11 @@ Purpose:
         -> classify_unmatched_attendees -> EmailReconciliation
         -> NameReconciliation
 
-    Deliberately does NOT write AttendanceRecord/UnmatchedAttendee
-    rows or touch reporting_cycle/Excel generation - scheduled_sessions
-    has no reporting_cycle/technology tie yet, and wiring that up is
-    separate, larger work. This stops at "what would reconciliation
-    find," the same boundary the written spec drew.
+    reconcile_attendance() is a read-only preview: it writes nothing.
+    Adding the attendance to a report - attendance records, the
+    review queue, the Excel file - is
+    lr/api/services/teams_attendance_service.py, once the session
+    has a technology, cohort and phase.
 
     Cannot be exercised live yet: Graph attendance calls need
     OnlineMeetingArtifact.Read.All (admin consent) and a per-organiser

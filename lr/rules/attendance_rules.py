@@ -53,6 +53,52 @@ BOSCH_LEGACY_SUFFIXES = (
 
 
 # ---------------------------------------------------------
+# Foundation staff
+# ---------------------------------------------------------
+#
+# Staff who join a session (organisers, observers) are not
+# participants. They are left out of attendance - counted in the
+# run's summary, never written to the review queue. Applied only
+# to attendees no registered participant matched, so a registered
+# participant is never left out by it.
+#
+# Teams knows whether an attendee is from the Foundation's own
+# Microsoft 365 tenant, and uses that first, with this domain as
+# the fallback. Zoom has only the address.
+
+STAFF_EMAIL_DOMAIN = "nasscomfoundation.org"
+
+# Off for Zoom uploads until production's numbers have been checked
+# against the local ones (decided 2026-12-15: 0 participants on the
+# domain, 0 approved matches from it, 5 queue rows). Teams always
+# applies it.
+STAFF_DOMAIN_RULE_FOR_ZOOM = False
+
+STAFF_REASON = "Foundation staff"
+TRAINER_REASON = "Session trainer"
+
+
+def is_staff_email(email) -> bool:
+    """True for an @nasscomfoundation.org address."""
+
+    _, domain = split_email(str(email or "").strip().lower())
+
+    return domain == STAFF_EMAIL_DOMAIN
+
+
+def staff_by_domain(emails) -> dict:
+    """{email: STAFF_REASON} for every Foundation address in emails -
+    the shape run_reconciliation_and_report()'s excluded_attendees
+    takes."""
+
+    return {
+        str(email).strip().lower(): STAFF_REASON
+        for email in emails
+        if is_staff_email(email)
+    }
+
+
+# ---------------------------------------------------------
 # Helper Functions
 # ---------------------------------------------------------
 
